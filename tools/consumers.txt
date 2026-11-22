@@ -133,6 +133,7 @@ docxkit.edit	remove_links
 docxkit.edit	rep
 docxkit.edit	replace_in_para
 docxkit.edit	replace_keeping_links
+docxkit.edit	replace_with_runs
 docxkit.edit	set_run_properties
 docxkit.edit	set_run_text
 docxkit.edit	visible_text
