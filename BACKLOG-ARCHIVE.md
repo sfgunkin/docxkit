@@ -14,6 +14,59 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S1 A bookmark inside a `w:moveTo` survives the XML reject view and not Word's Reject All~~ — FIXED 22.11, `ce2031a`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 on Month_of_birth R27, while Word-checking the fix for the "carried to ANOTHER place" S2. Redline
+`revision/build/batch.docx`, baseline `prev.docx`. `Lee2009txt` (the marker round "(Lee 2009)") sits inside a
+`w:moveTo` (a moved sentence, moves on). `revisions.reject` keeps it, so `revision ship`'s reject-all gate reports
+STRUCTURE with only the two R27 markers lost; Word's Reject All on the same file (saved, names read back) has every
+baseline bookmark except `Lee2009txt`. 164 in the baseline, 163 in Word's rejected view after the two R27 markers
+were replanted.
+
+**Why it matters.** The gate is green on a bookmark Word drops: a rejected round leaves a reference's back-link
+dangling, and nothing reports it. This is the second Word measurement of the shape: `_doomed_bookmarks`' docstring
+already records Aging_Well 2026-09-07 (`Brown2019txt`, dropped on reject) and leaves moves "outside the rule"
+because `_lift_anchors` keeps such markers for DSI's sake (2026-08-19), "with one measurement each way". The DSI
+note measured the ENGINE's view against the baseline (127 vs 125), not Word's Reject All, so it may not be a
+measurement of Word at all; check that first.
+
+**Suggested fix (to measure).** `tools/view_oracle.py` over the kept redlines restricted to bookmarks inside
+`w:moveTo`: Word's Reject All against the engine's, as the 2026-10-12 bookmark rule was measured. If Word drops them
+all, `_doomed_bookmarks` takes moves on reject; if it depends on the shape, the rule has to say which. A replant in the
+style of `_tracked_replant` may then be possible (the moveFrom copy is the "deleted" neighbour), but that is a second
+step.
+
+**Workaround in use.** None; R27 has not shipped.
+
+**Fixed 2026-11-22.** Measured first, as the entry asked. Every distinct redline on this machine with a bookmark
+inside a move: 15 bookmarks inside a `w:moveTo` in 6 redlines (Compare's: `Lee2009txt` in Month_of_birth R28's
+`mb5_redline_20261120`, `Brown2019txt` in Aging_Well, `TableA2txt` in mb2, nine in `LI7_RS_stage1_redline`,
+`Morris2007txt` in Parental_style), all gone from Word's Reject All; 10 inside a `w:moveFrom` in 6 author-tracked
+files (`Alesina2019txt`, `Bradley2021txt`, …), all gone from its Accept All. The engine kept all 25. Every one spanned
+moved text only. The DSI note (2026-08-19) compared the engine's view with the baseline, not with Word; its redline
+is no longer on this machine.
+
+`revisions._doomed_bookmarks` now takes every side the view removes: `moveFrom` on accept, `moveTo` on reject, when the
+view applies moves (a selective one never does). A moved paragraph mark between the two ends goes with them.
+`_lift_anchors` still keeps a marker whose span reaches outside the move, or that spans nothing. `view_oracle --word`
+over the corpus (752 redlines): 23 views change, and their bookmarks agree with Word in 22 (0 before). The 23rd,
+`Electoral_cycles_030323` reject, has 4 earlier differences that have nothing to do with moves (its text differs from
+Word too), and one fewer than before.
+
+The refusal cause (`inserted_only_bookmarks`) names a moved bookmark as MOVED, in its own paragraph: no replant covers
+a move. Built with moves off, the move becomes a deletion and an insertion, which the replant can handle.
+
+Tests: 5 in `tests/test_revisions.py` (3 red without the fix), 1 in `tests/test_tracked_gates.py`.
+`test_rejecting_a_MOVE_keeps_the_anchors_it_carried` asserted the old behaviour, and Word does the opposite, so it was
+rewritten. `test_the_ANCHORS_of_a_paragraph_that_cannot_MERGE_are_kept` now lifts an EMPTY marker, a shape Word keeps.
+
+**Consequence for papers:** a round whose redline moves a bookmarked sentence now fails the reject gate, as it should.
+Month_of_birth R28 (`mb5`, pending) carries `Lee2009txt` inside a `w:moveTo`. **Not done:** a replant for moves (the
+`moveFrom` copy as the neighbour). Word keeps only one bookmark per name, so a twin on the `moveFrom` copy is not known
+to work; that needs measuring first.
+
 ### ~~S2 A first-mention link carried to ANOTHER place (not the deletion's neighbour) loses its marker on reject~~ — FIXED 20.11, `c78ddd1`
 
 <!-- status: fixed -->
