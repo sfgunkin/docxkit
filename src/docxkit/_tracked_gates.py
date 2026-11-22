@@ -838,8 +838,14 @@ def inserted_only_bookmarks(diffs: list[str], redline: Parts) -> str:
     (2026-11-19, backlog S2): R19 trimmed words on both sides of a kept
     first-mention label (`Chen2021txt`), and R17 relocated 25 exhibits
     with ``--no-moves``. Neither clean edit was wrong, and the refusal
-    said only "bookmarkStart lost". Returns the paragraph to add to the
-    refusal, or ``""`` when no lost bookmark is in the redline.
+    said only "bookmarkStart lost".
+
+    Or it sat on text the round MOVED: Word's Reject All drops a
+    bookmark spanning only a ``w:moveTo`` (25 of 25, 2026-11-22,
+    `revisions._doomed_bookmarks`), and the copy it restores carries
+    none. That has a paragraph of its own, since no build repair covers
+    it. Returns the paragraph(s) to add to the refusal, or ``""`` when
+    no lost bookmark is in the redline.
     """
     lost: list[str] = []
     for d in diffs:
@@ -856,8 +862,44 @@ def inserted_only_bookmarks(diffs: list[str], redline: Parts) -> str:
         id_m = re.search(r'\bw:id="([^"]*)"', tag.group(0))
         if name_m and id_m:
             starts.setdefault(name_m.group(1), (id_m.group(1), tag.end()))
+    moved = [n for n in held if n in starts and _moved_at(xml, starts[n][1])]
+    paragraphs = []
+    if moved:
+        names, more = _shown(moved, xml, starts)
+        paragraphs.append(
+            f"{names}{more} sat on text the round MOVED (inside a "
+            f"w:moveTo): Word's Reject All drops a bookmark that spans "
+            f"moved text only, and the copy it moves back carries none, so "
+            f"rejecting the round breaks the link to it. The build has no "
+            f"repair for a move. Built with moves off, the moved text is a "
+            f"deletion and an insertion, and the replant holds such a "
+            f"bookmark when a deletion touches the insertion.")
+    held = [n for n in held if n not in moved]
+    if held:
+        paragraphs.append(_reinserted_cause(*_shown(held, xml, starts)))
+    return "\n".join(paragraphs)
+
+
+#: A ``w:moveTo`` tag, open, close or self-closed (a paragraph-mark flag);
+#: `\b` keeps ``w:moveToRangeStart`` out.
+_MOVE_TO_RE = re.compile(r"<(/?)w:moveTo\b[^>]*?(/?)>")
+
+
+def _moved_at(xml: str, at: int) -> bool:
+    """Is offset `at` inside an open ``w:moveTo`` element?"""
+    depth = 0
+    for m in _MOVE_TO_RE.finditer(xml, 0, at):
+        if not m.group(2):
+            depth += -1 if m.group(1) else 1
+    return depth > 0
+
+
+def _shown(names: list[str], xml: str,
+           starts: dict[str, tuple[str, int]]) -> tuple[str, str]:
+    """The first six `names` with the text each bookmark marks, and the
+    "and N more" for the rest."""
     shown = []
-    for name in held[:6]:
+    for name in names[:6]:
         label = ""
         if name in starts:
             bid, at = starts[name]
@@ -866,8 +908,13 @@ def inserted_only_bookmarks(diffs: list[str], redline: Parts) -> str:
             if end:
                 label = visible_text(xml[at:at + end.start()])[:40]
         shown.append(f"{name} ({label!r})" if label else name)
-    more = f" and {len(held) - 6} more" if len(held) > 6 else ""
-    return (f"Compare re-inserted the text carrying {', '.join(shown)}"
+    more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+    return ", ".join(shown), more
+
+
+def _reinserted_cause(shown: str, more: str) -> str:
+    """:func:`inserted_only_bookmarks`' paragraph for a re-inserted copy."""
+    return (f"Compare re-inserted the text carrying {shown}"
             f"{more}: it deleted that stretch and wrote it again, so the "
             f"bookmark exists only on the INSERTED copy and rejecting the "
             f"round drops it. The clean edit is not wrong. Two shapes are "

@@ -1968,6 +1968,49 @@ def test_a_bookmark_the_REDLINE_lost_too_gets_no_cause():
     assert tracked.inserted_only_bookmarks(["tbl: 3 -> 4"], redline) == ""
 
 
+def test_a_bookmark_on_MOVED_text_is_named_as_moved_not_reinserted():
+    """Month_of_birth R27/R28, `Lee2009txt`: the marker rides a moved
+    sentence, inside the `w:moveTo`, and Word's Reject All drops it
+    (backlog S1, 2026-11-22). "Compare re-inserted the text" would send
+    the author after a replant that does not apply. A re-inserted one in
+    the same round keeps its own paragraph; a paragraph-mark FLAG
+    `<w:moveTo/>` opens nothing."""
+    when = 'w:author="Revision" w:date="2026-11-20T00:00:00Z"'
+    original = make_parts(
+        para('<w:bookmarkStart w:id="3" w:name="Lee2009txt"/>',
+             run("Lee 2009"), '<w:bookmarkEnd w:id="3"/>', run(" bounds."))
+        + para(run("Mexico (Pena 2017; "),
+               '<w:bookmarkStart w:id="7" w:name="Chen2021txt"/>',
+               run("Chen and Park 2021"), '<w:bookmarkEnd w:id="7"/>',
+               run("; Herdeiro 2025)."))
+        + para(run("Kept.")))
+    redline = make_parts(
+        f'<w:p><w:pPr><w:rPr><w:moveTo w:id="40" {when}/></w:rPr></w:pPr>'
+        f'<w:moveTo w:id="41" {when}>'
+        '<w:bookmarkStart w:id="3" w:name="Lee2009txt"/>'
+        "<w:r><w:t>Lee 2009</w:t></w:r>"
+        '<w:bookmarkEnd w:id="3"/>'
+        '<w:r><w:t xml:space="preserve"> bounds.</w:t></w:r>'
+        "</w:moveTo></w:p>"
+        + para(run("Mexico ("),
+               dele("Pena 2017; Chen and Park 2021; Herdeiro 2025)."),
+               _R19_INS)
+        + para(run("Kept."))
+        + f'<w:p><w:moveFrom w:id="42" {when}>'
+        "<w:r><w:t>Lee 2009 bounds.</w:t></w:r></w:moveFrom></w:p>")
+
+    diffs = tracked.bookmark_changes(
+        original, tracked.rejected_view(redline), original)
+    cause = tracked.inserted_only_bookmarks(diffs, redline)
+
+    assert diffs == ["bookmarkStart: lost 'Chen2021txt', 'Lee2009txt'"]
+    moved, reinserted = cause.split("\n")
+    assert moved.startswith("Lee2009txt ('Lee 2009') sat on text the round "
+                            "MOVED")
+    assert reinserted.startswith("Compare re-inserted the text carrying "
+                                 "Chen2021txt ('Chen and Park 2021')")
+
+
 def test_the_FINAL_paragraph_that_changed_is_named():
     """Read off the rejected view, not off `untracked`'s eight: an
     R17-sized round has more mismatches than that before the end

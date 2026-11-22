@@ -671,20 +671,96 @@ def _moved_with_anchor() -> str:
                     + para(run("Between.")) + old_place)
 
 
-def test_rejecting_a_MOVE_keeps_the_anchors_it_carried():
-    """The anchor is the document's, not the revision's. It no longer
-    wraps the sentence — that text is being restored somewhere else, and
-    gate 5 is what decides whether the result is acceptable — but it is
-    still there, and a link to it still resolves."""
+def test_rejecting_a_MOVE_drops_a_bookmark_on_moved_text_only():
+    """Word's Reject All drops a bookmark whose whole span is the moved
+    text: 15 of 15 in 6 redlines (2026-11-22, `Lee2009txt`,
+    `Brown2019txt`), and the engine kept every one, so the reject gate
+    passed on a back-link Word breaks (backlog S1)."""
     xml = _moved_with_anchor()
 
     out = reject(xml)
 
-    assert out.count("<w:bookmarkStart") == 1
-    assert out.count("<w:bookmarkEnd") == 1
-    assert 'w:name="Moran1950"' in out
+    assert "<w:bookmarkStart" not in out and "<w:bookmarkEnd" not in out
     assert text(out, ORIGINAL) == ["Before.", "Between.",
                                    "As Moran (1950) showed."]
+
+
+def test_rejecting_a_MOVE_keeps_an_anchor_that_REACHES_outside_it():
+    """The anchor is the document's, not the revision's, when it spans
+    kept text too: it is lifted to where the move stood, start before
+    end, and wraps what stays."""
+    xml = document(
+        para(run("Before.")) + f'<w:p><w:moveTo {_WHEN.format(i=4)}>'
+        '<w:bookmarkStart w:id="9" w:name="Reach"/>'
+        "<w:r><w:t>Moved. </w:t></w:r></w:moveTo>"
+        "<w:r><w:t>Kept.</w:t></w:r>"
+        '<w:bookmarkEnd w:id="9"/></w:p>'
+        + para(run("Between."))
+        + f'<w:p><w:moveFrom {_WHEN.format(i=2)}>'
+        "<w:r><w:t>Moved. </w:t></w:r></w:moveFrom></w:p>")
+
+    out = reject(xml)
+
+    assert out.count('w:name="Reach"') == 1
+    assert (out.index("<w:bookmarkStart") < out.index("Kept.")
+            < out.index("<w:bookmarkEnd"))
+
+
+def test_ACCEPTING_a_move_drops_a_bookmark_on_the_text_it_takes_away():
+    """The mirror, on the `w:moveFrom` side: 10 of 10 in 6 author-tracked
+    files gone from Word's Accept All (2026-11-22, `Alesina2019txt`,
+    `Bradley2021txt`), all kept by the engine. One bookmark on each of
+    three moved sentences, so a rule that dropped only the first, or
+    only one per move, is told apart."""
+    moved = ["First moved.", "Second moved.", "Third moved."]
+    old = "".join(
+        f'<w:p><w:moveFrom {_WHEN.format(i=10 + n)}>'
+        f'<w:bookmarkStart w:id="{n}" w:name="from{n}"/>'
+        f"<w:r><w:t>{s}</w:t></w:r>"
+        f'<w:bookmarkEnd w:id="{n}"/></w:moveFrom></w:p>'
+        for n, s in enumerate(moved))
+    new = "".join(f'<w:p><w:moveTo {_WHEN.format(i=20 + n)}>'
+                  f"<w:r><w:t>{s}</w:t></w:r></w:moveTo></w:p>"
+                  for n, s in enumerate(moved))
+    xml = document(old + para(run("Between.")) + new)
+
+    out = accept(xml)
+
+    assert "<w:bookmarkStart" not in out and "<w:bookmarkEnd" not in out
+    assert text(out, FINAL) == ["Between.", *moved]
+    assert _names(reject(xml)) == {"from0", "from1", "from2"}, \
+        "rejecting keeps the text the bookmarks are on"
+
+
+def test_a_SELECTIVE_reject_never_applies_a_move_so_its_bookmark_stays():
+    """Under `where` a move is not applied (`accept`), so the moved text
+    stays and the bookmark on it is not doomed."""
+    out = reject(_moved_with_anchor(), where=lambda r: True)
+
+    assert 'w:name="Moran1950"' in out
+    assert out.count("<w:bookmarkEnd") == 1
+
+
+def test_a_MOVED_paragraph_mark_between_two_moved_runs_goes_with_them():
+    """Across two moved paragraphs the mark between is moved too, flagged
+    `w:moveTo` in its `w:rPr`, and rejecting removes it, so nothing the
+    bookmark spans survives. The same mark unflagged is the baseline's,
+    and keeps it."""
+    def shape(flagged: bool) -> str:
+        flag = (f'<w:pPr><w:rPr><w:moveTo {_WHEN.format(i=30)}/></w:rPr>'
+                "</w:pPr>" if flagged else "")
+        return document(
+            para(run("Before.")) + f"<w:p>{flag}"
+            f'<w:moveTo {_WHEN.format(i=31)}>'
+            '<w:bookmarkStart w:id="9" w:name="span"/>'
+            "<w:r><w:t>One.</w:t></w:r></w:moveTo></w:p>"
+            f'<w:p><w:moveTo {_WHEN.format(i=32)}>'
+            "<w:r><w:t>Two.</w:t></w:r>"
+            '<w:bookmarkEnd w:id="9"/></w:moveTo></w:p>'
+            + para(run("After.")))
+
+    assert 'w:name="span"' not in reject(shape(True))
+    assert 'w:name="span"' in reject(shape(False))
 
 
 def test_accepting_the_same_move_keeps_them_where_they_were():

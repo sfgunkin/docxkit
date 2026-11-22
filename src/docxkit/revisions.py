@@ -178,9 +178,12 @@ _FLAG_PARENTS = (W + "rPr", W + "trPr")
 #: element and took them with it — measured on DSI (2026-08-19): 127
 #: bookmarks in the baseline, 125 in the rejected view, and the
 #: bidirectional citation links the paper depends on quietly
-#: one-directional. Comment markers are the same shape: a comment whose
-#: range start is inside a rejected insertion is one Word reports as
-#: damaged.
+#: one-directional. That compared the engine's view with the baseline,
+#: not with Word, whose Reject All drops a bookmark spanning only moved
+#: text (2026-11-22, :func:`_doomed_bookmarks`, which removes those
+#: first); what is lifted is the rest. Comment markers are the same
+#: shape: a comment whose range start is inside a rejected insertion is
+#: one Word reports as damaged.
 _ANCHOR_TAGS = ("bookmarkStart", "bookmarkEnd", "commentRangeStart",
                 "commentRangeEnd", "commentReference")
 
@@ -265,13 +268,15 @@ _BOOKMARKED = frozenset(W + tag for tag in (
 _TEXT_BEARING = frozenset({W + "t", W + "delText", MATH + "t"})
 
 
-def _doomed_bookmarks(root: _Element, tag: str,
+def _doomed_bookmarks(root: _Element, tags: tuple[str, ...],
                       wants: Callable[[_Element, str], bool]
                       ) -> list[_Element]:
     """The start and end of each bookmark whose content all goes.
 
-    `tag` is the side the view removes: ``del`` on accept, ``ins`` on
-    reject. Word drops a bookmark with what it spans, and this engine
+    `tags` are the sides the view removes: ``del`` and ``moveFrom`` on
+    accept, ``ins`` and ``moveTo`` on reject (the move side only when
+    the view applies moves, which a selective one never does). Word
+    drops a bookmark with what it spans, and this engine
     kept it — measured 2026-10-12 against Word's Accept All and Reject
     All on the 116 kept redlines on this machine: 71 bookmarks in 15
     redlines were in this view and not Word's, the house ``*txt``
@@ -279,23 +284,32 @@ def _doomed_bookmarks(root: _Element, tag: str,
     none the other way. This rule predicts Word on 231 of the 232 views.
 
     A bookmark goes when its span holds content and every piece of it
-    sits inside a removed `tag`. One that spans surviving content stays,
+    sits inside a removed side. One that spans surviving content stays,
     and so does an EMPTY one inside a revision — Word kept both of the
     two it met (HPPA 2026-10-10, `Findsent2011txt`, `Saisana2005txt`).
     A paragraph mark that stays between the two ends is surviving
     content, and so is a cell end, which is the last paragraph's mark.
-    Moves are outside the rule: Word dropped a bookmark inside a
-    `w:moveTo` on reject (Aging_Well 2026-09-07, `Brown2019txt`), and
-    :func:`_lift_anchors` keeps such markers on purpose for DSI's sake,
-    with one measurement each way and no rule between them yet.
+
+    A move is removed content like any other. Measured 2026-11-22 on
+    every distinct redline on this machine with a bookmark inside a
+    move: 15 bookmarks inside a ``w:moveTo`` in 6 redlines, Compare's
+    (`Lee2009txt`, Month_of_birth R28; `Brown2019txt`, Aging_Well; nine
+    in one Loneliness Index redline), all gone from Word's Reject All;
+    10 inside a ``w:moveFrom`` in 6 author-tracked files (`Alesina2019txt`,
+    Political Budget Cycles; `Bradley2021txt`, Misconceptions), all gone
+    from its Accept All. The engine kept all 25, so `revision ship`'s
+    reject gate passed on back-links Word breaks (backlog S1). Every one
+    spanned moved text only; :func:`_lift_anchors` still keeps a marker
+    whose span reaches outside the move, or holds nothing.
     """
     if next(root.iter(W + "bookmarkStart"), None) is None:
         return []
-    removed = _removed_content(root, (tag,), wants)
+    removed = _removed_content(root, tags, wants)
     if not removed:
         return []        # nothing goes, so nothing can go with it
     doomed: list[_Element] = []
-    for start, end in _emptied_spans(root, "bookmark", removed, tag, wants):
+    for start, end in _emptied_spans(root, "bookmark", removed, tags,
+                                     wants):
         doomed.extend((start, end))
     return doomed
 
@@ -316,11 +330,13 @@ def _removed_content(root: _Element, tags: tuple[str, ...],
 
 
 def _emptied_spans(root: _Element, kind: str, removed: set[_Element],
-                   tag: str, wants: Callable[[_Element, str], bool]
+                   tags: tuple[str, ...],
+                   wants: Callable[[_Element, str], bool]
                    ) -> list[tuple[_Element, _Element]]:
     """The (start, end) of each ``bookmark`` or ``comment`` range whose
     content all goes: it holds content, every piece of it is in
-    `removed`, and no paragraph mark that stays lies between its ends.
+    `removed`, and no paragraph mark that stays lies between its ends
+    (one flagged with any of `tags` goes).
 
     A flat pass over the tags that matter, not a recursive walk of every
     element: that walk cost 27-82 % of a whole accept or reject on the
@@ -350,7 +366,7 @@ def _emptied_spans(root: _Element, kind: str, removed: set[_Element],
                     span.kept += size
     order = _Order(root) if candidates else None
     return [(start, end) for start, end in candidates
-            if not _marks_between(root, start, end, W + tag, wants,
+            if not _marks_between(root, start, end, tags, wants,
                                   order=order)]
 
 
@@ -403,8 +419,8 @@ def _doomed_comments(root: _Element, tags: tuple[str, ...],
     ids = {el.get(W + "id") for el in removed
            if el.tag == W + "commentReference"}
     ids |= {end.get(W + "id")
-            for _, end in _emptied_spans(root, "comment", removed, tags[0],
-                                         wants)}
+            for _, end in _emptied_spans(root, "comment", removed,
+                                         tags[:1], wants)}
     return [el for el in root.iter(*_COMMENT_MARKS) if el.get(W + "id") in ids]
 
 
@@ -442,7 +458,8 @@ def _paragraph_of(el: _Element) -> _Element | None:
 
 
 def _marks_between(root: _Element, start: _Element, end: _Element,
-                   flag: str, wants: Callable[[_Element, str], bool],
+                   flags: tuple[str, ...],
+                   wants: Callable[[_Element, str], bool],
                    *, order: _Order | None = None) -> bool:
     """Does a paragraph mark that STAYS lie between `start` and `end`?
 
@@ -450,7 +467,7 @@ def _marks_between(root: _Element, start: _Element, end: _Element,
     which is rare, so the document-order positions are paid for only
     then — once per simulation (:class:`_Order`). A paragraph's mark
     sits after its last descendant; it stays unless its own ``w:rPr``
-    flag is the side going and `wants` it — under a predicate a deleted
+    flag is a side going (`flags`) and `wants` it — under a predicate a deleted
     mark left pending is still there.
     """
     if _paragraph_of(start) is _paragraph_of(end) is not None:
@@ -463,7 +480,7 @@ def _marks_between(root: _Element, start: _Element, end: _Element,
         # the mark follows `last`, so a start that IS `last` precedes it
         if not lo <= at_last < hi:
             continue
-        mark = _mark_flag(para, (flag[len(W):],))
+        mark = _mark_flag(para, flags)
         if mark is None or not wants(mark, "paragraph-mark"):
             return True
     return False
@@ -1366,7 +1383,9 @@ def _simulate_where(xml: str, mode: str, where: Where | None = None) -> str:
     # BEFORE the content goes: `_apply_content` lifts a removed span's
     # markers out to where it stood, and what decides whether Word keeps
     # a bookmark is what it spanned while the revision was still there.
-    for marker in _doomed_bookmarks(root, vanish[0], wants):
+    # A selective view never applies a move, so its moved text stays.
+    sides = vanish if where is None else vanish[:1]
+    for marker in _doomed_bookmarks(root, sides, wants):
         _parent(marker).remove(marker)
     moves = ("moveFrom",) if mode == FINAL and where is None else ()
     for marker in _doomed_comments(root, (vanish[0], *moves), wants):

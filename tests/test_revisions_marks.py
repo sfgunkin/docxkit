@@ -245,14 +245,19 @@ def test_the_ANCHORS_of_a_paragraph_that_cannot_MERGE_are_kept():
     a link that resolves to nothing is what dropping it costs. Word's
     OWN move markers are `w:moveToRangeStart` elements, which this
     module already removes by name.
+
+    Word's Reject All drops THAT bookmark, though: it spans moved text
+    only (measured 2026-11-22, `revisions._doomed_bookmarks`), and so
+    does the engine now. The lift still carries what Word keeps, an
+    anchor that spans nothing, and that is the shape asked here.
     """
     from docxkit.revisions import reject
 
     tbl = ('<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="100"/></w:tblGrid>'
            f"<w:tr><w:tc><w:tcPr/>{para(run('cell'))}</w:tc></w:tr></w:tbl>")
     moved = (f'<w:p>{MARK_MOVE}<w:moveTo w:id="84" w:author="A" w:date="d">'
-             '<w:bookmarkStart w:id="9" w:name="Brown2019txt"/>'
              f'{run("As Brown et al. (2019) showed.")}'
+             '<w:bookmarkStart w:id="9" w:name="Brown2019txt"/>'
              '<w:bookmarkEnd w:id="9"/></w:moveTo></w:p>')
     elsewhere = ('<w:p><w:moveFrom w:id="85" w:author="A" w:date="d">'
                  f'{run("As Brown et al. (2019) showed.")}'
