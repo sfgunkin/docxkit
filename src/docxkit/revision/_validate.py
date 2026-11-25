@@ -116,11 +116,6 @@ class ValidateReport:
     #: Whole PARTS the baseline has and the batch does not. See
     #: :func:`docxkit.package.missing_parts`.
     lost_parts: list[str] = field(default_factory=list)
-    #: The `w:revisionView` that opens the batch with a layer of its
-    #: markup hidden, or "". A batch the author opens and sees as clean is
-    #: not reviewable however right its revisions are, and no text gate
-    #: can see a setting. See :func:`docxkit.hygiene.hidden_markup`.
-    hidden_markup: str = ""
     accept_paths_agree: bool | None = None
     #: Was this batch built on the baseline it is being validated
     #: against? None when the batch carries no stamp to say — a batch
@@ -153,6 +148,12 @@ class ValidateReport:
     #: paragraph. See :func:`docxkit.tracked.inserted_only_bookmarks`
     #: and :func:`~docxkit.tracked.final_paragraph_cause`.
     reject_causes: list[str] = field(default_factory=list)
+    #: The `w:revisionView` that opens the batch with a layer of its
+    #: markup hidden, or "". A batch the author opens and sees as clean is
+    #: not reviewable however right its revisions are, and no text gate
+    #: can see a setting. See :func:`docxkit.hygiene.hidden_markup`. Last,
+    #: so no positional caller of the report shifts.
+    hidden_markup: str = ""
 
     @property
     def empty_shells(self) -> int:
