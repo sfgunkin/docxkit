@@ -1303,10 +1303,29 @@ def cmd_compare_probe(args: argparse.Namespace) -> int:
 
 
 def cmd_pdf(args: argparse.Namespace) -> int:
+    """Render through Word, with the markup when the file has revisions.
+
+    The library's `export_pdf` defaults to the content view for the
+    equation check, and says markup is "not optional" for a redline —
+    but this command had no way to ask for it, so a redline rendered
+    from the CLI came out as 63 clean pages: no strikethrough, no change
+    bars, nothing saying the markup was left out (FLOPsExport L3,
+    2026-11-25). Unset, the view follows the PACKAGE: markup when it
+    holds a revision, the content otherwise. Either way the line printed
+    names the view, because the PDF itself cannot.
+    """
+    from .package import read_parts
+    from .tracked import package_counts
     from .word import export_pdf
     first, last = args.pages or (None, None)
-    out = export_pdf(args.docx, args.out, first=first, last=last)
-    print(f"wrote {out} ({out.stat().st_size} bytes)")
+    pending = package_counts(read_parts(args.docx))["revisions"]
+    markup = pending > 0 if args.markup is None else args.markup
+    out = export_pdf(args.docx, args.out, first=first, last=last,
+                     markup=markup)
+    view = ("with revision markup" if markup else
+            "content only, no markup" + (f" — the file holds {pending} "
+                                         f"revision(s)" if pending else ""))
+    print(f"wrote {out} ({out.stat().st_size} bytes), {view}")
     return 0
 
 
@@ -2853,6 +2872,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("out")
     p.add_argument("--pages", metavar="A-B", type=_page_range,
                    help="a page or an inclusive range, e.g. 3 or 1-3")
+    p.add_argument("--markup", action=argparse.BooleanOptionalAction,
+                   default=None,
+                   help="render revision marks (default: when the file "
+                        "has revisions)")
     p.set_defaults(fn=cmd_pdf)
 
     p = sub.add_parser("pages",

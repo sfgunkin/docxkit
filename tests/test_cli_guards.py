@@ -107,7 +107,7 @@ def test_a_page_range_that_does_not_is_refused_by_the_parser(text, why):
 def test_pdf_passes_the_parsed_range_through(monkeypatch, tmp_path):
     seen: dict[str, int | None] = {}
 
-    def fake_export(docx, out, *, first, last):
+    def fake_export(docx, out, *, first, last, markup):
         seen.update(first=first, last=last)
         dest = Path(out)
         dest.write_bytes(b"%PDF-1.4")
@@ -127,7 +127,7 @@ def test_pdf_passes_the_parsed_range_through(monkeypatch, tmp_path):
 def test_pdf_without_pages_asks_for_the_whole_document(monkeypatch, tmp_path):
     seen: dict[str, int | None] = {}
 
-    def fake_export(docx, out, *, first, last):
+    def fake_export(docx, out, *, first, last, markup):
         seen.update(first=first, last=last)
         Path(out).write_bytes(b"%PDF-1.4")
         return Path(out)

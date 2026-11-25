@@ -1549,7 +1549,7 @@ def test_pdf_turns_a_page_range_into_a_first_and_a_last(
     out_pdf = tmp_path / "out.pdf"
     out_pdf.write_bytes(b"%PDF-1.4 stub")
 
-    def export_pdf(src, dest, *, first=None, last=None):
+    def export_pdf(src, dest, *, first=None, last=None, markup=False):
         seen.update(first=first, last=last)
         return out_pdf
 
@@ -1561,6 +1561,44 @@ def test_pdf_turns_a_page_range_into_a_first_and_a_last(
     assert code == 0
     assert seen == {"first": first, "last": last}
     assert "13 bytes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("flag", "tracked_file", "markup", "says"), [
+    # unset: the view follows the package
+    (None, True, True, "with revision markup"),
+    (None, False, False, "content only, no markup"),
+    # asked: the flag wins, and a content render of a redline SAYS what
+    # it left out — the PDF cannot
+    ("--no-markup", True, False, "the file holds 1 revision(s)"),
+    ("--markup", False, True, "with revision markup"),
+])
+def test_pdf_renders_a_REDLINE_with_its_markup(monkeypatch, tmp_path, capsys,
+                                               flag, tracked_file, markup,
+                                               says):
+    """FLOPsExport L3 (2026-11-25): `docxkit pdf` had no way to ask for
+    the markup, and a redline rendered as 63 clean pages — the false
+    negative `export_pdf`'s docstring warns about, reached from the one
+    door that could not avoid it."""
+    from docxkit import word
+    seen: dict[str, bool] = {}
+    out_pdf = tmp_path / "out.pdf"
+    out_pdf.write_bytes(b"%PDF-1.4 stub")
+
+    def export_pdf(src, dest, *, first=None, last=None, markup=False):
+        seen["markup"] = markup
+        return out_pdf
+
+    monkeypatch.setattr(word, "export_pdf", export_pdf)
+    body = (para(f'<w:ins w:id="1" w:author="A">{run("new")}</w:ins>')
+            if tracked_file else para(run("plain")))
+    src = write(tmp_path / "in.docx", make_parts(body))
+    argv = ["pdf", str(src), str(out_pdf)] + ([flag] if flag else [])
+
+    code, _ = run_cli(monkeypatch, *argv)
+
+    assert code == 0
+    assert seen == {"markup": markup}
+    assert says in capsys.readouterr().out
 
 
 def test_pages_prints_the_laid_out_page_count(monkeypatch, paper, capsys):
