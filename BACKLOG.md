@@ -1032,29 +1032,6 @@ paste-ready OMML. Test on the R28 pair (`prev.docx` before R28, `build/edited_r2
 
 **Workaround in use.** The marker swap in `r28_inline_math.py`, gated as above.
 
-### S4 The exhibit link tools do not read footnotes: an exhibit cited only from a footnote cannot be linked from it
-<!-- status: open -->
-
-Found 2026-11-20 on Month_of_birth R23–R26. After R23 moved the appendix pointers into footnotes 2–7, and R25 took
-the last pointers out of the exhibit notes, all seven appendix exhibits (Tables A1–A5, Figures A1–A2) are named only
-in `word/footnotes.xml`. `crossrefs.link` / `link_more` take `other_parts` only to *see* mentions (`no_mention`
-lists all seven); they never write a link into a footnote. `crossrefs.audit` files the seven as `caption_only`
-(six) and `unlinked` (Table A5, no bookmark). So in the PDF and in Word a footnote's "Table A3 reports these
-estimates" is plain text, while every body mention is a link.
-
-**Why it matters.** The paper's convention, every exhibit mention a link, breaks the moment a pointer moves into a
-note, which is the usual way to shorten a main text. The paper now carries an `ALLOWED_UNLINKED` list of seven, and
-`relink_exhibits.py`'s gate has to exempt `caption_only`, so a footnote mention that loses its link would go
-unseen.
-
-**Suggested fix.** `link_more(…, parts=…)` (or a `link_notes(parts)`) that forward-links each `Figure|Table N` in
-footnotes and endnotes to the body bookmark (`w:hyperlink w:anchor` works across parts in Word); with an exhibit
-that has no bookmark, plant one before its caption as `link` does. `audit` then counts a note mention as a mention,
-so `caption_only` means truly uncited again.
-
-**Workaround in use.** R26 T5 (Month_of_birth, `scripts/r26_after_verdict.py`) links the seven by hand with the
-`edit` helpers on the footnotes part, untracked.
-
 ### S4 A save in Word moves an exhibit's body-level bookmark into its caption when the label is plain text
 <!-- status: open -->
 

@@ -14,6 +14,36 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 The exhibit link tools do not read footnotes: an exhibit cited only from a footnote cannot be linked from it~~ — FIXED 25.11, `7710e33`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 on Month_of_birth R23–R26. After R23 moved the appendix pointers into footnotes 2–7, and R25 took
+the last pointers out of the exhibit notes, all seven appendix exhibits (Tables A1–A5, Figures A1–A2) are named only
+in `word/footnotes.xml`. `crossrefs.link` / `link_more` take `other_parts` only to *see* mentions (`no_mention`
+lists all seven); they never write a link into a footnote. `crossrefs.audit` files the seven as `caption_only`
+(six) and `unlinked` (Table A5, no bookmark). So in the PDF and in Word a footnote's "Table A3 reports these
+estimates" is plain text, while every body mention is a link.
+
+**Why it matters.** The paper's convention, every exhibit mention a link, breaks the moment a pointer moves into a
+note, which is the usual way to shorten a main text. The paper now carries an `ALLOWED_UNLINKED` list of seven, and
+`relink_exhibits.py`'s gate has to exempt `caption_only`, so a footnote mention that loses its link would go
+unseen.
+
+**Suggested fix.** `link_more(…, parts=…)` (or a `link_notes(parts)`) that forward-links each `Figure|Table N` in
+footnotes and endnotes to the body bookmark (`w:hyperlink w:anchor` works across parts in Word); with an exhibit
+that has no bookmark, plant one before its caption as `link` does. `audit` then counts a note mention as a mention,
+so `caption_only` means truly uncited again.
+
+**Workaround in use.** R26 T5 (Month_of_birth, `scripts/r26_after_verdict.py`) links the seven by hand with the
+`edit` helpers on the footnotes part, untracked.
+
+**What changed.** New `crossrefs.link_notes(body, notes, *, labels, other_parts) -> (body, notes, counts)`: every plain exhibit mention in a footnotes/endnotes part becomes `w:hyperlink w:anchor="<X>"` to the body caption (Word follows an anchor across parts), ranges and lists as `link_more` links them; no `<key>txt` marker, since the caption's back-link is to the first IN-TEXT mention. A caption with no bookmark gets one, placed as `link` places it, with an id free across body, notes and `other_parts`. `audit` gains `note_only` (bookmarked caption, no in-text marker, reached from a note part), so `caption_only` means uncited again; `docxkit crossrefs --audit` prints it. The mention matching moved out of `link_more` into `_plain_mentions`, shared by both.
+
+**Measured.** Writer oracle vs HEAD, 300 manuscripts: `link_more` 745 answers and `crossrefs` 3,924 answers, 0 differ. `link_notes` over 400 strided manuscripts: 86 changed, 245 mentions linked, 25 caption bookmarks planted, 2 refused, no new lint finding, no new dangling anchor; 60 sampled linked mentions were all the paper's own exhibits (the "Table 2 in Smith (2019)" risk did not appear). Not wired into `docxkit crossrefs --write`, which would change every paper's next write — a paper calls it. New probe `link_notes` in `tools/writer_oracle.py`. Tests: five in `test_crossrefs.py` (link, range, planted bookmark with a document-wide id, idempotence, `note_only` vs `caption_only`).
+
+**Workaround.** Month_of_birth `revision/scripts/applied/r26_after_verdict.py` is an APPLIED, one-off script (its links are in the manuscript now) and stays as the record; the paper's `ALLOWED_UNLINKED` exemption and `relink_exhibits.py`'s `caption_only` exemption can go once its checker reads `note_only` — left for the paper's next round, not edited from here.
+
 ### ~~S4 `docxkit pdf` has no `--markup`, so the CLI cannot render a redline as a redline~~ — FIXED 25.11, `3a7f779`
 
 <!-- status: fixed -->
