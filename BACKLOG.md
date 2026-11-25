@@ -1006,6 +1006,32 @@ says which pass changed what.
 **Suggested fix.** A declared list of passes, each naming the invariant it keeps (for instance "the rejected
 text is unchanged"), checked centrally after each pass and named in the report when one breaks it.
 
+### S4 No call replaces prose with an inline equation: "symbols to OMML" composes replace_with_runs + a marker swap
+<!-- status: open -->
+
+Found 2026-11-20 on Month_of_birth R28 (the author: "convert all symbols in the text into OMML equations"; 82
+expressions in 31 paragraphs: `revision/notes/r28_inline_math.json`, script `revision/scripts/r28_inline_math.py`).
+`replace_with_runs` writes TEXT runs only, and `insert_in_para` inserts but does not delete, so turning
+"(*x*<sub>*i*</sub> ≥ 0)" into "(" + `m:oMath` + ")" has no one call. The paper does
+`replace_with_runs(old -> [left, MARK, right])`, with `old` the expression plus the shortest context that is
+unique in the paragraph (`replace_in_para` refuses a repeated anchor, and "τ" occurs six times in one
+paragraph), then swaps the marker run for the equation. Also hand-rolled: a per-character walk to check the
+expression IS the italic symbol and not a letter inside a word, and a gate that every character outside the
+expressions keeps its look. `latex_to_omml` output needed three fixes for inline use: no `w:rPr` on `m:r` (the
+paper's maths is Cambria Math + colour; the size must follow the replaced run, 10 pt in exhibit notes), a
+redundant `xmlns:m` on the root, and a `\text{ to }` run whose `m:t` lacks `xml:space="preserve"` (its spaces come
+out as NBSP, so it survives, but by luck).
+
+**Why it matters.** Every paper that typesets symbols in prose as italic runs (most of them, and `prose_math`
+already FINDS them) needs this edit, and each will rebuild the marker trick and its gates.
+
+**Suggested fix.** `edit.replace_with_math(para, old, omml, *, occurrence=None, rpr_from="run")`: the match and
+refusals of `replace_in_para`, an occurrence index (or a `within=` scope) for a repeated symbol, the equation's
+`m:r` given the run's size and the paper's maths face; and an `equations.inline(latex, look=…)` that returns
+paste-ready OMML. Test on the R28 pair (`prev.docx` before R28, `build/edited_r28.docx`).
+
+**Workaround in use.** The marker swap in `r28_inline_math.py`, gated as above.
+
 ### S4 The exhibit link tools do not read footnotes: an exhibit cited only from a footnote cannot be linked from it
 <!-- status: open -->
 
@@ -1049,6 +1075,66 @@ follow Word. Measure what Word does with a field-label caption across a save bef
 
 **Workaround in use.** The paper's checkers accept both places (notes_trim protocol, "Links inside the notes").
 
+### S2 Word's Compare rewrites an en dash inside an OMML run to a hyphen, untracked, and no default gate reports it
+<!-- status: open -->
+
+Found 2026-11-25 on FLOPsExport (JITED R&R1, L3), `tracked.build(submitted_anon.docx, JITED_manuscript_anonymous.docx,
+…)`. Both documents carry the inline equation `λ ≈ 0.04–0.07` with U+2013 inside one `m:t`
+(`<m:t xml:space="preserve"> ≈ 0.04–0.07</m:t>`); only the subscript changed (ij → jk). The redline carries
+`≈ 0.04-0.07` with U+002D, in an `m:r` with no revision markup around it, so accept-all and reject-all both show a
+hyphen that neither input has. It is Word, not `_resolve_math`: a probe with `resolve_math=False` gives the same
+untracked hyphen (the subscripts stay tracked as del/ins).
+
+**Why it matters.** The redline is the file referees and editors read as "what changed", and it silently shows a
+character the paper does not contain. The build ran under `reject_check=False, accept_check=False` (the paper's
+`--relaxed`, needed because Compare loses 17 `*txt` bookmarks on reject-all); the strict build stops at the bookmark
+gate first, so this surfaced only through the paper's own accept-all == revised text check (1 paragraph). A relaxed
+build has no docxkit-side text comparison at all.
+
+**Suggested fix.** (1) `hygiene.restore_math_glyphs` already repairs this class from the source documents, but
+`MATH_DOWNGRADES` (`hygiene.py:1339`) lacks `"–": "-"`; add it (and measure U+2014 and NBSP inside math), and run
+`restore_math_glyphs(red, orig, rev)` inside `tracked.build` rather than leaving it to each paper. (2) Keep an
+accept-all text comparison (body, footnotes, math text included) in every build, relaxed or not; `relaxed` should
+waive the structure gates, not the text one.
+
+**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` runs `restore_math_glyphs` with
+`MATH_DOWNGRADES` extended locally by the en dash, `guard.restamp()`s, and re-runs its accept-all text check.
+
+### S2 `tracked.build` ships a redline whose settings hide its own markup (`w:revisionView w:markup="0"`)
+<!-- status: open -->
+
+Found 2026-11-25 on FLOPsExport (L3, the marked-changes manuscript for the referees). The built redline's
+`word/settings.xml` carries `<w:revisionView w:markup="0"/>`; neither input has a `revisionView`. Word opens the file
+with revision marks hidden, so a referee sees a clean-looking manuscript although the package holds 3,670 `w:ins` and
+1,468 `w:del` (Word: 2,695 revisions). Likely source: `tracked.py:936` calls `_word.draft_view(cmp_)`, which sets
+`ShowRevisionsAndComments = False` on the Compare window for speed, before the package is extracted. Open question:
+`draft_view` has been there since 0.1.0, but a redline built from the same paper script on 2026-11-15 has no
+`revisionView`; something between the two builds (docxkit's settings carry-over, or an Office update) made the view
+persist. Not found.
+
+**Why it matters.** The deliverable's one job is to show the changes. No gate looks at view settings, and a PDF check
+through `docxkit pdf` cannot catch it either (see the next entry), so the defect is invisible end to end.
+
+**Suggested fix.** Restore the view before extraction (`ShowRevisionsAndComments = True`, `RevisionsView = 0`), or
+strip `w:revisionView` from the redline's settings as the last package step, and add a gate: a redline whose
+settings hide markup or insertions/deletions fails the build.
+
+**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` removes `w:revisionView` from the built
+redline's settings, `guard.restamp()`s, and asserts it is gone.
+
+### S4 `docxkit pdf` has no `--markup`, so the CLI cannot render a redline as a redline
+<!-- status: open -->
+
+Found 2026-11-25 on FLOPsExport. `word.export_pdf(..., markup=True)` exists and its docstring says markup is "not
+optional" for a redline, but the CLI (`docxkit pdf [--pages A-B] docx out`) has no flag for it. Rendering the L3
+redline through the CLI produced 63 clean pages with no strikethrough or change bars, the false negative the
+docstring describes; a direct `ExportAsFixedFormat(..., Item=7)` showed the markup.
+
+**Suggested fix.** Add `--markup`; better, default to markup when the package holds `w:ins`/`w:del`, and print which
+view was rendered.
+
+**Workaround in use.** FLOPsExport renders redline pages with `docxkit.word.export_pdf(..., markup=True)` in Python.
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
@@ -1068,3 +1154,5 @@ called `## Fixed`.
 
 `tools/backlog_refs.py` reads the pair too: a `Refs BACKLOG.md` commit
 counts as recorded once a later commit closes an entry in EITHER file.
+
+- **2026-11-22 (Aging_Well R143) — no helper for a tracked edit INSIDE an inline equation that Compare mangles.** Word Compare split `∂f_k/∂c_im` → `∂f_j/∂c_ij′` (two adjacent m:sSub changed, the `/∂` run between them re-tracked) into TWO m:oMath; `build`'s accept check refused correctly (253 vs 252). Worked around in the paper script (`r143_notation.py --inject`): build without the edit, write Word's own form into batch.docx (each changed m:sSub deleted whole — ctrlPr's w:rPr and every m:r's content in w:del — then a w:ins copy), `revision restamp`, validate. Candidate: `tracked.inject_math_edit(batch, before_text, subs)` doing exactly that, with the accept/reject check on the object. Also: the build refusal message could name WHICH object split (the accept-vs-clean Counter diff found it in one step).
