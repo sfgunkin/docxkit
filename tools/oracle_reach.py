@@ -73,6 +73,16 @@ EXEMPT: dict[str, str] = {
     "docxkit._tracked_gates": "the gates inside `tracked.build`, which "
                               "runs Word's Compare first",
     "docxkit._tracked_report": "what `tracked.build` reports",
+    "docxkit.equations:inline": "builds OMML from LaTeX the caller "
+                                "supplies, through Office's XSL; no "
+                                "manuscript holds its input, and the "
+                                "Month_of_birth R28 replay (82 equations, "
+                                "identical to the hand build) measured it",
+    "docxkit.equations:<_BARE_M_RUN_RE>": "read by `inline` alone",
+    "docxkit.equations:<_EDGE_SPACE_MT_RE>": "read by `inline` alone",
+    "docxkit.equations:<_HAS_WRPR_RE>": "read by `inline` alone",
+    "docxkit.equations:<_ROOT_M_DECL_RE>": "read by `inline` alone",
+    "docxkit.equations:<_WHOLE_RPR_RE>": "read by `inline` alone",
     "docxkit.package:next_backup_path": "names a backup FILE on disk; "
                                         "reads and writes no document",
     "docxkit._compare_render:_media": "prints the MEDIA layer's entries "

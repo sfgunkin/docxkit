@@ -215,6 +215,12 @@ def probe_crossrefs(parts: Package) -> Answers:
     out: Answers = {}
     for cap in crossrefs.find_captions(new):
         out[f"caption {cap.name}"] = _sha(new[cap.start:cap.end])
+    # the reader that answers "is the caption marked", in either place
+    # Word saves it; a base older than it answers nothing here
+    if hasattr(crossrefs, "caption_bookmarks"):
+        for cap in crossrefs.find_captions(xml):
+            out[f"marked {cap.name}"] = str(
+                cap.name in crossrefs.caption_bookmarks(xml, cap))
     for side, doc in (("before", xml), ("after", new)):
         found = crossrefs.audit(doc)
         for bucket in _XREF_BUCKETS:
@@ -286,6 +292,49 @@ def probe_link_notes(parts: Package) -> Answers:
             out[f"{name} audit {bucket}"] = str(len(found.get(bucket, ())))
     out["body"] = _sha(body)
     return out
+
+
+def probe_math_glyphs(parts: Package) -> Answers:
+    """`hygiene.restore_math_glyphs` on a manuscript Word has flattened.
+
+    Every ``m:t`` is put through `MATH_DOWNGRADES` — what Compare does to
+    an equation's glyphs — and restored against the original. The answer
+    per part: how many runs or equations came back, and whether the part
+    is the original again, byte for byte. A glyph the table gains shows
+    here as runs restored; an ambiguity the guard drops shows as a part
+    that does not come back.
+    """
+    from docxkit import hygiene  # noqa: PLC0415
+    out: Answers = {}
+    flat: Package = {}
+    for name, blob in parts.items():
+        if not name.endswith(".xml") or b"<m:t" not in blob:
+            continue
+        text = blob.decode("utf-8", "replace")
+        flat[name] = re.sub(
+            r"(<m:t[^>]*>)([^<]*)(</m:t>)",
+            lambda m: m.group(1) + hygiene._downgraded(m.group(2))
+            + m.group(3), text).encode("utf-8")
+    if not flat:
+        return out
+    restored = hygiene.restore_math_glyphs(flat, parts)
+    out["restored"] = str(len(restored))
+    for name, blob in flat.items():
+        out[f"{name} whole"] = str(blob == parts[name])
+    return out
+
+
+def probe_markup_view(parts: Package) -> Answers:
+    """`hygiene.hidden_markup` and `show_markup` on the manuscript's own
+    settings: what it would call hidden, and what the repair would change
+    (against the document itself as the clean copy, so only the
+    `revisionView` can move)."""
+    from docxkit import hygiene  # noqa: PLC0415
+    if not hasattr(hygiene, "show_markup"):
+        return {}
+    copy = dict(parts)
+    return {"hidden": hygiene.hidden_markup(parts),
+            "repair": " | ".join(hygiene.show_markup(copy, parts))}
 
 
 def probe_link_rest(parts: Package) -> Answers:
@@ -620,6 +669,8 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "link_all": probe_link_all,
     "link_more": probe_link_more,
     "link_notes": probe_link_notes,
+    "math_glyphs": probe_math_glyphs,
+    "markup_view": probe_markup_view,
     "link_rest": probe_link_rest,
     "renumber": probe_renumber,
     "builders": probe_builders,
