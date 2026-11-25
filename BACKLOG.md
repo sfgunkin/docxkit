@@ -1006,6 +1006,21 @@ says which pass changed what.
 **Suggested fix.** A declared list of passes, each naming the invariant it keeps (for instance "the rejected
 text is unchanged"), checked centrally after each pass and named in the report when one breaks it.
 
+### S4 Nothing lists the manuscripts that open with their markup hidden
+<!-- status: open -->
+
+Found 2026-11-25 while closing the `revisionView` S2 (`224e9e9`). `hygiene.hidden_markup` answers for one package,
+and `revision validate` fails a batch on it, but finding which files on this machine carry
+`<w:revisionView w:markup="0"/>` took a hand-written scan: **128 of 3,113** under `F:\OneDrive\__Documents`, among them
+redlines sent out (`Loneliness Index/export/LI7_tracked.docx`, 1,930 revisions), every Parental_style redline of
+2026-08-31..11-02, and the pending batches of Parental_style, HPPA_Index and AFI — whose next `validate` now fails on
+`== view ==`. Some are the author's own No Markup saves (`*_ML.docx`), which are not defects.
+
+**Suggested fix.** A `sweep` routine over `hidden_markup` (it is a reader, so the sweep is where it belongs), or a
+`--markup` line in `docxkit inspect`. Neither should repair: an author's own view choice is theirs.
+
+**Workaround in use.** None kept; the scan was throwaway (`count_hidden.py`, session scratchpad).
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
