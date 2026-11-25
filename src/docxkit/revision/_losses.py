@@ -94,8 +94,18 @@ def _norm(text: str) -> str:
 _DRAWING_GLYPH = "/"
 
 
-def _glyph(root: _Element | None, *, main_story: bool = False) -> str:
+def _glyph(root: _Element | None, *, main_story: bool = False,
+           downgrade_math: bool = False) -> str:
     """Every rendered character, prose and math alike, in document order.
+
+    `downgrade_math` flattens the EQUATION text through
+    :data:`~docxkit.hygiene.MATH_DOWNGRADES` and leaves the prose as it
+    is — the question `validate` asks of a glyph difference: is every
+    one of them a character Word flattens inside an equation? Downgrading
+    the whole stream answered a different one once the table gained the
+    dashes (2026-11-25), because prose is full of en dashes, and an
+    edit that turned one into a hyphen would have been labelled Word's
+    doing.
 
     `main_story` narrows the walk to what Word's ``doc.Paragraphs``
     covers, for the gate that compares this stream against Word's own:
@@ -122,9 +132,13 @@ def _glyph(root: _Element | None, *, main_story: bool = False) -> str:
         tag: object = el.tag
         if not isinstance(tag, str):
             continue                       # a comment or a PI
-        if tag in (W + "t", M + "t"):
+        if tag == W + "t":
             out.append(el.text or "")
             continue                       # a leaf: nothing below it
+        if tag == M + "t":
+            out.append(_downgraded(el.text or "") if downgrade_math
+                       else el.text or "")
+            continue
         if tag == W + "drawing":
             if el.find(WP + "inline") is not None:
                 out.append(_DRAWING_GLYPH)
@@ -506,10 +520,16 @@ def _downgraded_math(working: Parts,
         return found
 
     was, now = runs(prev), runs(working)
-    gained = now - was
-    return [Loss("glyph", f"{text} -> {_downgraded(text)}")
+    # The run that APPEARED, by its downgraded form: Word flattens a dash
+    # to a hyphen in one position and to U+2212 in another (see
+    # `MATH_DOWNGRADES`), so the gained run is not always the lost one
+    # downgraded — it is a run that downgrades to the same thing.
+    gained: dict[str, str] = {}
+    for text in sorted(now - was):
+        gained.setdefault(_downgraded(text), text)
+    return [Loss("glyph", f"{text} -> {gained[_downgraded(text)]}")
             for text, _n in sorted((was - now).items())
-            if _downgraded(text) != text and gained.get(_downgraded(text))]
+            if _downgraded(text) != text and _downgraded(text) in gained]
 
 
 def _notes(parts: Parts, part: str, kind: str) -> list[Footnote]:

@@ -2207,6 +2207,12 @@ def cmd_revision_validate(args: argparse.Namespace) -> int:
               "parts and not others: a footer restored without its sectPr "
               "reference is present, referenced by nothing, on no page, "
               "and this gate goes green because the file is there.")
+    if report.hidden_markup:
+        print(f"== view ==  the batch opens with revisions HIDDEN: "
+              f"{report.hidden_markup}\n"
+              "   A reader sees a clean-looking manuscript. Rebuild with "
+              "this docxkit — `tracked.build` removes the setting — or "
+              "run `hygiene.show_markup` over the batch.")
     if report.reject_matches_baseline is not None:
         verdict = "OK" if report.reject_matches_baseline else "MISMATCH"
         print(f"== reject-all == baseline ?  {report.reject_detail} "

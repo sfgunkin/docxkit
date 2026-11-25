@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import guard as _guard
+from .. import hygiene as _hygiene
 from .. import lint as _lint
 from .. import package, tracked
 from .. import word as _word
 from .._xml import FOOTNOTES, PARA_RE, WT_RE, Parts, text_parts
 from ..equations import OMATH_RE, tokens
-from ..hygiene import _downgraded
 
 # The reject-all comparison and its three helpers live in `tracked`, with
 # the code that MAKES a redline, so that a paper calling `tracked.build`
@@ -116,6 +116,11 @@ class ValidateReport:
     #: Whole PARTS the baseline has and the batch does not. See
     #: :func:`docxkit.package.missing_parts`.
     lost_parts: list[str] = field(default_factory=list)
+    #: The `w:revisionView` that opens the batch with a layer of its
+    #: markup hidden, or "". A batch the author opens and sees as clean is
+    #: not reviewable however right its revisions are, and no text gate
+    #: can see a setting. See :func:`docxkit.hygiene.hidden_markup`.
+    hidden_markup: str = ""
     accept_paths_agree: bool | None = None
     #: Was this batch built on the baseline it is being validated
     #: against? None when the batch carries no stamp to say — a batch
@@ -177,6 +182,7 @@ class ValidateReport:
         return (not self.aborted
                 and not self.empty_shells
                 and not self.lost_parts
+                and not self.hidden_markup
                 and self.reject_matches_baseline is not False
                 and self.accept_paths_agree is not False)
 
@@ -466,6 +472,7 @@ def validate(path: str | Path, baseline: str | Path | None = None,
         return report                      # abort before Word
 
     report.counts = tracked.package_counts(parts)
+    report.hidden_markup = _hygiene.hidden_markup(parts)
 
     word_accept_glyph: str | None = None
     if use_word:
@@ -539,10 +546,15 @@ def validate(path: str | Path, baseline: str | Path | None = None,
             # batch whose edit is perfect fails this gate on a character
             # no author typed — three rounds running, on AFI. Downgrade
             # BOTH sides: if that makes them equal, every difference here
-            # is that substitution and nothing else.
+            # is that substitution and nothing else. The EQUATIONS' text
+            # only (`downgrade_math`): the table holds the dashes since
+            # 2026-11-25, and downgrading the prose as well would call an
+            # edited prose en dash Word's doing.
             report.glyph_math_only = bool(report.glyph_diff) and (
-                _downgraded(body_was) == _downgraded(body_now)
-                and _downgraded(notes_was) == _downgraded(notes_now))
+                _glyph(_root(rejected), downgrade_math=True)
+                == _glyph(_root(base), downgrade_math=True)
+                and _glyph(_root(rejected, FOOTNOTES), downgrade_math=True)
+                == _glyph(_root(base, FOOTNOTES), downgrade_math=True))
             report.moved_footnotes = moved_footnotes(parts, base)
             # Measured against the REJECTED parts already computed
             # above, not predicted from the shape: `detail["footnotes"]`

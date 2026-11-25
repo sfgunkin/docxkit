@@ -1461,6 +1461,47 @@ def test_an_endnote_accept_all_does_not_reproduce_is_a_finding():
     assert missed.accepted == "The elasticity is 0.7."
 
 
+#: What Word's Compare wrote into the FLOPsExport L3 redline as its whole
+#: `endnotes.xml`, when neither input had one (2026-11-25).
+_SEPARATORS_ONLY = notes(
+    "endnotes",
+    '<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/>'
+    "</w:r></w:p></w:endnote>",
+    '<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r>'
+    "<w:continuationSeparator/></w:r></w:p></w:endnote>")
+
+
+def test_a_part_of_nothing_but_SEPARATORS_is_not_a_paragraph_difference():
+    """Compare writes an endnotes part of only Word's two separator notes
+    into a redline whose inputs have none. Read as paragraphs, that is
+    two empty ones against none, and both gates refused the build as
+    `endnotes ¶1: '' vs ''` — on a manuscript with no endnotes at all.
+    The paper turned the accept gate off to get past it, and lost the
+    one check that would have seen an en dash Compare flattened."""
+    body = para(run("The body says the same in every version of this."))
+    clean = make_parts(body)
+    built = make_parts(body, extra={"word/endnotes.xml": _SEPARATORS_ONLY})
+
+    assert unaccepted(built, clean) == []
+    assert untracked(built, clean) == []
+
+
+def test_a_real_endnote_beside_the_separators_is_still_compared():
+    """The skip is the separator NOTES, not the part: an endnote with
+    words in it is a paragraph like any other."""
+    base = _endnote_parts("The elasticity is 0.35.")
+    batch = dict(base)
+    batch["word/endnotes.xml"] = _SEPARATORS_ONLY.replace(
+        "</w:endnotes>", '<w:endnote w:id="2">'
+        + para(run("The elasticity is 0.37.")) + "</w:endnote></w:endnotes>"
+    ).encode()
+
+    (found,) = untracked(batch, base)
+
+    assert (found.baseline, found.batch) == ("The elasticity is 0.35.",
+                                             "The elasticity is 0.37.")
+
+
 def test_every_part_the_gates_SIMULATE_has_a_name_to_report_it_under():
     """`_PART_LABELS` is keyed by part name rather than zipped against
     `TEXT_PARTS`, so a fourth text-bearing part cannot arrive and be

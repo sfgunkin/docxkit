@@ -653,6 +653,12 @@ def _carry_rewrites(parts: Parts, original_parts: Parts,
             "fresh settings.xml with it off — an author editing a "
             "'tracked' manuscript whose typing is not being recorded is "
             "the quietest way to lose a round")
+    # The view, from the same rebuilt settings part: Word persists the
+    # Compare window's Draft view with markup hidden, and a redline that
+    # opens looking clean has failed at the one thing it is for.
+    report.shown_markup = _hygiene.show_markup(parts, revised_parts)
+    for note in report.shown_markup:
+        say(f"  {note}")
     made = _hygiene._comment_counts(parts)
     dropped = _hygiene._dedupe_comment_keys(parts)
     report.deduped_comments = [_hygiene._comment_note(k) for k in dropped]

@@ -956,6 +956,126 @@ def test_every_DOWNGRADE_is_one_character_for_one():
         assert len(glyph) == 1 and len(plain) == 1, (glyph, plain)
 
 
+# ------------------------------------------- the DASHES (2026-11-25) ------
+#
+# FLOPsExport: `λ ≈ 0.04–0.07` came back from Compare as `0.04-0.07`, in no
+# revision, so both views showed a hyphen neither input had. A probe pair
+# then measured every dash: en, em, non-breaking hyphen and figure dash all
+# come back as a hyphen — and a LEADING en dash as U+2212.
+
+@pytest.mark.parametrize("dash", ["–", "—", "‑", "‒"])
+def test_a_flattened_DASH_is_put_back(dash):
+    built = _parts_with("0.04-0.07")
+
+    restored = restore_math_glyphs(built, _parts_with(f"0.04{dash}0.07"))
+
+    assert restored == [f"word/document.xml: '0.04-0.07' -> '0.04{dash}0.07'"]
+    assert f"0.04{dash}0.07" in built["word/document.xml"].decode("utf-8")
+
+
+def test_a_dash_Word_wrote_as_a_MINUS_is_put_back():
+    """The flattened form is not one character: Word wrote `–1` back as
+    `−1`. Keyed on the built run as it stands, no source run is `−1`, so
+    the run pass has to compare both sides downgraded. And the repair
+    LOWERS a character here (U+2212 to U+2013) — every earlier entry
+    raised one, which three equivalence claims had come to rely on."""
+    built = _parts_with("−1")
+
+    restored = restore_math_glyphs(built, _parts_with("–1"))
+
+    assert restored == ["word/document.xml: '−1' -> '–1'"]
+    assert "<m:t>–1</m:t>" in built["word/document.xml"].decode("utf-8")
+
+
+def test_a_FUSED_equation_whose_dash_came_back_as_a_minus_is_put_back():
+    """The equation pass, on the same shape: no source run holds `=−1`,
+    and the equation's flattened text answers. `back` sorts BELOW `built`
+    here, so a `<=` in place of the `==` guard would leave it."""
+    built = _runs("x", "=−1")
+
+    restored = restore_math_glyphs(built, _runs("x", "=", "–", "1"))
+
+    assert restored == ["word/document.xml: equation 'x=−1' -> 'x=–1'"]
+    assert "<m:t>=–1</m:t>" in built["word/document.xml"].decode("utf-8")
+
+
+def test_a_hyphen_range_the_source_SPELLS_with_a_hyphen_stays():
+    """The dashes widened the table, not the guard: a hyphen the source
+    has is a hyphen."""
+    built = _parts_with("0.04-0.07")
+
+    assert restore_math_glyphs(built, _parts_with("0.04-0.07")) == []
+
+
+# --------------------------------------- the redline's VIEW (2026-11-25) ---
+#
+# Word persists the Compare window's Draft view with markup hidden into
+# the extracted settings.xml. FLOPsExport L3 opened 3,670 insertions as a
+# clean manuscript.
+
+_VIEW_SET = ('<w:settings xmlns:w="http://schemas.openxmlformats.org/'
+        'wordprocessingml/2006/main">{}</w:settings>')
+
+
+def _view_settings(inner: str) -> dict[str, bytes]:
+    return {"word/settings.xml": _VIEW_SET.format(inner).encode()}
+
+
+def test_show_markup_removes_the_hidden_markup_and_the_draft_view():
+    from docxkit.hygiene import show_markup
+
+    built = _view_settings('<w:view w:val="normal"/><w:zoom w:percent="100"/>'
+                      '<w:revisionView w:markup="0"/><w:trackRevisions/>')
+
+    notes = show_markup(built, _view_settings('<w:zoom w:percent="100"/>'))
+
+    assert built["word/settings.xml"].decode() == _VIEW_SET.format(
+        '<w:zoom w:percent="100"/><w:trackRevisions/>'), \
+        "only the two elements may change"
+    assert len(notes) == 2 and "revisionView" in notes[0]
+
+
+def test_show_markup_takes_the_VIEW_the_clean_copy_has():
+    """An author who keeps the manuscript in Web Layout gets it back;
+    Draft was the Compare window's, not theirs."""
+    from docxkit.hygiene import show_markup
+
+    built = _view_settings('<w:view w:val="normal"/>')
+
+    show_markup(built, _view_settings('<w:view w:val="web"/>'))
+
+    assert built["word/settings.xml"].decode() == _VIEW_SET.format(
+        '<w:view w:val="web"/>')
+
+
+def test_show_markup_leaves_a_redline_that_already_shows_alone():
+    from docxkit.hygiene import show_markup
+
+    built = _view_settings('<w:view w:val="web"/><w:zoom w:percent="90"/>')
+    before = dict(built)
+
+    assert show_markup(built, _view_settings('<w:view w:val="web"/>')) == []
+    assert built == before
+    assert show_markup({}, _view_settings("")) == []
+
+
+@pytest.mark.parametrize(("element", "hides"), [
+    ('<w:revisionView w:markup="0"/>', True),
+    ('<w:revisionView w:insDel="false"/>', True),
+    ('<w:revisionView w:comments="off"/>', True),
+    ('<w:revisionView w:formatting="0"></w:revisionView>', True),
+    ('<w:revisionView w:markup="1"/>', False),
+    ('<w:revisionView/>', False),
+    ("", False),
+])
+def test_hidden_markup_names_the_setting_that_hides_a_layer(element, hides):
+    from docxkit.hygiene import hidden_markup
+
+    found = hidden_markup(_view_settings(element))
+
+    assert found == (element if hides else "")
+
+
 # ---------------------------------------------- the relationship ids ------
 #
 # `_free_rid` decides which id a restored part is referenced by, and it

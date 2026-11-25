@@ -264,11 +264,36 @@ def _paras(root: _Element | None) -> list[str]:
     revised equation behind — while it still sees every word of prose
     the same accept took with it. The empties stay so ``¶n`` counts the
     paragraph a reader would count.
+
+    A note part's SEPARATORS are not paragraphs a reader counts, and
+    they are skipped: the rule above the first note and above its
+    continuation, which Word writes as notes of their own
+    (``w:type="separator"`` / ``"continuationSeparator"``) holding a
+    `w:separator` mark and no text. Word's Compare writes an
+    ``endnotes.xml`` of nothing but those two into the redline when
+    neither input has one, so a part-by-part comparison read two empty
+    paragraphs against none and refused the build on both views as
+    ``endnotes ¶1: '' vs ''`` (FLOPsExport L3, 2026-11-25) — which is
+    why that paper built with `accept_check=False`, and why an en dash
+    Compare flattened in an equation went out unseen.
     """
     if root is None:
         return []
     return ["".join((t.text or "") for t in p.iter(W + "t"))
-            for p in root.iter(W + "p")]
+            for p in root.iter(W + "p")
+            if not _is_separator(p.getparent())]
+
+
+#: The note kinds Word writes as page furniture: the rule and its
+#: continuation. `continuationNotice` is not among them — it is the
+#: author's own "continued on the next page" text when it exists.
+_SEPARATOR_NOTES = frozenset({"separator", "continuationSeparator"})
+
+
+def _is_separator(note: _Element | None) -> bool:
+    return (note is not None
+            and note.tag in (W + "footnote", W + "endnote")
+            and note.get(W + "type") in _SEPARATOR_NOTES)
 
 
 def _simulate(parts: Parts, how: Callable[[str], str]) -> Parts:

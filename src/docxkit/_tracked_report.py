@@ -269,6 +269,10 @@ class BuildReport:
         #: no longer carried, and the build copied back by VALUE. See
         #: :func:`docxkit.hygiene.carry_properties`.
         self.carried_properties: list[str] = []
+        #: View settings Word persisted from the Compare window, which
+        #: would have opened the redline with its markup hidden. See
+        #: :func:`docxkit.hygiene.show_markup`.
+        self.shown_markup: list[str] = []
         #: Math runs whose glyph Word flattened while rewriting the
         #: OMML, put back from what a source really spells. See
         #: :func:`docxkit.hygiene.restore_math_glyphs`.
@@ -355,6 +359,8 @@ class BuildReport:
         if self.carried_properties:
             lines.append(f"  properties carried back into core.xml: "
                          f"{', '.join(self.carried_properties)}")
+        for note in self.shown_markup:
+            lines.append(f"  view: {note}")
         if self.dropped:
             lines.append(f"  Word's Compare dropped {len(self.dropped)} "
                          "thing(s) the revised copy had:")

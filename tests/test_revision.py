@@ -4916,9 +4916,12 @@ def test_a_glyph_mismatch_is_MATH_ONLY_only_when_both_views_agree(
     streams empty, so `<=`, `>=` and `is` all agree with `==`) and with a
     real edit that happened to sort upward. Found by mutation, 2026-09-11."""
     def parts(body: str, note_text: str | None) -> dict[str, bytes]:
+        # The body in an EQUATION: Word flattens glyphs only there, and
+        # the label is a claim about equations (2026-11-25).
+        eq = f"<m:oMath><m:r><m:t>{body}</m:t></m:r></m:oMath>"
         if note_text is None:
-            return make_parts(para(run(body)))
-        return make_parts(para(run(body), _FOOTNOTE_REF),
+            return make_parts(para(eq))
+        return make_parts(para(eq, _FOOTNOTE_REF),
                           footnotes=notes("footnotes",
                                           note(note_text, nid=2)))
 
@@ -5489,6 +5492,18 @@ def test_a_downgraded_equation_glyph_is_a_LOSS():
 
     assert [str(x) for x in found] == ["glyph '\u22120.398 -> -0.398'"]
     assert found[0].kind == "glyph"
+
+
+def test_a_dash_Word_wrote_back_as_a_MINUS_is_a_glyph_loss():
+    """A leading en dash comes back from Word as U+2212, not as a hyphen
+    (measured 2026-11-25), so the run that appears is not the lost one
+    downgraded — it is one that downgrades to the same thing. Keyed on
+    the lost run's own downgraded form, this was invisible."""
+    prev, work = _math_pair("–1", "−1")
+
+    found = revision.losses(work, prev)
+
+    assert [str(x) for x in found] == ["glyph '–1 -> −1'"]
 
 
 def test_an_equation_the_AUTHOR_changed_is_not_a_glyph_loss():

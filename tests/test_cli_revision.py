@@ -1096,11 +1096,19 @@ def test_validate_says_WHICH_VIEW_a_glyph_difference_is_about(
 
     The gate still fails, and should: the two views disagree. What
     changes is that the report says which one it is judging, and that
-    every difference it found is that substitution and nothing else."""
-    write(project.prev, make_parts(
-        para(run("the gap is − 0.15 in every year"))))
-    write(project.batch, make_parts(
-        para(run("the gap is - 0.15 in every year"))))
+    every difference it found is that substitution and nothing else.
+
+    The minus sits in an EQUATION, which is the only place Word does
+    this; in prose it is an edit, and since 2026-11-25 it is reported
+    as one (`test_a_PROSE_dash_is_never_called_a_math_downgrade`)."""
+    def gap(value: str) -> dict[str, bytes]:
+        return make_parts(para(
+            run("the gap is ", preserve=True),
+            f"<m:oMath><m:r><m:t>{value}</m:t></m:r></m:oMath>",
+            run(" in every year", preserve=True)))
+
+    write(project.prev, gap("− 0.15"))
+    write(project.batch, gap("- 0.15"))
 
     code, _ = run_cli(monkeypatch, "revision", "validate", "--no-word",
                       "--paper", str(project.root))
@@ -1129,6 +1137,47 @@ def test_a_REAL_edit_is_not_called_a_math_downgrade(monkeypatch, project,
     out = capsys.readouterr().out
     assert "GLYPH (reject-all vs baseline)" in out, out
     assert "math character Word downgrades" not in out, out
+
+
+def test_a_PROSE_dash_is_never_called_a_math_downgrade(monkeypatch, project,
+                                                       capsys):
+    """The table holds the dashes since 2026-11-25 (FLOPsExport), and
+    prose is full of en dashes. Downgrading the whole stream would tell
+    an author whose batch turned "1990–2000" into "1990-2000" that Word
+    did it inside an equation. Only the equations are downgraded."""
+    write(project.prev, make_parts(para(run("from 1990–2000 onwards"))))
+    write(project.batch, make_parts(para(run("from 1990-2000 onwards"))))
+
+    code, _ = run_cli(monkeypatch, "revision", "validate", "--no-word",
+                      "--paper", str(project.root))
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "GLYPH (reject-all vs baseline)" in out, out
+    assert "math character Word downgrades" not in out, out
+
+
+def test_validate_FAILS_a_batch_that_opens_with_its_markup_hidden(
+        monkeypatch, project, capsys):
+    """FLOPsExport L3, 2026-11-25: the redline's settings carried
+    `w:revisionView w:markup="0"`, so Word opened 3,670 insertions as a
+    clean-looking manuscript. Every text gate passes on such a file —
+    the revisions are all there — and the reader still sees none."""
+    body = make_parts(para(run("the same words")))
+    write(project.prev, body)
+    hidden = dict(body)
+    hidden["word/settings.xml"] = (
+        b'<w:settings xmlns:w="http://schemas.openxmlformats.org/'
+        b'wordprocessingml/2006/main"><w:revisionView w:markup="0"/>'
+        b"</w:settings>")
+    write(project.batch, hidden)
+
+    code, _ = run_cli(monkeypatch, "revision", "validate", "--no-word",
+                      "--paper", str(project.root))
+
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "== view ==" in out and 'w:markup="0"' in out, out
 
 
 def test_validate_names_a_moved_footnote_anchor(monkeypatch, project,

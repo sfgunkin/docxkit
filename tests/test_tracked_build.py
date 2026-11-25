@@ -1327,6 +1327,27 @@ def test_the_build_SAYS_it_carried_Track_Changes_across():
     assert any("Track Changes was ON" in s for s in said)
 
 
+def test_the_build_OPENS_the_redline_with_its_markup_shown():
+    """FLOPsExport L3 (2026-11-25): Word persisted the Compare window's
+    Draft view with markup hidden into the extracted settings, and the
+    redline opened as a clean manuscript. `_carry_rewrites` is where the
+    build fixes the settings part Compare rebuilt, and where it says so."""
+    def settings(inner: str) -> bytes:
+        return (f"<w:settings {NS}>{inner}</w:settings>").encode()
+
+    parts = {"word/settings.xml": settings(
+        '<w:view w:val="normal"/><w:revisionView w:markup="0"/>')}
+    report, said = tracked.BuildReport(), list[str]()
+
+    tracked._carry_rewrites(parts, {}, {"word/settings.xml": settings("")},
+                            report, said.append)
+
+    assert parts["word/settings.xml"] == settings("")
+    assert len(report.shown_markup) == 2
+    assert any("markup hidden" in s for s in said)
+    assert "view: settings.xml" in report.format()
+
+
 def test_a_comment_count_Word_cannot_give_reads_as_NONE():
     """...so the scaffold is seeded: one comment too many costs nothing,
     one too few fails the build with ScaffoldMissing."""

@@ -60,9 +60,11 @@ __all__ = [
     "SpacingReport",
     "carry_properties",
     "dedupe_comments",
+    "hidden_markup",
     "keep_tracking",
     "restore_math_glyphs",
     "restore_parts",
+    "show_markup",
     "smarten",
     "smarten_parts",
     "strip_parts",
@@ -705,6 +707,72 @@ def keep_tracking(parts: Parts, source: Parts) -> bool:
     return True
 
 
+#: `w:revisionView` in either spelling Word writes: empty, or opened and
+#: closed with nothing inside.
+_REVISION_VIEW_RE = re.compile(
+    r"<w:revisionView\b[^>]*?(?:/>|>\s*</w:revisionView>)")
+_VIEW_RE = re.compile(r"<w:view\b[^>]*?(?:/>|>\s*</w:view>)")
+
+
+def hidden_markup(parts: Parts) -> str:
+    """The `w:revisionView` that hides something on open, or "".
+
+    A redline exists to SHOW its revisions. `w:revisionView` with any of
+    `w:markup`, `w:insDel`, `w:formatting`, `w:comments` or `w:inkAnnotations`
+    off opens the file with that layer hidden, and a reader sees a
+    manuscript that looks clean while the package holds thousands of
+    marks (FLOPsExport L3, 2026-11-25: 3,670 `w:ins`, opened as nothing).
+    No text gate can see it, and neither can a PDF export of the default
+    view — it is a setting, not content.
+    """
+    xml = parts.get(_SETTINGS, b"").decode("utf-8", "replace")
+    m = _REVISION_VIEW_RE.search(xml)
+    if m is None:
+        return ""
+    off = re.search(r'\bw:(?:markup|insDel|formatting|comments|'
+                    r'inkAnnotations)="(?:0|false|off)"', m.group(0))
+    return m.group(0) if off else ""
+
+
+def show_markup(parts: Parts, source: Parts) -> list[str]:
+    """Open a redline the way a redline is read: markup shown.
+
+    Word's Compare result is put in Draft view with markup hidden while
+    `tracked.build` works on it — balloon layout is pure cost — and Word
+    serialises that WINDOW state into the extracted `settings.xml`:
+    ``<w:revisionView w:markup="0"/>`` and ``<w:view w:val="normal"/>``,
+    in neither input. Measured on a two-paragraph probe pair, 2026-11-25:
+    both elements, every build. Why a FLOPsExport build of 2026-11-15
+    carried neither was not found, which is the reason this repairs the
+    package rather than the COM window — it holds whatever Word decided
+    to persist.
+
+    `w:revisionView` goes whatever it says, since a redline that hides a
+    layer is never what is meant; `w:view` is taken from `source`, the
+    clean document, or dropped if that has none (Print Layout, Word's
+    default). Mutates `parts`; returns one line per element changed.
+    """
+    xml = parts.get(_SETTINGS, b"").decode("utf-8", "replace")
+    if not xml:
+        return []
+    done: list[str] = []
+    if (m := _REVISION_VIEW_RE.search(xml)) is not None:
+        xml = xml[:m.start()] + xml[m.end():]
+        done.append(f"settings.xml: {m.group(0)} removed (the redline "
+                    f"opened with its markup hidden)")
+    want = _VIEW_RE.search(source.get(_SETTINGS, b"").decode("utf-8",
+                                                              "replace"))
+    have = _VIEW_RE.search(xml)
+    if have is not None and (want is None or want.group(0) != have.group(0)):
+        new = want.group(0) if want is not None else ""
+        xml = xml[:have.start()] + new + xml[have.end():]
+        done.append(f"settings.xml: {have.group(0)} -> "
+                    f"{new or 'none (Print Layout)'}")
+    if done:
+        parts[_SETTINGS] = xml.encode("utf-8")
+    return done
+
+
 def dedupe_comments(parts: Parts) -> list[str]:
     """Drop a comment that says the same thing twice, and say which.
 
@@ -1336,7 +1404,21 @@ def smarten(xml: str) -> tuple[str, SmartenReport]:
 #: Aging_Well 2026-08-26, where a `\varrho` discount rate and an `\ell`
 #: instrument index came back as their plain cousins in ten and five
 #: equations and `tracked.build` refused the batch on gate 4.
-MATH_DOWNGRADES = {"−": "-", "′": "'", "𝜚": "ϱ", "ℓ": "l"}
+#:
+#: The DASHES, measured on FLOPsExport 2026-11-25 (`λ ≈ 0.04` U+2013
+#: `0.07` came back as `0.04-0.07`, untracked, in both views) and then on a
+#: probe
+#: pair of thirteen glyphs: the en dash, the em dash, the non-breaking
+#: hyphen and the figure dash all come back as a hyphen between digits or
+#: letters — and a LEADING en dash comes back as U+2212 instead. So the
+#: flattened form is not one character, which is why every dash maps to
+#: the hyphen here and the run pass compares the two sides DOWNGRADED:
+#: U+2212 and the hyphen are the same key, and the source says which
+#: dash it was. NBSP, the thin and narrow spaces, the double prime, the
+#: multiplication sign, curly quotes, the ellipsis and the middle dot all
+#: came through unchanged, and are not here for that reason.
+MATH_DOWNGRADES = {"−": "-", "′": "'", "𝜚": "ϱ", "ℓ": "l",
+                   "–": "-", "—": "-", "‑": "-", "‒": "-"}
 
 _MATH_T_RE = re.compile(r"(<m:t[^>]*>)([^<]*)(</m:t>)")
 #: One equation. `[ >]` after the name excludes `m:oMathPara`, which
@@ -1455,14 +1537,18 @@ def restore_math_glyphs(parts: Parts,
             continue
 
         def fix(m: re.Match[str], part: str = name) -> str:
-            # `back == m.group(2)` was a second guard here and could not
-            # fire: `wanted` is keyed on the DOWNGRADED form and drops
-            # every entry whose value equals its key, so a hit is always
-            # a change. Four mutants were living inside it (2026-08-19).
-            back = wanted.get(m.group(2))
-            if back is None:
+            # Keyed on the built run DOWNGRADED, as the source runs are:
+            # Word writes a flattened dash as a hyphen in one position and
+            # as U+2212 in another (a leading en dash), so the built text
+            # is not always the key itself. Which reopens the guard that
+            # was retired on 2026-08-19 as unreachable: a run that already
+            # says what the source says downgrades to the key too, and is
+            # not a repair.
+            built = m.group(2)
+            back = wanted.get(_downgraded(built))
+            if back is None or back == built:
                 return m.group(0)
-            restored.append(f"{part}: {m.group(2)!r} -> {back!r}")
+            restored.append(f"{part}: {built!r} -> {back!r}")
             return m.group(1) + back + m.group(3)
 
         out = _restore_by_equation(_MATH_T_RE.sub(fix, text),
