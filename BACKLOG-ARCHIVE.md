@@ -14,6 +14,71 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 `tracked.build` ships a redline whose settings hide its own markup (`w:revisionView w:markup="0"`)~~ — FIXED 25.11, `224e9e9`
+
+<!-- status: fixed -->
+
+Found 2026-11-25 on FLOPsExport (L3, the marked-changes manuscript for the referees). The built redline's
+`word/settings.xml` carries `<w:revisionView w:markup="0"/>`; neither input has a `revisionView`. Word opens the file
+with revision marks hidden, so a referee sees a clean-looking manuscript although the package holds 3,670 `w:ins` and
+1,468 `w:del` (Word: 2,695 revisions). Likely source: `tracked.py:936` calls `_word.draft_view(cmp_)`, which sets
+`ShowRevisionsAndComments = False` on the Compare window for speed, before the package is extracted. Open question:
+`draft_view` has been there since 0.1.0, but a redline built from the same paper script on 2026-11-15 has no
+`revisionView`; something between the two builds (docxkit's settings carry-over, or an Office update) made the view
+persist. Not found.
+
+**Why it matters.** The deliverable's one job is to show the changes. No gate looks at view settings, and a PDF check
+through `docxkit pdf` cannot catch it either (see the next entry), so the defect is invisible end to end.
+
+**Suggested fix.** Restore the view before extraction (`ShowRevisionsAndComments = True`, `RevisionsView = 0`), or
+strip `w:revisionView` from the redline's settings as the last package step, and add a gate: a redline whose
+settings hide markup or insertions/deletions fails the build.
+
+**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` removes `w:revisionView` from the built
+redline's settings, `guard.restamp()`s, and asserts it is gone.
+
+**What changed.** Reproduced on a fresh two-paragraph pair through Word: every build wrote `<w:revisionView w:markup="0"/>` AND `<w:view w:val="normal"/>` (Draft view — the entry had not noticed the second) into the redline's settings, in neither input. The cause is `_word.draft_view` on the Compare window; why the 2026-11-15 FLOPs build carried neither was not found, so the repair is on the PACKAGE rather than the COM window — it holds whatever Word decides to persist. New `hygiene.show_markup(parts, source)`, run by `tracked._carry_rewrites` (the step that already fixes the settings part Compare rebuilds): removes `w:revisionView`, takes `w:view` from the clean copy or drops it (Print Layout), and edits only those bytes; reported as `BuildReport.shown_markup` and printed as `view:` lines.
+
+The gate: `hygiene.hidden_markup(parts)` names a `w:revisionView` that turns off markup, insDel, formatting, comments or inkAnnotations; `revision validate` reports it as `== view ==` and it is a ladder failure (exit 1), since a batch the author opens as clean is not reviewable. The build itself cannot ship one any more, so the gate is for redlines from elsewhere.
+
+Verified on FLOPsExport L3 (copies, worktree code): both elements removed, Word verifies the file. Tests: `test_show_markup_*`, `test_hidden_markup_names_the_setting_that_hides_a_layer`, `test_the_build_OPENS_the_redline_with_its_markup_shown`, `test_validate_FAILS_a_batch_that_opens_with_its_markup_hidden` — all fail on the previous code.
+
+**Workaround.** FLOPsExport `work/jited_rr1/build_redline.py`'s `revisionView` strip is now redundant; removed from that script with this close.
+
+### ~~S2 Word's Compare rewrites an en dash inside an OMML run to a hyphen, untracked, and no default gate reports it~~ — FIXED 25.11, `224e9e9`
+
+<!-- status: fixed -->
+
+Found 2026-11-25 on FLOPsExport (JITED R&R1, L3), `tracked.build(submitted_anon.docx, JITED_manuscript_anonymous.docx,
+…)`. Both documents carry the inline equation `λ ≈ 0.04–0.07` with U+2013 inside one `m:t`
+(`<m:t xml:space="preserve"> ≈ 0.04–0.07</m:t>`); only the subscript changed (ij → jk). The redline carries
+`≈ 0.04-0.07` with U+002D, in an `m:r` with no revision markup around it, so accept-all and reject-all both show a
+hyphen that neither input has. It is Word, not `_resolve_math`: a probe with `resolve_math=False` gives the same
+untracked hyphen (the subscripts stay tracked as del/ins).
+
+**Why it matters.** The redline is the file referees and editors read as "what changed", and it silently shows a
+character the paper does not contain. The build ran under `reject_check=False, accept_check=False` (the paper's
+`--relaxed`, needed because Compare loses 17 `*txt` bookmarks on reject-all); the strict build stops at the bookmark
+gate first, so this surfaced only through the paper's own accept-all == revised text check (1 paragraph). A relaxed
+build has no docxkit-side text comparison at all.
+
+**Suggested fix.** (1) `hygiene.restore_math_glyphs` already repairs this class from the source documents, but
+`MATH_DOWNGRADES` (`hygiene.py:1339`) lacks `"–": "-"`; add it (and measure U+2014 and NBSP inside math), and run
+`restore_math_glyphs(red, orig, rev)` inside `tracked.build` rather than leaving it to each paper. (2) Keep an
+accept-all text comparison (body, footnotes, math text included) in every build, relaxed or not; `relaxed` should
+waive the structure gates, not the text one.
+
+**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` runs `restore_math_glyphs` with
+`MATH_DOWNGRADES` extended locally by the en dash, `guard.restamp()`s, and re-runs its accept-all text check.
+
+**What changed.** Reproduced through Word on a probe pair before fixing, then measured: of thirteen glyphs placed in equations of an otherwise identical pair, Compare flattened the en dash, em dash, non-breaking hyphen and figure dash (and U+2212 between digits) to a hyphen, and a LEADING en dash to U+2212; NBSP, thin/narrow spaces, double prime, ×, curly quotes, ellipsis and middle dot came through unchanged. `MATH_DOWNGRADES` gains the four dashes. Because the flattened form is not one character, the run pass now keys on the built run DOWNGRADED (as the source runs always were), which reopened the `back == built` guard retired on 2026-08-19. On the probe, master restored 2 of 12 dash equations and the fix 12 of 12.
+
+**Part (2), the text gate in a relaxed build, had a different cause.** The FLOPs build turned `accept_check` off because of a false positive: Compare writes an `endnotes.xml` of nothing but Word's two separator notes into a redline whose inputs have none, and `_paras` read them as two empty paragraphs against zero — `endnotes ¶1: '' vs ''` on BOTH gates. `_paras` now skips `separator`/`continuationSeparator` notes. With that, the FLOPs L3 pair builds with `accept_check=True`: `unaccepted`, `accepted_math` and `accepted_losses` all empty, the en dash restored, Word verifies 2,695 revisions. The paper's "relaxed" needs only `reject_check=False` (bookmarks and rebuilt tables' cell properties, which are under that switch), so the text gate stays on and no new knob was needed.
+
+Also: `validate`'s `glyph_math_only` now downgrades the EQUATIONS only (`_glyph(downgrade_math=True)`) — with the dashes in the table, downgrading prose too would have labelled an edited prose en dash as Word's doing; `_downgraded_math` (losses) matches the gained run by its downgraded form. Three `equivalents.toml` claims that relied on "every repair raises a character" are removed; U+2212 → U+2013 lowers one, and `test_a_dash_Word_wrote_as_a_MINUS_is_put_back` / `test_a_FUSED_equation_whose_dash_came_back_as_a_minus_is_put_back` kill those mutants. All new tests fail on the previous code (19 + the prose guard against the validate change alone + 2 separator tests).
+
+**Workaround.** FLOPsExport `work/jited_rr1/build_redline.py`'s local `MATH_DOWNGRADES` extension is now redundant; removed from that script with this close.
+
 ### ~~S1 A bookmark inside a `w:moveTo` survives the XML reject view and not Word's Reject All~~ — FIXED 22.11, `ce2031a`
 
 <!-- status: fixed -->

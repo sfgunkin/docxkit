@@ -1075,53 +1075,6 @@ follow Word. Measure what Word does with a field-label caption across a save bef
 
 **Workaround in use.** The paper's checkers accept both places (notes_trim protocol, "Links inside the notes").
 
-### S2 Word's Compare rewrites an en dash inside an OMML run to a hyphen, untracked, and no default gate reports it
-<!-- status: open -->
-
-Found 2026-11-25 on FLOPsExport (JITED R&R1, L3), `tracked.build(submitted_anon.docx, JITED_manuscript_anonymous.docx,
-…)`. Both documents carry the inline equation `λ ≈ 0.04–0.07` with U+2013 inside one `m:t`
-(`<m:t xml:space="preserve"> ≈ 0.04–0.07</m:t>`); only the subscript changed (ij → jk). The redline carries
-`≈ 0.04-0.07` with U+002D, in an `m:r` with no revision markup around it, so accept-all and reject-all both show a
-hyphen that neither input has. It is Word, not `_resolve_math`: a probe with `resolve_math=False` gives the same
-untracked hyphen (the subscripts stay tracked as del/ins).
-
-**Why it matters.** The redline is the file referees and editors read as "what changed", and it silently shows a
-character the paper does not contain. The build ran under `reject_check=False, accept_check=False` (the paper's
-`--relaxed`, needed because Compare loses 17 `*txt` bookmarks on reject-all); the strict build stops at the bookmark
-gate first, so this surfaced only through the paper's own accept-all == revised text check (1 paragraph). A relaxed
-build has no docxkit-side text comparison at all.
-
-**Suggested fix.** (1) `hygiene.restore_math_glyphs` already repairs this class from the source documents, but
-`MATH_DOWNGRADES` (`hygiene.py:1339`) lacks `"–": "-"`; add it (and measure U+2014 and NBSP inside math), and run
-`restore_math_glyphs(red, orig, rev)` inside `tracked.build` rather than leaving it to each paper. (2) Keep an
-accept-all text comparison (body, footnotes, math text included) in every build, relaxed or not; `relaxed` should
-waive the structure gates, not the text one.
-
-**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` runs `restore_math_glyphs` with
-`MATH_DOWNGRADES` extended locally by the en dash, `guard.restamp()`s, and re-runs its accept-all text check.
-
-### S2 `tracked.build` ships a redline whose settings hide its own markup (`w:revisionView w:markup="0"`)
-<!-- status: open -->
-
-Found 2026-11-25 on FLOPsExport (L3, the marked-changes manuscript for the referees). The built redline's
-`word/settings.xml` carries `<w:revisionView w:markup="0"/>`; neither input has a `revisionView`. Word opens the file
-with revision marks hidden, so a referee sees a clean-looking manuscript although the package holds 3,670 `w:ins` and
-1,468 `w:del` (Word: 2,695 revisions). Likely source: `tracked.py:936` calls `_word.draft_view(cmp_)`, which sets
-`ShowRevisionsAndComments = False` on the Compare window for speed, before the package is extracted. Open question:
-`draft_view` has been there since 0.1.0, but a redline built from the same paper script on 2026-11-15 has no
-`revisionView`; something between the two builds (docxkit's settings carry-over, or an Office update) made the view
-persist. Not found.
-
-**Why it matters.** The deliverable's one job is to show the changes. No gate looks at view settings, and a PDF check
-through `docxkit pdf` cannot catch it either (see the next entry), so the defect is invisible end to end.
-
-**Suggested fix.** Restore the view before extraction (`ShowRevisionsAndComments = True`, `RevisionsView = 0`), or
-strip `w:revisionView` from the redline's settings as the last package step, and add a gate: a redline whose
-settings hide markup or insertions/deletions fails the build.
-
-**Workaround in use.** FLOPsExport `work/jited_rr1/build_redline.py` removes `w:revisionView` from the built
-redline's settings, `guard.restamp()`s, and asserts it is gone.
-
 ### S4 `docxkit pdf` has no `--markup`, so the CLI cannot render a redline as a redline
 <!-- status: open -->
 
