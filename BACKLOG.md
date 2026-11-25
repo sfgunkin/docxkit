@@ -1006,32 +1006,6 @@ says which pass changed what.
 **Suggested fix.** A declared list of passes, each naming the invariant it keeps (for instance "the rejected
 text is unchanged"), checked centrally after each pass and named in the report when one breaks it.
 
-### S4 No call replaces prose with an inline equation: "symbols to OMML" composes replace_with_runs + a marker swap
-<!-- status: open -->
-
-Found 2026-11-20 on Month_of_birth R28 (the author: "convert all symbols in the text into OMML equations"; 82
-expressions in 31 paragraphs: `revision/notes/r28_inline_math.json`, script `revision/scripts/r28_inline_math.py`).
-`replace_with_runs` writes TEXT runs only, and `insert_in_para` inserts but does not delete, so turning
-"(*x*<sub>*i*</sub> ≥ 0)" into "(" + `m:oMath` + ")" has no one call. The paper does
-`replace_with_runs(old -> [left, MARK, right])`, with `old` the expression plus the shortest context that is
-unique in the paragraph (`replace_in_para` refuses a repeated anchor, and "τ" occurs six times in one
-paragraph), then swaps the marker run for the equation. Also hand-rolled: a per-character walk to check the
-expression IS the italic symbol and not a letter inside a word, and a gate that every character outside the
-expressions keeps its look. `latex_to_omml` output needed three fixes for inline use: no `w:rPr` on `m:r` (the
-paper's maths is Cambria Math + colour; the size must follow the replaced run, 10 pt in exhibit notes), a
-redundant `xmlns:m` on the root, and a `\text{ to }` run whose `m:t` lacks `xml:space="preserve"` (its spaces come
-out as NBSP, so it survives, but by luck).
-
-**Why it matters.** Every paper that typesets symbols in prose as italic runs (most of them, and `prose_math`
-already FINDS them) needs this edit, and each will rebuild the marker trick and its gates.
-
-**Suggested fix.** `edit.replace_with_math(para, old, omml, *, occurrence=None, rpr_from="run")`: the match and
-refusals of `replace_in_para`, an occurrence index (or a `within=` scope) for a repeated symbol, the equation's
-`m:r` given the run's size and the paper's maths face; and an `equations.inline(latex, look=…)` that returns
-paste-ready OMML. Test on the R28 pair (`prev.docx` before R28, `build/edited_r28.docx`).
-
-**Workaround in use.** The marker swap in `r28_inline_math.py`, gated as above.
-
 ### S4 A save in Word moves an exhibit's body-level bookmark into its caption when the label is plain text
 <!-- status: open -->
 

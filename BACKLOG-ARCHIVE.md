@@ -14,6 +14,39 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 No call replaces prose with an inline equation: "symbols to OMML" composes replace_with_runs + a marker swap~~ — FIXED 25.11, `4a12bee`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 on Month_of_birth R28 (the author: "convert all symbols in the text into OMML equations"; 82
+expressions in 31 paragraphs: `revision/notes/r28_inline_math.json`, script `revision/scripts/r28_inline_math.py`).
+`replace_with_runs` writes TEXT runs only, and `insert_in_para` inserts but does not delete, so turning
+"(*x*<sub>*i*</sub> ≥ 0)" into "(" + `m:oMath` + ")" has no one call. The paper does
+`replace_with_runs(old -> [left, MARK, right])`, with `old` the expression plus the shortest context that is
+unique in the paragraph (`replace_in_para` refuses a repeated anchor, and "τ" occurs six times in one
+paragraph), then swaps the marker run for the equation. Also hand-rolled: a per-character walk to check the
+expression IS the italic symbol and not a letter inside a word, and a gate that every character outside the
+expressions keeps its look. `latex_to_omml` output needed three fixes for inline use: no `w:rPr` on `m:r` (the
+paper's maths is Cambria Math + colour; the size must follow the replaced run, 10 pt in exhibit notes), a
+redundant `xmlns:m` on the root, and a `\text{ to }` run whose `m:t` lacks `xml:space="preserve"` (its spaces come
+out as NBSP, so it survives, but by luck).
+
+**Why it matters.** Every paper that typesets symbols in prose as italic runs (most of them, and `prose_math`
+already FINDS them) needs this edit, and each will rebuild the marker trick and its gates.
+
+**Suggested fix.** `edit.replace_with_math(para, old, omml, *, occurrence=None, rpr_from="run")`: the match and
+refusals of `replace_in_para`, an occurrence index (or a `within=` scope) for a repeated symbol, the equation's
+`m:r` given the run's size and the paper's maths face; and an `equations.inline(latex, look=…)` that returns
+paste-ready OMML. Test on the R28 pair (`prev.docx` before R28, `build/edited_r28.docx`).
+
+**Workaround in use.** The marker swap in `r28_inline_math.py`, gated as above.
+
+**What changed.** `edit.replace_with_math(para, old, omml, *, within=None, occurrence=None, allow_hyperlink, allow_notes)`: one `m:oMath` where `old` was. The match and every refusal are `replace_in_para`'s (it is called with `pre + marker + post`, and the marker run is spliced for the equation as `replace_with_runs` splices its runs; emptied runs removed). `within` is a stretch the paragraph holds once; `occurrence` picks which `old` inside it — needed on the first real run, since the shortest unique context for the symbol "i" was "i in". The rest of `within` keeps its runs and look, because `replace_in_para` narrows a match crossing a formatting change to the part that changes — the property R28 gated by hand per character. Each `m:r` that states no size takes the replaced run's `w:sz`/`w:szCs`, set through `set_run_property` on a stand-in run (the one place CT_RPr order is known); a run with its own size is left. `equations.inline(latex, *, rpr="", text_rpr=None)` is `latex_to_omml` made paste-ready: the root's redundant `xmlns:m` dropped, `xml:space="preserve"` on an edge-space `m:t`, `rpr` (whole `<w:rPr>`) on each bare maths run and `text_rpr` on each `m:nor` run; the size is deliberately left to `replace_with_math`.
+
+**Measured.** Replayed the R28 plan (`revision/notes/r28_inline_math.json`, 82 expressions in 31 paragraphs) through the two calls on the pre-R28 baseline (`build/rescue/mb5_rescue_20261120-212145-768632.docx`, sha 64d8a3aa): identical to the paper's hand-rolled `edited_r28.docx` in visible text, oMath count (6 → 88), equation text, equation sizes and the look of every character outside the maths, paragraph by paragraph; lint clean. Tests: `tests/test_replace_with_math.py` (14). `writer_oracle`'s `replace` probe answers `with_math` per seam (look of every run and the equation's size).
+
+**Workaround.** Month_of_birth `revision/scripts/applied/r28_inline_math.py` is an applied one-off and stays as the record of R28; a later round uses `inline` + `replace_with_math` instead of copying it.
+
 ### ~~S4 The exhibit link tools do not read footnotes: an exhibit cited only from a footnote cannot be linked from it~~ — FIXED 25.11, `7710e33`
 
 <!-- status: fixed -->
