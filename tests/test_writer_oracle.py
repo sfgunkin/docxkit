@@ -80,9 +80,10 @@ def test_crossrefs_probe_answers_per_caption_and_per_audit_bucket():
 
     answers = wo.probe_crossrefs(_package(body))
 
-    assert set(answers) == {"caption Table1"} | {
+    assert set(answers) == {"caption Table1", "marked Table1"} | {
         f"audit {side} {b}" for side in ("before", "after")
         for b in wo._XREF_BUCKETS}
+    assert answers["marked Table1"] == "False", "bare in the input"
     assert answers["audit before unlinked"] == "1"
     assert answers["audit after linked"] == "1"
     assert answers["audit after misplaced_anchor"] == "0"
