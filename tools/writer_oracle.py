@@ -75,6 +75,8 @@ PROBE_PARA = "<w:p><w:r><w:t>WRITER ORACLE PROBE</w:t></w:r></w:p>"
 Answers = dict[str, str]
 Package = dict[str, bytes]
 DOCUMENT = "word/document.xml"
+FOOTNOTES = "word/footnotes.xml"
+ENDNOTES = "word/endnotes.xml"
 
 
 # ---------------------------------------------------------------- probes --
@@ -257,6 +259,32 @@ def probe_link_more(parts: Package) -> Answers:
                 if counts.get(k) != n})
     for finding in lint_parts({**parts, DOCUMENT: new.encode("utf-8")}):
         out[f"lint {finding}"[:120]] = "yes"
+    return out
+
+
+def probe_link_notes(parts: Package) -> Answers:
+    """`crossrefs.link_notes` over each note part: the mentions it linked,
+    the caption bookmarks it planted, and the audit's `note_only` and
+    `dangling` afterwards — a planted bookmark that a link misses shows
+    as the second."""
+    from docxkit import crossrefs  # noqa: PLC0415
+    body = parts[DOCUMENT].decode("utf-8")
+    out: Answers = {}
+    for name in (FOOTNOTES, ENDNOTES):
+        if name not in parts:
+            continue
+        notes = parts[name].decode("utf-8")
+        others = [parts[n].decode("utf-8") for n in (FOOTNOTES, ENDNOTES)
+                  if n in parts and n != name]
+        body, notes, counts = crossrefs.link_notes(body, notes,
+                                                   other_parts=others)
+        out[f"{name} notes"] = _sha(notes)
+        out.update({f"{name} count {k}"[:120]: str(n)
+                    for k, n in counts.items()})
+        found = crossrefs.audit(body, also=[notes, *others])
+        for bucket in ("note_only", "dangling"):
+            out[f"{name} audit {bucket}"] = str(len(found.get(bucket, ())))
+    out["body"] = _sha(body)
     return out
 
 
@@ -568,6 +596,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "crossrefs": probe_crossrefs,
     "link_all": probe_link_all,
     "link_more": probe_link_more,
+    "link_notes": probe_link_notes,
     "link_rest": probe_link_rest,
     "renumber": probe_renumber,
     "builders": probe_builders,

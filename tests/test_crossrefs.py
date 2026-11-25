@@ -3341,3 +3341,94 @@ def test_rehome_False_reports_the_move_and_does_not_make_it():
     assert 'w:anchor="Figure2"' in first, "the mention is still linked"
     assert 'w:name="Figure2txt"' not in first
     assert out.count('w:name="Figure2txt"') == 1
+
+
+# --- mentions in the NOTES (backlog S4, Month_of_birth R23-R26) -------
+#
+# Once a round moved the appendix pointers into footnotes, all seven
+# appendix exhibits were named only in `footnotes.xml`, and the link
+# tools never wrote a link there: every footnote mention stayed plain
+# while every body mention was a link.
+
+
+def _notes(*bodies: str) -> str:
+    """A footnotes part, one footnote per body, ids from 2."""
+    return ("<w:footnotes>" + "".join(
+        f'<w:footnote w:id="{i}">{b}</w:footnote>'
+        for i, b in enumerate(bodies, 2)) + "</w:footnotes>")
+
+
+def _body(*, bookmarked: bool) -> str:
+    xml = doc(para(run("The main text never names the appendix.")),
+              para(run("Table A3. Estimates by cohort")),
+              para(run("Table A4. Estimates by region")))
+    return _with_caption_marks(xml) if bookmarked else xml
+
+
+def test_link_notes_links_a_footnote_mention_to_the_body_caption():
+    body = _body(bookmarked=True)
+    notes = _notes(para(run("Table A3 reports these estimates.")))
+
+    new_body, new_notes, counts = crossrefs.link_notes(body, notes)
+
+    assert new_body == body, "a bookmarked caption is not touched"
+    assert counts == {"TableA3": 1}
+    assert '<w:hyperlink w:anchor="TableA3"' in new_notes
+    assert "TableA3txt" not in new_notes, "a note is not the first mention"
+
+
+def test_link_notes_links_a_RANGE_in_a_note_as_link_more_does():
+    body = _body(bookmarked=True)
+    notes = _notes(para(run("Tables A3 and A4 report them.")))
+
+    _, new_notes, counts = crossrefs.link_notes(body, notes)
+
+    assert counts == {"TableA3": 1, "TableA4": 1}
+    assert new_notes.count("<w:hyperlink") == 2
+
+
+def test_link_notes_BOOKMARKS_a_caption_that_has_none():
+    """The note is that exhibit's only mention, so nothing else will
+    plant its bookmark, and the link would dangle without one. The id is
+    free across the body, the notes and every other part given."""
+    body = _body(bookmarked=False)
+    notes = _notes(para(run("Table A4 reports these.")),
+                   '<w:p><w:bookmarkStart w:id="7" w:name="n"/>'
+                   '<w:bookmarkEnd w:id="7"/></w:p>')
+
+    new_body, new_notes, counts = crossrefs.link_notes(
+        body, notes, other_parts=['<w:bookmarkStart w:id="8" w:name="e"/>'])
+
+    assert counts == {"TableA4 bookmarked": 1, "TableA4": 1}
+    assert '<w:bookmarkStart w:id="9" w:name="TableA4"/>' in new_body
+    assert "TableA3" not in new_body, "an exhibit nobody names stays bare"
+    assert crossrefs.audit(new_body, also=new_notes)["dangling"] == []
+
+
+def test_link_notes_is_a_no_op_the_second_time():
+    body = _body(bookmarked=False)
+    notes = _notes(para(run("Table A3 reports these.")))
+
+    body1, notes1, _ = crossrefs.link_notes(body, notes)
+    body2, notes2, counts = crossrefs.link_notes(body1, notes1)
+
+    assert (body2, notes2, counts) == (body1, notes1, {})
+
+
+def test_audit_files_an_exhibit_cited_only_from_a_note_as_NOTE_ONLY():
+    """`caption_only` meant "uncited OR cited from a note", so a paper had
+    to exempt the bucket, and a note mention that LOST its link would go
+    unseen. Linked from a note, it is `note_only`; unlinked again, it is
+    back in `caption_only` where a gate sees it."""
+    body = _body(bookmarked=True)
+    _, linked_notes, _ = crossrefs.link_notes(
+        body, _notes(para(run("Table A3 reports these."))))
+
+    found = crossrefs.audit(body, also=linked_notes)
+    plain = crossrefs.audit(
+        body, also=_notes(para(run("Table A3 reports these."))))
+
+    assert found["note_only"] == ["TableA3"]
+    assert found["caption_only"] == ["TableA4"]
+    assert plain["note_only"] == []
+    assert plain["caption_only"] == ["TableA3", "TableA4"]

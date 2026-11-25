@@ -102,6 +102,7 @@ __all__ = [
     "find_captions",
     "link",
     "link_more",
+    "link_notes",
     "reaching",
     "unlink",
 ]
@@ -1087,6 +1088,14 @@ def audit(xml: str, *,
     Parental Style, and the false flag was written down as a known
     quirk twice before it was read as the bug it is. Captions are still
     sought in `xml` only — those live in the body.
+
+    ``note_only``: the caption is bookmarked, has no in-text marker, and
+    a link in one of the `also` parts reaches it — an exhibit cited only
+    from a footnote or endnote, linked there by :func:`link_notes`. It
+    has no ``<key>txt`` to come back to by construction, and counting it
+    as ``caption_only`` made that bucket mean "uncited OR cited from a
+    note", so a paper's gate had to exempt it wholesale and a note
+    mention that LOST its link went unseen (Month_of_birth R26).
     """
     others = [also] if isinstance(also, str) else list(also)
     every = [xml, *others]
@@ -1096,6 +1105,7 @@ def audit(xml: str, *,
     # to a field pointing at a bookmark that is gone, which is the same
     # half-answer `linked` gave.
     reached = reaching(*every)
+    from_notes = reaching(*others)
 
     exhibit_re = re.compile(
         rf"^({'|'.join(re.escape(w) for w in labels)})(\d+)$")
@@ -1103,7 +1113,7 @@ def audit(xml: str, *,
     mentions = _mention_offsets(xml)
     paras = [m.start() for m in PARA_RE.finditer(xml)]
     linked, caption_only, mention_only, misnamed = [], [], [], []
-    misplaced, unlinked, unreached = [], [], []
+    misplaced, unlinked, unreached, note_only = [], [], [], []
     for cap in find_captions(xml, labels=labels):
         has_cap = cap.name in names
         has_txt = cap.mention_name in names
@@ -1117,6 +1127,8 @@ def audit(xml: str, *,
                 unreached.append(f"{cap.name}: " + " and ".join(gone))
             else:
                 linked.append(cap.name)
+        elif has_cap and cap.name in from_notes:
+            note_only.append(cap.name)
         elif has_cap:
             caption_only.append(cap.name)
         elif has_txt:
@@ -1153,6 +1165,7 @@ def audit(xml: str, *,
         "unlinked": sorted(unlinked),
         "unreached": sorted(unreached),
         "caption_only": sorted(caption_only),
+        "note_only": sorted(note_only),
         "mention_only": sorted(mention_only),
         "dangling": sorted(a for a in reached if a not in names),
         "misnamed": sorted(misnamed),
@@ -1262,34 +1275,7 @@ def link_more(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
         if (pm.start(), pm.end()) in caption_spans:
             continue
         para = pm.group(0)
-        masked = masked_visible_text(para)
-        if not masked.strip("\x00 \t"):
-            continue
-        todo: list[tuple[int, int, str]] = []
-        claimed: set[tuple[int, int]] = set()
-        # What keeps an already-linked mention from being linked twice is
-        # the MASK, not a test here: its characters come back as NUL, and
-        # neither pattern can match one. Both spans are built from an
-        # escaped label, `\s+`, and the caption's own digits — there is no
-        # character class in either that admits NUL, and a match therefore
-        # cannot contain one. This loop used to test for it anyway; the
-        # test could not fire, and it left five permanent survivors on a
-        # line no input reaches (checked structurally, by brute force over
-        # 400k NUL-bearing strings, and by asserting it under the whole
-        # suite, 2026-08-19).
-        for cap, main, cont in patterns:
-            for m in main.finditer(masked):
-                span = (m.start(), m.end())
-                if span in claimed:
-                    continue
-                claimed.add(span)
-                todo.append((span[0], span[1], cap.name))
-            for m in cont.finditer(masked):
-                span = (m.start(1), m.end(1))
-                if span in claimed:
-                    continue
-                claimed.add(span)
-                todo.append((span[0], span[1], cap.name))
+        todo = _plain_mentions(masked_visible_text(para), patterns)
         if not todo:
             continue
         for at, end, anchor in sorted(todo, reverse=True):
@@ -1313,6 +1299,123 @@ def link_more(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
     xml, _hoisted = hoist_links_out_of_tracked(xml, other_parts)
     return (_rehome_markers(xml, captions, other_parts, counts,
                             move=rehome), counts)
+
+
+_Patterns = Sequence[tuple[Caption, re.Pattern[str], re.Pattern[str]]]
+
+
+def _plain_mentions(masked: str,
+                    patterns: _Patterns) -> list[tuple[int, int, str]]:
+    """``(start, end, caption name)`` for each plain mention in `masked`.
+
+    `masked` is a paragraph's :func:`~docxkit.citations.masked_visible_text`.
+    What keeps an already-linked mention from being linked twice is the
+    MASK, not a test here: its characters come back as NUL, and neither
+    pattern can match one. Both spans are built from an escaped label,
+    `\\s+`, and the caption's own digits — there is no character class in
+    either that admits NUL, and a match therefore cannot contain one. The
+    loop used to test for it anyway; the test could not fire, and it left
+    five permanent survivors on a line no input reaches (checked
+    structurally, by brute force over 400k NUL-bearing strings, and by
+    asserting it under the whole suite, 2026-08-19).
+    """
+    if not masked.strip("\x00 \t"):
+        return []
+    todo: list[tuple[int, int, str]] = []
+    claimed: set[tuple[int, int]] = set()
+    for cap, main, cont in patterns:
+        for m in main.finditer(masked):
+            span = (m.start(), m.end())
+            if span in claimed:
+                continue
+            claimed.add(span)
+            todo.append((span[0], span[1], cap.name))
+        for m in cont.finditer(masked):
+            span = (m.start(1), m.end(1))
+            if span in claimed:
+                continue
+            claimed.add(span)
+            todo.append((span[0], span[1], cap.name))
+    return todo
+
+
+def link_notes(xml: str, notes: str, *,
+               labels: tuple[str, ...] = DEFAULT_LABELS,
+               other_parts: Sequence[str] = (),
+               ) -> tuple[str, str, dict[str, int]]:
+    """Forward-link every exhibit mention in a NOTES part to its caption.
+
+    `xml` is the body, which holds the captions; `notes` is
+    ``footnotes.xml`` or ``endnotes.xml``. Each plain "Table 3" in a note
+    becomes a ``w:hyperlink w:anchor="Table3"`` — the anchor is a
+    bookmark in the body, and Word follows an anchor across parts — with
+    range and list continuations linked as :func:`link_more` links them.
+    No ``<key>txt`` marker is written: the caption's back-link is to the
+    first IN-TEXT mention, which a note is not.
+
+    Why it exists: :func:`link` and :func:`link_more` read the notes only
+    to keep bookmark ids unique, so once a round moved the appendix
+    pointers into footnotes (Month_of_birth R23–R25), all seven appendix
+    exhibits were named only in `footnotes.xml` and every one of those
+    mentions stayed plain text while every body mention was a link. The
+    paper linked them by hand and carried an exemption list in its gate.
+
+    **A caption with no bookmark gets one**, placed as :func:`link`
+    places it — after the paragraph properties, past any leading page
+    break — since a note mention is the only mention such an exhibit
+    has, and a link written without it would dangle. Its id is free
+    across `xml`, `notes` and `other_parts` (the package's remaining
+    bookmarked parts), because ids are unique document-wide.
+
+    Measured before it shipped (2026-11-25, 400 strided manuscripts):
+    86 changed, 245 note mentions linked, 25 caption bookmarks planted,
+    2 refused, no new lint finding and no new dangling anchor. The risk a
+    note carries that prose mostly does not — "Table 2 in Smith (2019)"
+    is somebody else's table — did not appear in 60 sampled mentions,
+    every one the paper's own exhibit; `link_more` takes the same risk
+    in the body. Not run by ``docxkit crossrefs --write``: a paper calls
+    it.
+
+    Returns ``(body, notes, counts)``: counts by caption name, plus
+    ``"<name> bookmarked"`` for each caption bookmark planted and
+    ``"<name> not linked"`` for a mention the wrap refused (one crossing
+    a tracked change's edge, or starting inside an equation).
+    """
+    from .citations import masked_visible_text, wrap_visible_span
+
+    captions = find_captions(xml, labels=labels)
+    counts: dict[str, int] = {}
+    names = _bookmark_names(xml, notes, *other_parts)
+    patterns = [(cap, mention_re(cap.label, cap.number),
+                 continuation_re(cap.label, cap.number))
+                for cap in captions]
+
+    for pm in reversed(list(PARA_RE.finditer(notes))):
+        para = pm.group(0)
+        todo = _plain_mentions(masked_visible_text(para), patterns)
+        if not todo:
+            continue
+        for at, end, anchor in sorted(todo, reverse=True):
+            if anchor not in names:
+                current = next(c for c in find_captions(xml, labels=labels)
+                               if c.name == anchor)
+                bid = _next_bookmark_id(xml, [notes, *other_parts])
+                xml = (xml[:current.start]
+                       + _wrap_paragraph_in_bookmark(
+                           xml[current.start:current.end], anchor, bid)
+                       + xml[current.end:])
+                names.add(anchor)
+                counts[f"{anchor} bookmarked"] = 1
+            try:
+                para = wrap_visible_span(para, at, end, anchor)
+            except AnchorError:
+                refused = f"{anchor} not linked"
+                counts[refused] = counts.get(refused, 0) + 1
+                continue
+            counts[anchor] = counts.get(anchor, 0) + 1
+        notes = notes[:pm.start()] + para + notes[pm.end():]
+    notes, _hoisted = hoist_links_out_of_tracked(notes, [xml, *other_parts])
+    return xml, notes, counts
 
 
 def _rehome_markers(xml: str, captions: Sequence[Caption],

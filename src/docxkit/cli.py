@@ -337,8 +337,8 @@ def cmd_crossrefs(args: argparse.Namespace) -> int:
         # unlinked are both "nothing is unlinked" to a reader, and only
         # one of them means it.
         print(f"{name}   labels: {', '.join(labels)}")
-        for key in ("linked", "unlinked", "caption_only", "mention_only",
-                    "dangling"):
+        for key in ("linked", "unlinked", "caption_only", "note_only",
+                    "mention_only", "dangling"):
             found = state[key]
             print(f"  {key:<16} {len(found):>3}"
                   f"{'  ' + ', '.join(found) if found else ''}")

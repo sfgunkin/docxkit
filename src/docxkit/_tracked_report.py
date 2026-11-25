@@ -166,7 +166,8 @@ BLOCKING: tuple[tuple[str, str], ...] = (
 #: carried back, or could only note. See `BLOCKING`.
 ADVISORY: tuple[str, ...] = (
     "suppressed", "dropped", "carried", "carried_from_baseline",
-    "carried_properties", "restored_glyphs", "returned_spaces",
+    "carried_properties", "shown_markup", "restored_glyphs",
+    "returned_spaces",
     "replanted_bookmarks", "deduped_comments", "uncommented", "phases",
 )
 
