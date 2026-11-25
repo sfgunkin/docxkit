@@ -450,7 +450,10 @@ def latex_to_omml(latex: str, *, xsl: str | Path | None = None) -> str:
 _ROOT_M_DECL_RE = re.compile(
     rf'^(<m:oMath\b[^>]*?)\s+xmlns:m="{re.escape(M_NS)}"')
 _EDGE_SPACE_MT_RE = re.compile(r"<m:t>((?:\s[^<]*|[^<]*\s))</m:t>")
-_BARE_M_RUN_RE = re.compile(r"(<m:r>)((?:(?!</m:r>).)*?)(</m:r>)", re.DOTALL)
+_BARE_M_RUN_RE = re.compile(r"(<m:r\b[^>]*(?<!/)>)((?:(?!</m:r>).)*?)(</m:r>)",
+                            re.DOTALL)
+_WHOLE_RPR_RE = re.compile(r"<w:rPr\b[^>]*(?<!/)>.*</w:rPr>", re.DOTALL)
+_HAS_WRPR_RE = re.compile(r"<w:rPr\b")
 
 
 def inline(latex: str, *, rpr: str = "", text_rpr: str | None = None,
@@ -476,7 +479,7 @@ def inline(latex: str, *, rpr: str = "", text_rpr: str | None = None,
     that run.
     """
     for what, value in (("rpr", rpr), ("text_rpr", text_rpr)):
-        if value and not re.fullmatch(r"<w:rPr>.*</w:rPr>", value, re.DOTALL):
+        if value and not _WHOLE_RPR_RE.fullmatch(value):
             raise AnchorError(f"inline: {what} must be a whole "
                               f"<w:rPr>…</w:rPr> or '', not {value[:40]!r}")
     omml = _ROOT_M_DECL_RE.sub(r"\1", latex_to_omml(latex, xsl=xsl), count=1)
@@ -485,7 +488,7 @@ def inline(latex: str, *, rpr: str = "", text_rpr: str | None = None,
 
     def look(m: re.Match[str]) -> str:
         body = m.group(2)
-        if "<w:rPr" in body:
+        if _HAS_WRPR_RE.search(body):
             return m.group(0)
         given = text_look if "<m:nor" in body else rpr
         if not given:

@@ -2046,7 +2046,7 @@ _MATH_HERE = ""
 #: owns its paragraph and is not something set in a line of prose.
 _ONE_OMATH_RE = re.compile(r"<m:oMath\b[^>]*>(?:(?!<m:oMath\b).)*</m:oMath>",
                            re.DOTALL)
-_M_RUN_RE = re.compile(r"(<m:r\b[^>]*>)(.*?)(</m:r>)", re.DOTALL)
+_M_RUN_RE = re.compile(r"(<m:r\b[^>]*(?<!/)>)(.*?)(</m:r>)", re.DOTALL)
 _SIZE_TAGS = ("sz", "szCs")
 
 
@@ -2156,8 +2156,8 @@ def _sized(omml: str, sizes: Sequence[str]) -> str:
 
     def one(m: re.Match[str]) -> str:
         body = m.group(2)
-        wrpr = re.search(r"<w:rPr\b[^>]*>.*?</w:rPr>|<w:rPr\s*/>", body,
-                         re.DOTALL)
+        wrpr = re.search(r"<w:rPr\b[^>]*(?<!/)>.*?</w:rPr>|<w:rPr\b[^>]*/>",
+                         body, re.DOTALL)
         held = wrpr.group(0) if wrpr is not None else ""
         if re.search(r"<w:sz\b", held):
             return m.group(0)

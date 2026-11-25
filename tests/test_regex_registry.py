@@ -1056,6 +1056,10 @@ def test_the_gate_says_what_it_CANNOT_decide():
 #: its `w:rPr`, and it is a revision like any other — which is what most
 #: of the name readers below count.
 NOT_EXERCISED: dict[tuple[str, str], str] = {
+    ("equations.py", r"<w:rPr\b"): (
+        "presence test: `inline` asks whether an `m:r` already carries a "
+        "`w:rPr`, in any spelling, and then leaves the run alone; it pairs "
+        "nothing and reads no content"),
     ("_tracked_replant.py", "_DEL + _GAP + _INS"): (
         "pair reader: a w:del and the w:ins after it, only bookmark tags "
         "between them, each body "
