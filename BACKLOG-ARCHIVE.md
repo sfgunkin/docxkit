@@ -14,6 +14,35 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 A save in Word moves an exhibit's body-level bookmark into its caption when the label is plain text~~ — FIXED 25.11, `ff8e294`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 on Month_of_birth (the author's save of 10:08 after R24). The paper's convention, which
+`crossrefs.link` writes, is the exhibit bookmark (`TableA2`) as a body-level `bookmarkStart` directly before the
+caption paragraph. In Word's save the three exhibits whose caption label was plain text (`FigureA1`, `FigureA2`,
+`TableA2`; no `HYPERLINK \l "<X>txt"` field around the label) had the `bookmarkStart` moved inside the caption
+paragraph, before the label. The captions whose label is a field kept the body-level start. `crossrefs.audit` does
+not object (no `misplaced_anchor`), and nothing links to those three, so nothing broke.
+
+**Why it matters.** Two places for one bookmark. Every checker that asserts "bookmark before caption" (this paper's
+`exhibits_trim_check.py`, `notes_trim_check.py`) had to learn both, and the next round that wraps the label in a
+back-link field (`link`) inherits a bookmark inside the paragraph it is editing.
+
+**Suggested fix (a question first).** Decide which place is canonical. Either `link` / `relink` normalize the start
+back to body level on every pass, or the convention becomes "first thing in the caption paragraph" and the writers
+follow Word. Measure what Word does with a field-label caption across a save before choosing.
+
+**Workaround in use.** The paper's checkers accept both places (notes_trim protocol, "Links inside the notes").
+
+**The question, answered by measurement.** Four captions saved through Word (2026-11-25): bookmark written inside the paragraph or at body level, label a HYPERLINK field or plain text. Word saved BOTH field-label bookmarks at body level and BOTH plain-label bookmarks inside the paragraph — the placement follows what the caption starts with, not what was written. So neither place can be canonical: whatever a writer chooses, the author's next save overrules it. The two spellings are one position (the head of the caption).
+
+**What changed.** Public `crossrefs.caption_bookmarks(xml, cap)` — the reader `link` already used privately, which takes the gap before the paragraph and the paragraph together — with the measured table in its docstring; CONTRIBUTING's cross-reference section says never to check for one place. Paper checkers ask it instead of learning both places each.
+
+**A defect the question was hiding, fixed with it.** `link`'s back-link step decided whether to plant the caption bookmark by looking INSIDE the paragraph only, so a caption whose bookmark Word had saved at body level got a second bookmark of the same name (Word keeps one per name). `_backlink_caption(..., marked=)` now skips the wrap when `_caption_bookmarks` finds it. Writer oracle vs HEAD, 600 manuscripts: 1 differs — `_Accepted/SPI/Documents/Lokshin_SPI_WPS.docx`, whose Table 1 came out of master's `link` with two `Table1` bookmarks and now with one. Tests: `test_caption_bookmarks_reads_BOTH_places_Word_writes`, `test_link_over_a_caption_marked_in_EITHER_place_adds_no_second_mark` (the body-level case fails on the previous code).
+
+**Workaround.** Month_of_birth's `exhibits_trim_check.py` / `notes_trim_check.py` accept both places by hand; they can call `caption_bookmarks` at the paper's next round — not edited from here.
+
 ### ~~S4 No call replaces prose with an inline equation: "symbols to OMML" composes replace_with_runs + a marker swap~~ — FIXED 25.11, `4a12bee`
 
 <!-- status: fixed -->

@@ -1006,26 +1006,6 @@ says which pass changed what.
 **Suggested fix.** A declared list of passes, each naming the invariant it keeps (for instance "the rejected
 text is unchanged"), checked centrally after each pass and named in the report when one breaks it.
 
-### S4 A save in Word moves an exhibit's body-level bookmark into its caption when the label is plain text
-<!-- status: open -->
-
-Found 2026-11-20 on Month_of_birth (the author's save of 10:08 after R24). The paper's convention, which
-`crossrefs.link` writes, is the exhibit bookmark (`TableA2`) as a body-level `bookmarkStart` directly before the
-caption paragraph. In Word's save the three exhibits whose caption label was plain text (`FigureA1`, `FigureA2`,
-`TableA2`; no `HYPERLINK \l "<X>txt"` field around the label) had the `bookmarkStart` moved inside the caption
-paragraph, before the label. The captions whose label is a field kept the body-level start. `crossrefs.audit` does
-not object (no `misplaced_anchor`), and nothing links to those three, so nothing broke.
-
-**Why it matters.** Two places for one bookmark. Every checker that asserts "bookmark before caption" (this paper's
-`exhibits_trim_check.py`, `notes_trim_check.py`) had to learn both, and the next round that wraps the label in a
-back-link field (`link`) inherits a bookmark inside the paragraph it is editing.
-
-**Suggested fix (a question first).** Decide which place is canonical. Either `link` / `relink` normalize the start
-back to body level on every pass, or the convention becomes "first thing in the caption paragraph" and the writers
-follow Word. Measure what Word does with a field-label caption across a save before choosing.
-
-**Workaround in use.** The paper's checkers accept both places (notes_trim protocol, "Links inside the notes").
-
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
