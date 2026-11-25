@@ -77,7 +77,13 @@ reinvent it:
 | the caption | `Table1` | `Table1txt` |
 
 So "as shown in Table 1" jumps to the table, and the table's caption
-label jumps back to that sentence. The same `<name>txt` suffix marks the
+label jumps back to that sentence.
+
+The caption's bookmark has two legitimate places — inside the caption
+paragraph, or at body level just before it — and Word picks between
+them on every save by what the caption starts with (a HYPERLINK field:
+outside; plain text: inside), whichever was written. Never check for
+one place; ask `crossrefs.caption_bookmarks(xml, cap)`. The same `<name>txt` suffix marks the
 in-text end of a **citation** link (`Halliday2020txt`), so anything
 scanning for mentions must filter on the caption label — matching every
 bookmark ending in "txt" reported 48 citations as missing figures.

@@ -96,6 +96,7 @@ __all__ = [
     "LinkReport",
     "anchor_names",
     "audit",
+    "caption_bookmarks",
     "caption_re",
     "field_targets",
     "fieldless",
@@ -575,12 +576,49 @@ def _caption_bookmarks(xml: str, cap: Caption) -> frozenset[str]:
         re.findall(r'<w:bookmarkStart[^>]*w:name="([^"]+)"', scope))
 
 
-def _backlink_caption(para_xml: str, cap: Caption, bid: int) -> str:
+def caption_bookmarks(xml: str, cap: Caption) -> frozenset[str]:
+    """The bookmarks ON a caption, in either place Word writes one.
+
+    A caption's bookmark has two spellings and one meaning: inside the
+    paragraph, after its properties, or at body level in the gap just
+    before it. Both put the reader at the head of the caption. **Which
+    one a file holds is Word's choice, made again on every save**, by
+    what the caption STARTS with — measured on a fresh pair, 2026-11-25:
+
+    ==================  ==========================  ======================
+    label               written inside              written at body level
+    ==================  ==========================  ======================
+    HYPERLINK field     saved at body level         saved at body level
+    plain text          saved inside                saved inside
+    ==================  ==========================  ======================
+
+    So neither can be made canonical: a writer that puts it in one place
+    is overruled the next time the author saves, and a checker that
+    demands one place fails on the other after an ordinary round. That
+    is what Month_of_birth met when the author's save of R24 moved three
+    plain-label captions' bookmarks inside while the field-label ones
+    stayed out, and why two of its checkers each learned both places
+    (backlog S4, 2026-11-20). Ask here instead: ``cap.name in
+    caption_bookmarks(xml, cap)``.
+
+    `cap` from :func:`find_captions` on the same `xml`.
+    """
+    return _caption_bookmarks(xml, cap)
+
+
+def _backlink_caption(para_xml: str, cap: Caption, bid: int, *,
+                      marked: bool = False) -> str:
     """Bookmark the caption and make its label link back to the mention.
 
     The bookmark wraps the caption's content — it marks the title, so a
     forward link lands on the caption itself rather than on whatever
     blank line precedes it.
+
+    `marked` says the caption already HAS its bookmark at body level, in
+    the gap before the paragraph — where Word saves it when the label is
+    a field (see :func:`caption_bookmarks`). The paragraph alone cannot
+    see that, and wrapping it anyway wrote a second bookmark of the same
+    name, of which Word keeps one.
     """
     anchor = cap.mention_name
     if f'w:anchor="{anchor}"' not in para_xml:
@@ -590,6 +628,8 @@ def _backlink_caption(para_xml: str, cap: Caption, bid: int) -> str:
         para_xml, _ = _past_leading_breaks(
             para_xml, _content_start(para_xml, cap.name))
         para_xml = _wrap_label(para_xml, cap, anchor)
+    if marked:
+        return para_xml
     return _wrap_paragraph_in_bookmark(para_xml, cap.name, bid)
 
 
@@ -973,7 +1013,9 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
         if cap.mention_name not in reaches or not have_cap:
             bid = _next_bookmark_id(xml, other_parts)
             para = xml[current.start:current.end]
-            xml = (xml[:current.start] + _backlink_caption(para, current, bid)
+            marked = cap.name in _caption_bookmarks(xml, current)
+            xml = (xml[:current.start]
+                   + _backlink_caption(para, current, bid, marked=marked)
                    + xml[current.end:])
         report.linked.append(cap.name)
 

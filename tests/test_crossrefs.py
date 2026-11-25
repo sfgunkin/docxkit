@@ -3432,3 +3432,43 @@ def test_audit_files_an_exhibit_cited_only_from_a_note_as_NOTE_ONLY():
     assert found["caption_only"] == ["TableA4"]
     assert plain["note_only"] == []
     assert plain["caption_only"] == ["TableA3", "TableA4"]
+
+
+# --- the caption bookmark's TWO places (backlog S4, 2026-11-20) ------
+#
+# Word decides on every save, by what the caption starts with: a HYPERLINK
+# field label puts the bookmark at body level, a plain label inside the
+# paragraph, whichever was written (measured 2026-11-25).
+
+_MARK = '<w:bookmarkStart w:id="40" w:name="Table2"/>'
+_MARK_END = '<w:bookmarkEnd w:id="40"/>'
+
+
+def _caption_doc(*, inside: bool) -> str:
+    cap = (f"<w:p>{_MARK if inside else ''}"
+           f"{run('Table 2. Results by region')}{_MARK_END}</w:p>")
+    return doc(para(run("As Table 2 shows, it rises.")),
+               ("" if inside else _MARK) + cap)
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_caption_bookmarks_reads_BOTH_places_Word_writes(inside):
+    xml = _caption_doc(inside=inside)
+    (cap,) = crossrefs.find_captions(xml)
+
+    assert "Table2" in crossrefs.caption_bookmarks(xml, cap)
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_link_over_a_caption_marked_in_EITHER_place_adds_no_second_mark(
+        inside):
+    """The round after an author's save: the caption already carries its
+    bookmark, in whichever place Word left it, and `link` adds the
+    back-link and the in-text marker around it rather than a second
+    `Table2` beside the first."""
+    linked, report = crossrefs.link(_caption_doc(inside=inside))
+
+    assert report.linked == ["Table2"]
+    assert linked.count('w:name="Table2"') == 1
+    assert '<w:hyperlink w:anchor="Table2txt">' in linked
+    assert crossrefs.audit(linked)["linked"] == ["Table2"]
