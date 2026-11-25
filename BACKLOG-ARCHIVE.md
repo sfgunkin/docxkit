@@ -14,6 +14,24 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 `docxkit pdf` has no `--markup`, so the CLI cannot render a redline as a redline~~ — FIXED 25.11, `3a7f779`
+
+<!-- status: fixed -->
+
+Found 2026-11-25 on FLOPsExport. `word.export_pdf(..., markup=True)` exists and its docstring says markup is "not
+optional" for a redline, but the CLI (`docxkit pdf [--pages A-B] docx out`) has no flag for it. Rendering the L3
+redline through the CLI produced 63 clean pages with no strikethrough or change bars, the false negative the
+docstring describes; a direct `ExportAsFixedFormat(..., Item=7)` showed the markup.
+
+**Suggested fix.** Add `--markup`; better, default to markup when the package holds `w:ins`/`w:del`, and print which
+view was rendered.
+
+**Workaround in use.** FLOPsExport renders redline pages with `docxkit.word.export_pdf(..., markup=True)` in Python.
+
+**What changed.** `docxkit pdf` gains `--markup/--no-markup` (`BooleanOptionalAction`, default unset). Unset, the view follows the PACKAGE: markup when `package_counts` finds any revision element, the content view otherwise — the "better" half of the suggested fix, so the CLI cannot reproduce the false negative by default. The printed line names the view (`with revision markup` / `content only, no markup`), and a content render of a file that holds revisions says how many it left out, because the PDF itself cannot. `export_pdf`'s own default is unchanged (the equation check wants the content view). `test_pdf_renders_a_REDLINE_with_its_markup` (four cases) fails on the previous code.
+
+**Workaround.** FLOPsExport rendered redline pages with `docxkit.word.export_pdf(..., markup=True)` from Python; `docxkit pdf RED.docx out.pdf` now does the same.
+
 ### ~~S2 `tracked.build` ships a redline whose settings hide its own markup (`w:revisionView w:markup="0"`)~~ — FIXED 25.11, `224e9e9`
 
 <!-- status: fixed -->

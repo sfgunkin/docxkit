@@ -1075,19 +1075,6 @@ follow Word. Measure what Word does with a field-label caption across a save bef
 
 **Workaround in use.** The paper's checkers accept both places (notes_trim protocol, "Links inside the notes").
 
-### S4 `docxkit pdf` has no `--markup`, so the CLI cannot render a redline as a redline
-<!-- status: open -->
-
-Found 2026-11-25 on FLOPsExport. `word.export_pdf(..., markup=True)` exists and its docstring says markup is "not
-optional" for a redline, but the CLI (`docxkit pdf [--pages A-B] docx out`) has no flag for it. Rendering the L3
-redline through the CLI produced 63 clean pages with no strikethrough or change bars, the false negative the
-docstring describes; a direct `ExportAsFixedFormat(..., Item=7)` showed the markup.
-
-**Suggested fix.** Add `--markup`; better, default to markup when the package holds `w:ins`/`w:del`, and print which
-view was rendered.
-
-**Workaround in use.** FLOPsExport renders redline pages with `docxkit.word.export_pdf(..., markup=True)` in Python.
-
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
