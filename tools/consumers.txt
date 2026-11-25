@@ -19,6 +19,7 @@ docxkit	figures
 docxkit	find
 docxkit	footnotes
 docxkit	guard
+docxkit	hygiene
 docxkit	is_locked
 docxkit	lint
 docxkit	package
