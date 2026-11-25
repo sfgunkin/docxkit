@@ -72,6 +72,7 @@ __all__ = [
     "find_mml2omml_xsl",
     "harvest",
     "in_display_mode",
+    "inline",
     "inline_display",
     "is_bold",
     "is_display",
@@ -444,6 +445,56 @@ def latex_to_omml(latex: str, *, xsl: str | Path | None = None) -> str:
         result = found
     _normalize(result)
     return str(etree.tostring(result, encoding="unicode"))
+
+
+_ROOT_M_DECL_RE = re.compile(
+    rf'^(<m:oMath\b[^>]*?)\s+xmlns:m="{re.escape(M_NS)}"')
+_EDGE_SPACE_MT_RE = re.compile(r"<m:t>((?:\s[^<]*|[^<]*\s))</m:t>")
+_BARE_M_RUN_RE = re.compile(r"(<m:r>)((?:(?!</m:r>).)*?)(</m:r>)", re.DOTALL)
+
+
+def inline(latex: str, *, rpr: str = "", text_rpr: str | None = None,
+           xsl: str | Path | None = None) -> str:
+    """Paste-ready OMML for an equation set in a line of prose.
+
+    :func:`latex_to_omml`, with the three things Month_of_birth R28 had to
+    fix before each of 82 inline equations could go into the manuscript:
+
+    * the root's own ``xmlns:m`` declaration is dropped — a Word part
+      declares ``m`` on its root, and a second declaration on every
+      inline equation is noise in every diff of the part;
+    * an ``m:t`` with a space at either edge gets ``xml:space="preserve"``
+      — ``\\text{ to }`` wrote one without, and its spaces survived only
+      because the XSL had turned them into no-break spaces;
+    * every ``m:r`` that carries no ``w:rPr`` gets `rpr`, the paper's
+      maths look as a whole ``<w:rPr>…</w:rPr>`` (``""`` for none), and
+      a ``\\text{}`` run (``m:nor``) gets `text_rpr`, which defaults to
+      `rpr`.
+
+    The SIZE is left out on purpose: it belongs to the text the equation
+    replaces, and :func:`docxkit.edit.replace_with_math` sets it from
+    that run.
+    """
+    for what, value in (("rpr", rpr), ("text_rpr", text_rpr)):
+        if value and not re.fullmatch(r"<w:rPr>.*</w:rPr>", value, re.DOTALL):
+            raise AnchorError(f"inline: {what} must be a whole "
+                              f"<w:rPr>…</w:rPr> or '', not {value[:40]!r}")
+    omml = _ROOT_M_DECL_RE.sub(r"\1", latex_to_omml(latex, xsl=xsl), count=1)
+    omml = _EDGE_SPACE_MT_RE.sub(r'<m:t xml:space="preserve">\1</m:t>', omml)
+    text_look = rpr if text_rpr is None else text_rpr
+
+    def look(m: re.Match[str]) -> str:
+        body = m.group(2)
+        if "<w:rPr" in body:
+            return m.group(0)
+        given = text_look if "<m:nor" in body else rpr
+        if not given:
+            return m.group(0)
+        cut = body.find("</m:rPr>")
+        cut = cut + len("</m:rPr>") if cut != -1 else 0
+        return m.group(1) + body[:cut] + given + body[cut:] + m.group(3)
+
+    return _BARE_M_RUN_RE.sub(look, omml)
 
 
 def equations(xml: str) -> list[Equation]:

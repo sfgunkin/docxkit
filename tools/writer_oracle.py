@@ -566,10 +566,33 @@ def probe_replace(parts: Package) -> Answers:
                             write(para, old, new))
                     except Exception as exc:
                         out[f"{key} {name}"] = _refusal(exc)
+            # The two characters ACROSS the seam as an equation, within
+            # the anchor (added 2026-11-25, BACKLOG S4): every run's look
+            # afterwards, and the size the equation took. A base that
+            # predates the writer answers with its AttributeError.
+            key = f"p{n} seam {cursor} with_math"
+            try:
+                new = edit.replace_with_math(para, old[4:6], _PROBE_EQ,
+                                             within=old, occurrence=0)
+                out[key] = (_faced_runs(new) + " "
+                            + ",".join(re.findall(r'<w:sz w:val="(\d+)"',
+                                                  _first_omath(new))))
+            except Exception as exc:
+                out[key] = _refusal(exc)
             seams += 1
             if seams == 60:
                 return out
     return out
+
+
+#: The equation `probe_replace` writes: one run, no look of its own, so
+#: the size it ends up with is the one `replace_with_math` gave it.
+_PROBE_EQ = "<m:oMath><m:r><m:t>q</m:t></m:r></m:oMath>"
+
+
+def _first_omath(para_xml: str) -> str:
+    m = re.search(r"<m:oMath>.*?</m:oMath>", para_xml, re.DOTALL)
+    return m.group(0) if m else ""
 
 
 def _styled_replace(para: str, old: str, new: str) -> str:

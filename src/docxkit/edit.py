@@ -64,6 +64,7 @@ __all__ = [
     "rep",
     "replace_in_para",
     "replace_keeping_links",
+    "replace_with_math",
     "replace_with_runs",
     "rstrip_para",
     "run_spans",
@@ -2035,6 +2036,147 @@ def _splice_runs(run_xml: str,
         for text, rpr in new_runs if text)
     return ("" if _is_shell(left) else left) + content \
         + ("" if _is_shell(right) else right)
+
+
+#: Where `replace_with_math` puts its equation, between the two calls.
+#: Not `_HERE`, which `replace_with_runs` owns: one is never the other's
+#: input, and a paragraph holding either is refused.
+_MATH_HERE = ""
+#: One equation, and only one: an `m:oMathPara` is display maths, which
+#: owns its paragraph and is not something set in a line of prose.
+_ONE_OMATH_RE = re.compile(r"<m:oMath\b[^>]*>(?:(?!<m:oMath\b).)*</m:oMath>",
+                           re.DOTALL)
+_M_RUN_RE = re.compile(r"(<m:r\b[^>]*>)(.*?)(</m:r>)", re.DOTALL)
+_SIZE_TAGS = ("sz", "szCs")
+
+
+def replace_with_math(para_xml: str, old: str, omml: str, *,
+                      within: str | None = None,
+                      occurrence: int | None = None,
+                      allow_hyperlink: bool = False,
+                      allow_notes: bool = False) -> str:
+    """Replace the visible text `old` with an inline equation.
+
+    "(*x*\\ :sub:`i` ≥ 0)" becomes "(" + `omml` + ")": the italic and
+    subscript runs that spelled the symbol go, and the equation stands
+    where they began. `omml` is one ``m:oMath`` element — from
+    :func:`docxkit.equations.inline`, or harvested from the document.
+
+    The match and every refusal are :func:`replace_in_para`'s: a link it
+    starts in or crosses, a note reference, an equation already there.
+
+    `within` is for a symbol that is not unique in its paragraph ("τ"
+    six times): a longer stretch of text that the paragraph contains
+    exactly once. `old` must occur in it once, or `occurrence` says
+    which (0-based) — the symbol "i" is inside "i in" twice, and the
+    shortest unique context is often like that. Only `old` is replaced. The
+    rest of `within` keeps its own runs and their look —
+    :func:`replace_in_para` narrows a match that crosses a formatting
+    change to the part that changes, so a plain ")" after an italic
+    symbol stays plain — and that is the property Month_of_birth R28 had
+    to gate by hand, character by character, for 82 expressions.
+
+    **Sized like the text it replaces.** An ``m:r`` that states no size
+    takes the run's ``w:sz``/``w:szCs``, set at its schema position in
+    the ``w:rPr`` inside the ``m:r``; one that states its own is left
+    alone. An exhibit note at 10 pt gets a 10 pt equation, not the body
+    default.
+
+    Composed before this existed as ``replace_with_runs(old -> [left,
+    MARK, right])`` and a string swap of the marker run (Month_of_birth
+    R28, backlog S4, 2026-11-20).
+    """
+    if _ONE_OMATH_RE.fullmatch(omml.strip()) is None:
+        raise AnchorError(
+            f"replace_with_math: `omml` must be ONE <m:oMath> element, "
+            f"not {omml.strip()[:50]!r}")
+    if _MATH_HERE in para_xml:
+        raise AnchorError("replace_with_math: the paragraph already holds "
+                          "the private marker U+E001")
+    context = old if within is None else within
+    hits = [m.start() for m in re.finditer(f"(?={re.escape(old)})", context)]
+    if not old or not hits:
+        raise AnchorError(f"replace_with_math: {old!r} is not in "
+                          f"within={context!r}")
+    if occurrence is None and len(hits) != 1:
+        raise AnchorError(
+            f"replace_with_math: {old!r} occurs {len(hits)} times in "
+            f"within={context!r}; pass occurrence= to say which")
+    if occurrence is not None and not 0 <= occurrence < len(hits):
+        raise AnchorError(
+            f"replace_with_math: occurrence={occurrence}, and {old!r} "
+            f"occurs {len(hits)} times in within={context!r}")
+    at = hits[occurrence or 0]
+    pre, post = context[:at], context[at + len(old):]
+    marked = replace_in_para(para_xml, context, pre + _MATH_HERE + post,
+                             allow_hyperlink=allow_hyperlink,
+                             allow_notes=allow_notes,
+                             allow_format_boundary=True)
+    before, after = (list(RUN_RE.finditer(x)) for x in (para_xml, marked))
+    if len(before) != len(after):
+        raise AnchorError(
+            f"replace_with_math: replacing {old[:40]!r} changed the number "
+            f"of runs ({len(before)} -> {len(after)}), so the runs it "
+            f"emptied cannot be told from the paragraph's own")
+    edits: list[tuple[re.Match[str], str]] = []
+    for was, now in zip(before, after, strict=True):
+        run = now.group(0)
+        if _MATH_HERE in visible_text(run):
+            edits.append((now, _splice_math(run, omml.strip())))
+        elif was.group(0) != run and _is_shell(run):
+            edits.append((now, ""))
+    out = marked
+    for m, replacement in reversed(edits):
+        out = out[:m.start()] + replacement + out[m.end():]
+    return out
+
+
+def _splice_math(run_xml: str, omml: str) -> str:
+    """The run holding the math marker, cut at it, the equation between."""
+    at = visible_text(run_xml).index(_MATH_HERE)
+    left, rest = split_run(run_xml, at)
+    right = split_run(rest, 1)[1]
+    own = own_properties(run_xml, "rPr")
+    sizes = [m.group(0) for tag in _SIZE_TAGS
+             if own is not None
+             and (m := re.search(rf"<w:{tag}\b[^>]*/>", own[2])) is not None]
+    return (("" if _is_shell(left) else left) + _sized(omml, sizes)
+            + ("" if _is_shell(right) else right))
+
+
+def _sized(omml: str, sizes: Sequence[str]) -> str:
+    """`omml` with each ``m:r`` that states no size given `sizes`.
+
+    Through :func:`set_run_property` on a stand-in ``w:r``: the ``w:rPr``
+    inside an ``m:r`` is the same CT_RPr, and that function is the one
+    place its order is known.
+    """
+    if not sizes:
+        return omml
+
+    def one(m: re.Match[str]) -> str:
+        body = m.group(2)
+        wrpr = re.search(r"<w:rPr\b[^>]*>.*?</w:rPr>|<w:rPr\s*/>", body,
+                         re.DOTALL)
+        held = wrpr.group(0) if wrpr is not None else ""
+        if re.search(r"<w:sz\b", held):
+            return m.group(0)
+        stand_in = f"<w:r>{held}</w:r>"
+        for element in sizes:
+            tag = re.match(r"<w:(\w+)", element)
+            assert tag is not None
+            stand_in = set_run_property(stand_in, tag.group(1), element)
+        new = stand_in[len("<w:r>"):-len("</w:r>")]
+        if wrpr is not None:
+            body = body[:wrpr.start()] + new + body[wrpr.end():]
+        elif (mrpr := body.find("</m:rPr>")) != -1:
+            cut = mrpr + len("</m:rPr>")
+            body = body[:cut] + new + body[cut:]
+        else:
+            body = new + body
+        return m.group(1) + body + m.group(3)
+
+    return _M_RUN_RE.sub(one, omml)
 
 
 def _split_run(para_xml: str, run: re.Match[str], offset: int, content: str,
