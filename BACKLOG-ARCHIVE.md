@@ -14,6 +14,24 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 Nothing lists the manuscripts that open with their markup hidden~~ — FIXED 28.11, `f1c69fc`
+
+<!-- status: fixed -->
+
+Found 2026-11-25 while closing the `revisionView` S2 (`224e9e9`). `hygiene.hidden_markup` answers for one package,
+and `revision validate` fails a batch on it, but finding which files on this machine carry
+`<w:revisionView w:markup="0"/>` took a hand-written scan: **128 of 3,113** under `F:\OneDrive\__Documents`, among them
+redlines sent out (`Loneliness Index/export/LI7_tracked.docx`, 1,930 revisions), every Parental_style redline of
+2026-08-31..11-02, and the pending batches of Parental_style, HPPA_Index and AFI — whose next `validate` now fails on
+`== view ==`. Some are the author's own No Markup saves (`*_ML.docx`), which are not defects.
+
+**Suggested fix.** A `sweep` routine over `hidden_markup` (it is a reader, so the sweep is where it belongs), or a
+`--markup` line in `docxkit inspect`. Neither should repair: an author's own view choice is theirs.
+
+**Workaround in use.** None kept; the scan was throwaway (`count_hidden.py`, session scratchpad).
+
+**Fixed `f1c69fc` (2026-11-28).** Both suggested routes. `docxkit inspect` now prints `view        markup HIDDEN  <w:revisionView w:markup="0"/>` or `markup shown`. The sweep has a `hygiene.hidden_markup` routine and a `view` findings bucket, so `python tools/sweep.py ROOT --findings out.json` records the files by path and `--diff` reports which ones changed. Neither repairs anything. The throwaway `count_hidden.py` was never kept, so there is nothing to delete.
+
 ### ~~S4 `compare` reports a heading that lost its style as a spacing change~~ — FIXED 28.11, `8ae4536`
 
 <!-- status: fixed -->
