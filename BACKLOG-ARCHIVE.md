@@ -14,6 +14,59 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 The post-Compare repairs are an undeclared pipeline: no stated order, each proves its own safety~~ — FIXED 28.11, `989c095`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 by the architecture review (`REVIEW_2026-11-20.md` #2). Seven repair passes run in `tracked.build`
+before the gates and `restore_math_glyphs` after them (`tracked.py:1007–1125`); the order is the order of the
+lines. Each keeps a candidate by its own rule: `return_note_spaces` when the count of paragraphs that do not accept
+correctly falls, `replant_reinserted_bookmarks` (`a7ccbbb`) when both views' visible text is unchanged.
+
+**Why it matters.** A new pass has to invent its own safety rule, and when a gate fails after the repairs nothing
+says which pass changed what.
+
+**Suggested fix.** A declared list of passes, each naming the invariant it keeps (for instance "the rejected
+text is unchanged"), checked centrally after each pass and named in the report when one breaks it.
+
+**Fixed `989c095` (2026-11-28).** `tracked.REPAIRS` (before the gates) and `tracked.AFTER_GATES` (the glyph restore)
+are declared lists of `Repair(name, run, keeps)`. Each pass names what it keeps: "the words" (both views, body and
+notes), "the rejected words" (`return note spaces`), "the body's words" (the carry, which may legitimately restore a
+notes part), "the words, math glyphs aside" (the glyph restore), or "nothing" for the reader that records what
+Compare dropped. `_repair` checks that invariant after every pass, but only when a story part changed, so an
+unchanged pass costs a dict copy. A break goes into `BuildReport.repair_breaks` with the pass named, as a WARNING
+rather than a refusal; the view gates still decide. The order and the reason for it are written above `REPAIRS`.
+No pass broke its invariant on any of the seven replayed Compare outputs.
+
+### ~~S4 `tracked.build` holds the pipeline and the refusal policy in one function; the reject-side judgment is orchestrated twice~~ — FIXED 28.11, `989c095`
+
+<!-- status: fixed -->
+
+Found 2026-11-20 by the architecture review (`REVIEW_2026-11-20.md` #1). `tracked.build` (`tracked.py:799`) is
+377 lines with 20 parameters, 10 of them booleans; `reject_check`, `accept_check`, `lint_check`, `force` and
+`verify_in_word` decide which findings refuse. The compare-probe passes every check off plus `force`; the protocol
+passes `reject_check=False` (`revision/_build.py:425`) and leaves the refusal to `revision validate`, which calls
+`untracked`, `structure_counts`, `bookmark_changes`, `inserted_only_bookmarks` and `final_paragraph_cause` again in
+its own ladder. A new cause is wired into both (`e810cc7` touched `tracked.py` and `_validate.py` for one cause).
+
+**Why it matters.** No disagreement between the two ladders has been seen; the risk is the next cause wired into
+one of them only, so `build` and `validate` give different verdicts on the same redline.
+
+**Suggested fix.** Split `build` into compare, repair, judge and publish stages; one reject-side judge that both
+`build` and `validate` call; a policy value with presets (direct, protocol, probe) in place of the booleans, keeping
+`force` and `reject_check` as aliases (papers pass `force=True` ten times, `reject_check=False` twice). The `api`
+gate and the goldens hold the boundary. Do it with the next entry.
+
+**Fixed `989c095` (2026-11-28).** `build` now runs five stages, read top to bottom: `_compare_in_word`, `_repair`,
+`_lint_gate` + `_judge_views`, `_refuse`, `_write_and_verify`. The switches are one value, `BuildPolicy`, with presets
+`DIRECT`, `PROTOCOL` and `PROBE`. The five keyword switches still work, and passing a policy beside a switch that has
+been moved off its default raises a TypeError. `revision build` passes `replace(PROTOCOL, force=...)` and
+`compare-probe` passes `PROBE`. The reject side now has one judge, `reject_structure` and `reject_causes` in
+`_tracked_gates`, and `build` and `validate` both call it (`tests/test_tracked_stages.py` asks the call itself, on
+both sides). The split was checked with a replay: seven real Compare outputs ran through HEAD and through the split,
+once with every refusal off and once with the defaults. All 14 runs were byte-identical in packages, findings,
+progress lines and refusal texts. A real Word build (CC_age_gap r3, default policy, verify on) passes.
+
 ### ~~S4 Nothing lists the manuscripts that open with their markup hidden~~ — FIXED 28.11, `f1c69fc`
 
 <!-- status: fixed -->
