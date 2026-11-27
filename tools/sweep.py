@@ -172,6 +172,10 @@ def routines(blob: bytes) -> dict[str, Routine]:
         # (2026-11-14): whether a redline can be commented, and the
         # characterisation a batch reads first.
         "comments.scaffold": lambda: comments.has_scaffold(dict(raw)),
+        # Does the file open with a layer of its markup hidden? A
+        # setting no text routine reads (BACKLOG S4, 2026-11-25).
+        "hygiene.hidden_markup": lambda: bool(
+            hygiene.hidden_markup(dict(raw))),
         "probe": lambda: _probe_size(dict(raw)),
     }
 
@@ -325,7 +329,7 @@ def report(failures, skipped, anomalies, timings, results, *,
 #: The audits whose findings are recorded. Each returns (kind, subject)
 #: pairs; `subject` is what the finding is ABOUT — a bookmark, a
 #: citation — so the same finding at both versions is the same pair.
-AUDITS = ("citations", "crossrefs", "lint", "house")
+AUDITS = ("citations", "crossrefs", "lint", "house", "view")
 
 
 def findings_of(blob: bytes) -> dict[str, list[list[str]]]:
@@ -359,6 +363,11 @@ def findings_of(blob: bytes) -> dict[str, list[list[str]]]:
         # aligned both, not left"), so what follows is the KIND, and
         # `--diff` can say which kind moved, not only how many.
         "house": sorted(_house_finding(m) for m in house.audit(dict(raw))),
+        # Which files open with their markup hidden, by path: the list
+        # that took a hand-written scan on 2026-11-25 (128 of 3,113). A
+        # record answers it; `--diff` says which files gained or lost it.
+        "view": ([["HIDDEN MARKUP", hidden]]
+                 if (hidden := hygiene.hidden_markup(dict(raw))) else []),
     }
 
 

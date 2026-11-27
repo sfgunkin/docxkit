@@ -1871,6 +1871,29 @@ def test_inspect_calls_bookmarks_unbalanced_on_the_IDS_not_the_TALLY(
     assert "UNBALANCED" not in out
 
 
+def test_inspect_says_whether_the_file_opens_with_its_markup_HIDDEN(
+        monkeypatch, tmp_path, capsys):
+    """A setting no other line of `inspect` can see. Reported, not
+    repaired: an author's own No Markup save is their choice."""
+    from docxkit.package import read_parts, write_docx
+    shown = _bookmarked(tmp_path, ("1",), ("1",), "shown.docx")
+    parts = read_parts(shown)
+    parts["word/settings.xml"] = (
+        b'<w:settings xmlns:w="http://schemas.openxmlformats.org/'
+        b'wordprocessingml/2006/main"><w:revisionView w:markup="0"/>'
+        b"</w:settings>")
+    hidden = tmp_path / "hidden.docx"
+    write_docx(hidden, parts)
+    before = hidden.read_bytes()
+
+    run_cli(monkeypatch, "inspect", str(shown))
+    assert "view        markup shown" in capsys.readouterr().out
+    run_cli(monkeypatch, "inspect", str(hidden))
+    out = capsys.readouterr().out
+    assert 'view        markup HIDDEN  <w:revisionView w:markup="0"/>' in out
+    assert hidden.read_bytes() == before, "inspect must not repair it"
+
+
 def test_inspect_cuts_a_long_comment_and_a_long_revision(monkeypatch,
                                                          tmp_path, capsys):
     """Both previews are one line each in a list an author reads down.

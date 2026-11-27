@@ -415,6 +415,15 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     print(f"  bookmarks   {len(starts)}/{len(ends)}"
           f"{'  UNBALANCED' if sorted(starts) != sorted(ends) else ''}")
     print(f"  comments    {n_com}")
+    # A setting, not content: nothing above can see it, and a redline
+    # that opens with its markup hidden reads as a clean manuscript. 128
+    # of 3,113 files on this machine did (2026-11-25), found by a scan
+    # written by hand because no command said so. Reported, never
+    # repaired: an author's own No Markup save is theirs.
+    from .hygiene import hidden_markup
+    hidden = hidden_markup(parts)
+    view = f"markup HIDDEN  {hidden}" if hidden else "markup shown"
+    print(f"  view        {view}")
     if args.comments and com:
         # One line per comment the count above counted, an EMPTY
         # `<w:comment .../>` included: read as an open tag it ran on to

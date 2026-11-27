@@ -321,6 +321,30 @@ def test_a_subject_has_a_shape(subject, expected):
     assert SWEEP.shape(subject) == expected
 
 
+_HIDDEN_VIEW = ('<w:settings xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main"><w:revisionView w:markup="0"/>'
+                "</w:settings>")
+
+
+@pytest.mark.parametrize("settings", [_HIDDEN_VIEW, None],
+                         ids=["hidden", "no settings"])
+def test_a_file_that_opens_with_its_markup_HIDDEN_is_a_finding(tmp_path,
+                                                               settings):
+    """The list that took a hand-written scan on 2026-11-25 (128 of
+    3,113 files on this machine). A record now carries it by path."""
+    with zipfile.ZipFile(tmp_path / "v.docx", "w") as zf:
+        zf.writestr("word/document.xml", document(para(run("Body."))))
+        if settings:
+            zf.writestr("word/settings.xml", settings)
+    blob = (tmp_path / "v.docx").read_bytes()
+
+    found = SWEEP.findings_of(blob)["view"]
+
+    assert found == ([["HIDDEN MARKUP", '<w:revisionView w:markup="0"/>']]
+                     if settings else [])
+    assert SWEEP.routines(blob)["hygiene.hidden_markup"]() is bool(settings)
+
+
 def test_crossrefs_findings_read_the_NOTES_as_the_command_does(tmp_path):
     """A work cited only in a footnote keeps its bookmark there. Read
     from the body alone, its entry's link is DANGLING — a finding
