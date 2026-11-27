@@ -523,6 +523,61 @@ def test_lint_check_False_BUILDS_it_and_KEEPS_the_finding(monkeypatch,
     assert any("run-level child" in line for line in seen), seen
 
 
+def _link_in_move_document() -> str:
+    """Compare's shape on Month_of_birth R35 (2026-11-27): a paragraph
+    composed from moved stretches marked as ONE `w:moveTo` with a link
+    of it as a direct child, which lint rule 4b refuses."""
+    body = ('<w:p><w:r><w:t>As</w:t></w:r>'
+            '<w:moveTo w:id="172" w:author="Revision" '
+            'w:date="2026-01-01T00:00:00Z">'
+            '<w:r><w:t xml:space="preserve"> in </w:t></w:r>'
+            '<w:hyperlink w:anchor="Calonico2019" w:history="1">'
+            "<w:r><w:t>Calonico</w:t></w:r></w:hyperlink>"
+            '<w:r><w:t xml:space="preserve"> et al.</w:t></w:r>'
+            "</w:moveTo></w:p>")
+    return f"<w:document {NS}><w:body>{body}</w:body></w:document>"
+
+
+def test_a_link_Compare_put_INSIDE_a_move_is_hoisted_and_the_build_SHIPS(
+        monkeypatch, sources):
+    """Before the hoist, this refused with "w:hyperlink inside w:moveTo"
+    and a clean edit that passed every gate could not ship. The link now
+    wraps the change: the move is split at it into three pieces with
+    fresh ids, the visible text and the link's target unchanged, lint
+    clean, and the report says what was repaired."""
+    seen: list[str] = []
+    report, _ = _build(monkeypatch, _link_in_move_document(), sources,
+                       reject_check=False, accept_check=False,
+                       progress=seen.append)
+
+    assert report.lint == []
+    assert report.hoisted_links == [
+        "word/document.xml: 1 link(s) Compare wrote inside a tracked "
+        "change, now wrapped around it"]
+    assert any("now wrapped around it" in line for line in seen), seen
+    with zipfile.ZipFile(sources[2]) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert re.search(r'<w:hyperlink w:anchor="Calonico2019"[^>]*>'
+                     r'<w:moveTo w:id="\d+"[^>]*><w:r><w:t>Calonico</w:t>'
+                     r"</w:r></w:moveTo></w:hyperlink>", xml), xml
+    ids = re.findall(r'<w:moveTo w:id="(\d+)"', xml)
+    assert len(ids) == 3 and len(set(ids)) == 3 and ids[0] == "172", ids
+    assert "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml)) == \
+        "As in Calonico et al."
+
+
+def test_a_package_with_no_link_in_a_change_is_left_BYTE_for_byte(
+        monkeypatch, sources):
+    """The hoist touches only a part it repairs: a build with nothing to
+    hoist reports nothing and its body is what Compare wrote."""
+    report, _ = _build(monkeypatch, clean_document(), sources)
+
+    assert report.hoisted_links == []
+    with zipfile.ZipFile(sources[2]) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert "<w:hyperlink" not in clean_document() and "<w:hyperlink" not in xml
+
+
 def test_the_EQUATION_refusal_names_the_escape_like_its_siblings(
         monkeypatch, sources):
     """It said "pass accept_check=False" — a Python keyword argument,

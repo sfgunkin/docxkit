@@ -168,7 +168,8 @@ ADVISORY: tuple[str, ...] = (
     "suppressed", "dropped", "carried", "carried_from_baseline",
     "carried_properties", "shown_markup", "restored_glyphs",
     "returned_spaces",
-    "replanted_bookmarks", "deduped_comments", "uncommented", "phases",
+    "replanted_bookmarks", "hoisted_links", "deduped_comments",
+    "uncommented", "phases",
 )
 
 #: The advisory lists that want a person's LOOK — a Word call that
@@ -286,6 +287,11 @@ class BuildReport:
         #: keeps them. See
         #: :func:`docxkit.tracked.replant_reinserted_bookmarks`.
         self.replanted_bookmarks: list[str] = []
+        #: Links Compare wrote INSIDE a run-level tracked change (a
+        #: `w:moveTo` over a composed paragraph, Month_of_birth R35),
+        #: turned inside out so the link wraps the change. See
+        #: :func:`docxkit._xml.hoist_links_out_of_tracked`.
+        self.hoisted_links: list[str] = []
         #: Comments Compare kept TWICE because both inputs carried them.
         #: See :func:`docxkit.hygiene.dedupe_comments`.
         self.deduped_comments: list[str] = []

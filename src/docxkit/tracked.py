@@ -97,6 +97,7 @@ from ._xml import (
     Parts,
     append_before_close,
     element_spans,
+    hoist_links_out_of_tracked,
     visible_text,
 )
 from .authors import initials_for
@@ -802,6 +803,32 @@ def _structure_refusal(diffs: list[str]) -> str:
             f"the file anyway and inspect it.")
 
 
+def _hoist_links(parts: Parts) -> list[str]:
+    """Every link Compare left INSIDE a run-level tracked change, hoisted.
+
+    `w:ins`, `w:del`, `w:moveTo` and `w:moveFrom` hold runs, not links
+    (lint rule 4b). :func:`docxkit._xml.hoist_links_out_of_tracked` puts
+    the link around the change and splits the change at it, with fresh
+    ids unique across the package; the visible text, the link and its
+    target are untouched, and so is every part with no such link (byte
+    for byte). One note per part repaired.
+    """
+    names = [n for n in parts
+             if n.startswith("word/") and n.endswith(".xml")]
+    notes: list[str] = []
+    for name in names:
+        xml = parts[name].decode("utf-8")
+        if "<w:hyperlink" not in xml:
+            continue
+        others = [parts[o].decode("utf-8") for o in names if o != name]
+        new, hoisted = hoist_links_out_of_tracked(xml, others)
+        if hoisted:
+            parts[name] = new.encode("utf-8")
+            notes.append(f"{name}: {hoisted} link(s) Compare wrote inside a "
+                         f"tracked change, now wrapped around it")
+    return notes
+
+
 def build(original: str | Path, revised: str | Path, out: str | Path,
           classify: Classifier | None = None,
           *, author: str = "Revision", generic: str | None = _comments.GENERIC,
@@ -1025,6 +1052,17 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
                           author=author, inputs=(original_parts,
                                                  revised_parts),
                           report=report, say=say)
+
+        # Compare can mark a paragraph composed from moved stretches as ONE
+        # `w:moveTo` and leave a link of it as a direct child: on
+        # Month_of_birth R35 (2026-11-27) the citation Calonico et al.
+        # (2019) sat inside the move, lint rule 4b refused, and a clean
+        # edit that passed every gate could not ship. The writers already
+        # turn such a link inside out; Compare's output gets the same
+        # repair here, before the lint that would refuse it.
+        report.hoisted_links = _hoist_links(parts)
+        for note in report.hoisted_links:
+            say(f"  {note}")
 
         # catch the "Word says unreadable content" classes offline,
         # before the file is written and long before anyone opens it
