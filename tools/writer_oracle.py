@@ -337,6 +337,121 @@ def probe_markup_view(parts: Package) -> Answers:
             "repair": " | ".join(hygiene.show_markup(copy, parts))}
 
 
+def _compare_furniture(parts: Package) -> tuple[Package, list[str]] | None:
+    """`parts` as Word's Compare leaves its page furniture: of each kind,
+    only the first section's DEFAULT part survives, renumbered to the
+    lowest number of that kind (measured on Month_of_birth R33,
+    2026-11-27). Returns the copy and the names it lost, or None when
+    the shape cannot be simulated (no default part, or a header or footer
+    with relationships of its own).
+
+    Self-contained on purpose: the base side of the oracle has none of
+    the helpers the fix added, and both sides must be handed the same
+    simulated package."""
+    names = sorted(n for n in parts if _HDR_FTR.match(n))
+    if (not names or DOC_RELS not in parts
+            or any(f"word/_rels/{n[5:]}.rels" in parts for n in names)):
+        return None
+    copy = dict(parts)
+    rels = copy[DOC_RELS].decode("utf-8")
+    doc = copy[DOCUMENT].decode("utf-8")
+    spans = _sections(doc)
+    if not spans:
+        return None
+    part_of = {i.group(1): _in_word(t.group(1))
+               for m in re.finditer(r"<Relationship\b[^>]*/>", rels)
+               if (i := re.search(r'\bId="([^"]+)"', m.group(0)))
+               and (t := re.search(r'\bTarget="([^"]+)"', m.group(0)))}
+    first: dict[str, str] = {}              # kind -> the default part
+    for m in re.finditer(r"<w:(header|footer)Reference\b[^>]*/>",
+                         doc[spans[0][0]:spans[0][1]]):
+        rid = re.search(r'r:id="([^"]+)"', m.group(0))
+        if (rid and 'w:type="default"' in m.group(0)
+                and rid.group(1) in part_of):
+            first[m.group(1)] = part_of[rid.group(1)]
+    keep: dict[str, str] = {}               # kept part -> its new name
+    for kind in ("header", "footer"):
+        mine = [n for n in names if f"/{kind}" in n]
+        held = first.get(kind)
+        if held is not None and mine:
+            keep[held] = min(mine, key=lambda n: int(re.sub(r"\D", "", n)))
+    lost = [n for n in names if n not in keep.values()]
+    for name in names:
+        del copy[name]
+    for held, new in keep.items():
+        copy[new] = parts[held]
+    kept_ids = set()
+    for m in list(re.finditer(r"<Relationship\b[^>]*/>", rels)):
+        target = re.search(r'\bTarget="([^"]+)"', m.group(0))
+        rid = re.search(r'\bId="([^"]+)"', m.group(0))
+        if target is None or rid is None:
+            continue
+        name = _in_word(target.group(1))
+        if name in keep:
+            kept_ids.add(rid.group(1))
+            rels = rels.replace(m.group(0), m.group(0).replace(
+                target.group(1), keep[name].rsplit("/", 1)[1]))
+        elif name in names:
+            rels = rels.replace(m.group(0), "")
+
+    def _ref(m: re.Match[str]) -> str:
+        rid = re.search(r'r:id="([^"]+)"', m.group(0))
+        return m.group(0) if (rid and rid.group(1) in kept_ids
+                              and 'w:type="default"' in m.group(0)) else ""
+
+    head, tail = doc[:spans[0][1]], doc[spans[0][1]:]
+    doc = (re.sub(r"<w:(?:header|footer)Reference\b[^>]*/>", _ref, head)
+           + re.sub(r"<w:(?:header|footer)Reference\b[^>]*/>", "", tail))
+    copy[DOC_RELS] = rels.encode("utf-8")
+    copy[DOCUMENT] = doc.encode("utf-8")
+    return copy, lost
+
+
+DOC_RELS = "word/_rels/document.xml.rels"
+_HDR_FTR = re.compile(r"^word/(?:header|footer)\d+\.xml$")
+
+
+def _in_word(target: str) -> str:
+    """A document relationship's Target as a part name."""
+    import posixpath  # noqa: PLC0415
+    return posixpath.normpath(posixpath.join(
+        "word", target.replace(chr(92), "/"))).lstrip("/")
+
+
+def _sections(doc: str) -> list[tuple[int, int]]:
+    """Every `w:sectPr`, empty ones included."""
+    out = []
+    for m in re.finditer(r"<w:sectPr\b[^>]*>", doc):
+        if m.group(0).endswith("/>"):
+            out.append((m.start(), m.end()))
+        elif (shut := doc.find("</w:sectPr>", m.end())) != -1:
+            out.append((m.start(), shut + len("</w:sectPr>")))
+    return out
+
+
+def probe_furniture_carry(parts: Package) -> Answers:
+    """`hygiene.restore_parts` carrying back the headers and footers a
+    simulated Compare dropped and renumbered (`_compare_furniture`): what
+    it restored or refused, whether every part is the manuscript's again
+    byte for byte, and what `furniture_changes` still finds."""
+    from docxkit import hygiene  # noqa: PLC0415
+    from docxkit.errors import PackageError  # noqa: PLC0415
+    shaped = _compare_furniture(parts)
+    if shaped is None:
+        return {}
+    copy, lost = shaped
+    try:
+        back = hygiene.restore_parts(copy, parts, prefixes=tuple(lost))
+    except PackageError as exc:
+        return {"refused": str(exc)[:80]}
+    out = {"restored": " ".join(back)}
+    for name in sorted(n for n in parts if hygiene._HDR_FTR_RE.match(n)):
+        out[f"{name} whole"] = str(copy.get(name) == parts[name])
+    if hasattr(hygiene, "furniture_changes"):
+        out["changes"] = " | ".join(hygiene.furniture_changes(copy, parts))
+    return out
+
+
 def probe_link_rest(parts: Package) -> Answers:
     """`citations.link_rest` after `link_all`: one key per mention."""
     from docxkit.citations import link_all, link_rest  # noqa: PLC0415
@@ -671,6 +786,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "link_notes": probe_link_notes,
     "math_glyphs": probe_math_glyphs,
     "markup_view": probe_markup_view,
+    "furniture_carry": probe_furniture_carry,
     "link_rest": probe_link_rest,
     "renumber": probe_renumber,
     "builders": probe_builders,

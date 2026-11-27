@@ -60,6 +60,7 @@ __all__ = [
     "SpacingReport",
     "carry_properties",
     "dedupe_comments",
+    "furniture_changes",
     "hidden_markup",
     "keep_tracking",
     "restore_math_glyphs",
@@ -229,6 +230,10 @@ def restore_parts(parts: Parts, source: Parts,
         return []
     for name in missing:
         parts[name] = source[name]
+    # Compare's surviving header or footer can sit under a name the
+    # source gives to ANOTHER part. It is given back that part's bytes
+    # here, and wired below like any other part restored.
+    missing = sorted(missing + _unrename_furniture(parts, source, missing))
 
     if _CONTENT_TYPES in parts and _CONTENT_TYPES in source:
         types = parts[_CONTENT_TYPES].decode("utf-8")
@@ -303,6 +308,190 @@ def restore_parts(parts: Parts, source: Parts,
               "footer also needs its reference in the section properties, "
               "and its section has to still be there to take it.")
     return missing
+
+
+def _section_refs(xml: str) -> list[dict[tuple[str, str],
+                                          tuple[str, int, int]]]:
+    """Each section's header/footer references: ``(kind, type)`` -> the
+    reference's ``r:id`` and its span in `xml`. An untyped reference is
+    the schema's ``default``, as in :func:`_typed_ref`."""
+    out: list[dict[tuple[str, str], tuple[str, int, int]]] = []
+    for lo, hi in _section_spans(xml):
+        refs: dict[tuple[str, str], tuple[str, int, int]] = {}
+        for m in re.finditer(r"<w:(header|footer)Reference\b[^>]*/>",
+                             xml[lo:hi]):
+            rid = re.search(r'r:id="([^"]+)"', m.group(0))
+            kind = re.search(r'w:type="([^"]*)"', m.group(0))
+            if rid is not None:
+                refs.setdefault(
+                    (m.group(1), kind.group(1) if kind else "default"),
+                    (rid.group(1), lo + m.start(), lo + m.end()))
+        out.append(refs)
+    return out
+
+
+def _furniture_map(parts: Parts) -> list[dict[tuple[str, str], str]]:
+    """Each section's header and footer PARTS by ``(kind, type)``."""
+    doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
+    rels = parts.get(_DOC_RELS, b"").decode("utf-8", "replace")
+    target: dict[str, str] = {}
+    for m in re.finditer(r"<Relationship\b[^>]*/>", rels):
+        rid, to = _ID_ANY_RE.search(m.group(0)), _TARGET_RE.search(m.group(0))
+        if rid and to and not _external(m.group(0)):
+            target[rid.group(1)] = _resolve(_DOC_RELS, to.group(1))
+    return [{key: target[rid] for key, (rid, _lo, _hi) in refs.items()
+             if rid in target}
+            for refs in _section_refs(doc)]
+
+
+_ID_ANY_RE = re.compile(r'\bId="([^"]*)"')
+
+
+def _furniture_print(blob: bytes) -> str:
+    """What a header or footer PRINTS, as far as a comparison can say:
+    its text, its field codes and how many pictures it holds.
+
+    Not the bytes. Compare re-serialises every part it keeps (rsids,
+    namespaces, run splits), so a byte test calls the same footer two
+    footers. Field RESULTS are kept: Compare carries the cached page
+    number across, measured on Month_of_birth R33 (2026-11-27).
+    """
+    xml = blob.decode("utf-8", "replace")
+    text = "".join(re.findall(r"<w:t\b[^>/]*>([^<]*)</w:t>", xml))
+    codes = re.findall(r"<w:instrText\b[^>]*>([^<]*)</w:instrText>", xml)
+    codes += re.findall(r'\bw:instr="([^"]*)"', xml)
+    pictures = len(re.findall(r"<w:drawing\b|<w:pict\b", xml))
+    return " ".join(f"{html.unescape(text)} | {' '.join(codes)} | "
+                    f"{pictures}".split())
+
+
+def _unrename_furniture(parts: Parts, source: Parts,
+                        missing: list[str]) -> list[str]:
+    """Undo Compare's RENAME of the header or footer it kept.
+
+    Compare does not re-type the part it keeps; it renumbers it. Measured
+    2026-11-27 on Month_of_birth R33 with a raw Compare of the clean copy
+    against itself:
+
+        source   even=footer1 (empty)  default=footer2 (PAGE)  first=footer3
+        Compare  default=footer1 (PAGE)
+
+    The part keeps its type and its content and takes the first free
+    number, which here is a name the source gives the EVEN footer. Every
+    rule that pairs parts by name then reads Compare's footer1 as the
+    source's footer1: `restore_parts` could not carry the empty even
+    footer back (the name was taken), and the reference repair moved
+    Compare's default reference to `even`. So the batch printed the PAGE
+    footer as its even footer, with every gate green.
+
+    A part is taken to be a rename when Compare places it at a type the
+    source gives to a part being restored, and it PRINTS what that part
+    prints (:func:`_furniture_print`). Its reference is removed, because
+    the restored part takes that type; and when the source has a part of
+    its own under that name, the source's bytes replace Compare's — the
+    content survives in the restored part — and the name is returned so
+    the caller wires it like any other.
+
+    Not done when either side gives the name a relationship part of its
+    own (a header with a picture): those would need their media carried
+    too, and `furniture_changes` then reports what is left instead of
+    this guessing.
+    """
+    if DOCUMENT not in parts or DOCUMENT not in source:
+        return []
+    want = {n for n in missing if _HDR_FTR_RE.match(n)}
+    if not want:
+        return []
+    src_map = _furniture_map(source)
+    doc = parts[DOCUMENT].decode("utf-8")
+    rels = parts.get(_DOC_RELS, b"").decode("utf-8", "replace")
+    cuts: list[tuple[int, int]] = []
+    freed: list[str] = []
+    for at, refs in enumerate(_section_refs(doc)):
+        if at >= len(src_map):
+            break
+        for key, (rid, lo, hi) in refs.items():
+            held = next((_resolve(_DOC_RELS, t.group(1))
+                         for m in re.finditer(r"<Relationship\b[^>]*/>", rels)
+                         if (i := _ID_ANY_RE.search(m.group(0)))
+                         and i.group(1) == rid
+                         and (t := _TARGET_RE.search(m.group(0)))), None)
+            owner = src_map[at].get(key)
+            if (held is None or owner is None or owner == held
+                    or owner not in want or held not in parts
+                    or _furniture_print(parts[held])
+                    != _furniture_print(source[owner])):
+                continue
+            own_rels = _part_rels(held)
+            if own_rels in parts or own_rels in source:
+                continue
+            cuts.append((lo, hi))
+            if held in source and held not in want and held not in freed:
+                parts[held] = source[held]
+                freed.append(held)
+    for lo, hi in sorted(cuts, reverse=True):
+        doc = doc[:lo] + doc[hi:]
+    if cuts:
+        parts[DOCUMENT] = doc.encode("utf-8")
+    return freed
+
+
+def _part_rels(name: str) -> str:
+    """The relationship part of `name`: ``word/_rels/footer1.xml.rels``."""
+    folder, leaf = posixpath.split(name)
+    return posixpath.join(folder, "_rels", f"{leaf}.rels")
+
+
+def furniture_changes(parts: Parts, source: Parts) -> list[str]:
+    """Headers and footers `parts` prints differently from `source`.
+
+    Section by section and type by type (default / even / first), what
+    each referenced part PRINTS (:func:`_furniture_print`). Only a type
+    `parts` references is judged: a header or footer it no longer has at
+    all is a LOST part, and :func:`docxkit.package.missing_parts` already
+    says so by name.
+
+    The gate the name-based carry never had. Month_of_birth R33
+    (2026-11-27) shipped a batch whose even footer was the PAGE footer,
+    and the parts gate (every name present), reject-all (no header text
+    in it) and `compare` (no header layer) were all green.
+    """
+    ours, theirs = _inherited(_furniture_map(parts)), _inherited(
+        _furniture_map(source))
+    if len(ours) != len(theirs):
+        # Sections pair by position and nothing else (a sectPr has no
+        # name), so with a section gained or lost every pairing after it
+        # is a guess. That is the structure gate's finding, not this one.
+        return []
+    blank = _furniture_print(b"")
+    out = []
+    for at, refs in enumerate(ours):
+        was = theirs[at] if at < len(theirs) else {}
+        for (kind, kind_type), name in sorted(refs.items()):
+            now = _furniture_print(parts.get(name, b""))
+            held = was.get((kind, kind_type))
+            then = (_furniture_print(source.get(held, b""))
+                    if held is not None else blank)
+            if now != then:
+                out.append(f"section {at + 1}: {kind_type} {kind} prints "
+                           f"{now!r} ({name}), the source's prints "
+                           f"{then!r} ({held or 'none'})")
+    return out
+
+
+def _inherited(sections: list[dict[tuple[str, str], str]]
+               ) -> list[dict[tuple[str, str], str]]:
+    """What each section PRINTS, not what it states: a section with no
+    reference of a type takes the previous section's. Compare writes the
+    inherited references out explicitly — 13 of 94 batch pairs measured
+    on 2026-11-27 (DSI, Aging_Well, Misconceptions) — so comparing the
+    stated references called every one of them a footer from nowhere."""
+    out: list[dict[tuple[str, str], str]] = []
+    carried: dict[tuple[str, str], str] = {}
+    for refs in sections:
+        carried = {**carried, **refs}
+        out.append(dict(carried))
+    return out
 
 
 def _put_back(parts: Parts, name: str, xml: str,
@@ -558,6 +747,14 @@ def _restore_section_references(parts: Parts,
             # to collide. A part the baseline does not place in this
             # section at all loses the reference outright: it is one
             # Compare invented.
+            #
+            # "Re-types" was the reading of 2026-08-29 and the measurement
+            # of 2026-11-27 contradicts it: Compare keeps the type and
+            # RENAMES the part (`_unrename_furniture`, which runs first
+            # and takes that case away from this one). What is left here
+            # is a part whose content matches the source part of its own
+            # name, for which moving it to that part's type is right
+            # whichever way it got there.
             stale = _typed_ref(block, kind, kind_type)
             if stale is not None:
                 held = _part_of_rid(parts, stale.group(0))

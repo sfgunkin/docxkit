@@ -594,6 +594,30 @@ def test_the_EQUATION_refusal_names_the_escape_like_its_siblings(
     assert "the CLI has no flag for this on purpose" in str(refused.value)
 
 
+def test_the_build_REFUSES_a_redline_that_prints_other_page_furniture(
+        monkeypatch, sources):
+    """The gate R33 had no equivalent of: the even footer was the PAGE
+    footer and every other gate was green. Wired as an accept-side
+    refusal, so `accept_check=False` builds it and keeps the finding."""
+    from docxkit import hygiene
+
+    finding = "section 1: even footer prints '2 | PAGE | 0' (word/footer1.xml)"
+    monkeypatch.setattr(hygiene, "furniture_changes",
+                        lambda accepted, revised: [finding])
+    out = sources[2]
+
+    with pytest.raises(PackageError, match="page furniture") as refused:
+        _build(monkeypatch, clean_document(), sources)
+    assert finding in str(refused.value)
+    assert "the CLI has no flag for this on purpose" in str(refused.value)
+    assert not out.exists()
+
+    report, _ = _build(monkeypatch, clean_document(), sources,
+                       accept_check=False)
+    assert report.furniture == [finding]
+    assert out.exists()
+
+
 def test_a_failed_build_KEEPS_its_artefact_to_be_looked_at(monkeypatch,
                                                           sources):
     """It used to delete it, and that cost two diagnoses in one day.

@@ -131,6 +131,17 @@ def _refuse_accept_side(report: BuildReport, revised: str, *,
             f"usual cause, and the reject-all gate cannot see it: "
             f"rejecting deletes the insertion the damage is inside. "
             + _ACCEPT_ESCAPE)
+    if not math_only and report.furniture:
+        listed = "\n  ".join(report.furniture)
+        raise PackageError(
+            f"the redline does not print the page furniture of {revised}:"
+            f"\n  {listed}\n"
+            f"Compare drops headers and footers and renumbers the one it "
+            f"keeps, so a part carried back by name can land on another "
+            f"type's reference (Month_of_birth R33: the PAGE footer became "
+            f"the even one). No text gate reads a footer. Check [batch] "
+            f"carry lists every header/footer the parts gate called LOST. "
+            + _ACCEPT_ESCAPE)
     if report.accepted_math:
         listed = "\n  ".join(report.accepted_math)
         raise PackageError(
@@ -159,6 +170,7 @@ BLOCKING: tuple[tuple[str, str], ...] = (
     ("accepted_losses", "ANCHOR"),
     ("orphan_notes", "ORPHAN"),
     ("unaccepted", "UNACCEPTED"),
+    ("furniture", "FURNITURE"),
     ("accepted_math", "MATH"),
 )
 
@@ -245,6 +257,10 @@ class BuildReport:
         #: clean copy. Refused with `accept_check`. See
         #: :func:`accepted_math`.
         self.accepted_math: list[str] = []
+        #: Headers and footers the ACCEPTED view prints differently from
+        #: the clean copy, section by section and type by type. Refused
+        #: with `accept_check`. See :func:`docxkit.hygiene.furniture_changes`.
+        self.furniture: list[str] = []
         #: Bookmarks and internal links the CLEAN copy has and the
         #: ACCEPTED view does not. Refused with `accept_check`, because
         #: the accepted view is the deliverable. See

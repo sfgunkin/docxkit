@@ -3057,6 +3057,101 @@ def test_a_reference_the_BASELINE_does_not_place_here_is_dropped():
     assert 'w:type="default"' in doc and doc.count('w:type="default"') == 1
 
 
+# --- ...and the measurement says Compare RENAMES rather than re-types ----
+#
+# Month_of_birth R33, 2026-11-27, a raw Compare of the clean copy against
+# itself: the source's default footer (footer2, the PAGE field) survives
+# as `footer1.xml`, typed default; footers 1 and 3 are gone. Carrying the
+# five lost parts back put the source's footer2 at `default` and moved
+# Compare's footer1 — the PAGE footer — to `even`, because the source's
+# footer1 is the even one. The truth's empty even footer was replaced by
+# a page number and every gate was green.
+
+
+def _renamed_by_compare() -> tuple[dict[str, bytes], dict[str, bytes]]:
+    source = _typed_footers({"1": "even", "2": "default", "3": "first"})
+    batch = _typed_footers({"1": "default"})
+    batch["word/footer1.xml"] = source["word/footer2.xml"]   # PAGE, renamed
+    return source, batch
+
+
+def test_a_footer_Compare_RENAMED_is_carried_back_to_the_source_names():
+    source, batch = _renamed_by_compare()
+
+    back = restore_parts(batch, source,
+                         prefixes=("word/footer2.xml", "word/footer3.xml"))
+
+    assert back == ["word/footer1.xml", "word/footer2.xml",
+                    "word/footer3.xml"]
+    assert _footer_types(batch) == _footer_types(source)
+    for n in "123":
+        name = f"word/footer{n}.xml"
+        assert batch[name] == source[name], name
+
+
+def test_the_RENAMED_footer_is_not_left_printing_as_the_even_one():
+    """The page an author would see, said as the gate says it."""
+    from docxkit.hygiene import furniture_changes
+
+    source, batch = _renamed_by_compare()
+    restore_parts(batch, source,
+                  prefixes=("word/footer2.xml", "word/footer3.xml"))
+
+    assert furniture_changes(batch, source) == []
+
+
+def test_furniture_changes_names_the_footer_that_prints_the_wrong_thing():
+    """The shape R33 shipped: even -> Compare's PAGE footer."""
+    from docxkit.hygiene import furniture_changes
+
+    source = _typed_footers({"1": "even", "2": "default", "3": "first"})
+    batch = _typed_footers({"1": "even", "2": "default", "3": "first"})
+    batch["word/footer1.xml"] = source["word/footer2.xml"]
+
+    found = furniture_changes(batch, source)
+
+    assert len(found) == 1, found
+    assert found[0].startswith("section 1: even footer prints 'page 2"), found
+
+
+def test_furniture_changes_reads_what_PRINTS_not_the_bytes():
+    """Compare re-serialises every part it keeps; a byte test would
+    call the same footer two footers."""
+    from docxkit.hygiene import furniture_changes
+
+    source = _typed_footers({"2": "default"})
+    batch = _typed_footers({"2": "default"})
+    batch["word/footer2.xml"] = (
+        b'<w:ftr xmlns:w="x"><w:p w:rsidR="00AB12CD"><w:r><w:t>pa</w:t>'
+        b'</w:r><w:r w:rsidR="0011"><w:t xml:space="preserve">ge 2</w:t>'
+        b"</w:r></w:p></w:ftr>")
+
+    assert furniture_changes(batch, source) == []
+
+
+def test_furniture_changes_leaves_a_LOST_type_to_the_parts_gate():
+    from docxkit.hygiene import furniture_changes
+
+    source = _typed_footers({"1": "even", "2": "default"})
+    batch = _typed_footers({"2": "default"})
+
+    assert furniture_changes(batch, source) == []
+
+
+def test_a_rename_is_not_assumed_when_the_content_says_otherwise():
+    """Type alone is not the rule: the part must print what the source
+    part for that type prints. Here Compare's footer1 prints the source's
+    footer1, so it is the re-typed case, handled as before."""
+    source = _typed_footers({"1": "even", "2": "default", "3": "first"})
+    batch = _typed_footers({"1": "default", "3": "first"})
+    before = batch["word/footer1.xml"]
+
+    restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+    assert batch["word/footer1.xml"] == before
+    assert _footer_types(batch) == _footer_types(source)
+
+
 def test_restoring_a_footer_the_section_ALREADY_holds_changes_nothing():
     """Idempotence, which is what makes `carry` safe to leave on. A
     second run must not move a reference that is already right."""

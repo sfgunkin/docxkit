@@ -168,7 +168,7 @@ def test_whatever_the_accept_side_REFUSES_on_is_in_the_table():
             refused.add(field)
 
     assert refused == {"accepted_losses", "orphan_notes", "unaccepted",
-                       "accepted_math"}
+                       "furniture", "accepted_math"}
     assert refused <= {field for field, _ in BLOCKING}
 
 

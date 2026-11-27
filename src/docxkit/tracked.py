@@ -773,6 +773,17 @@ def _carry_parts(parts: Parts, revised_parts: Parts,
             f"its removal)")
 
 
+def _furniture(accepted: Parts, revised_parts: Parts,
+               say: Callable[[str], None]) -> list[str]:
+    """What the accepted view's headers and footers print that the clean
+    copy's do not, said as it is found. See
+    :func:`docxkit.hygiene.furniture_changes`."""
+    found = _hygiene.furniture_changes(accepted, revised_parts)
+    for item in found:
+        say(f"  FURNITURE {item}")
+    return found
+
+
 def _structure_refusal(diffs: list[str]) -> str:
     """Why the structure gate refused, and what to try — which depends on
     WHAT differs. Only cell properties, and no table, row or cell came
@@ -1133,6 +1144,10 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
         # accept leaves has to be it, word for word.
         report.unaccepted = unaccepted(parts, revised_parts,
                                        fold_space=not whitespace)
+        # And the parts no text gate opens: what each section's header
+        # and footer prints. Compare renumbers the one it keeps, and the
+        # carry used to pair by name (Month_of_birth R33).
+        report.furniture = _furniture(accepted, revised_parts, say)
         report.mark("checked reject-all against the original")
         for para in report.unrejectable:
             say(f"  UNREJECTABLE {para}")
