@@ -1052,32 +1052,6 @@ is not filed with spacing.
 
 **Workaround in use.** Read `pPr` by hand (`probe2.py`, session scratchpad).
 
-### S2 `[batch] carry` restores header/footer parts by NAME, and Compare reuses the names: a reference lands on Compare's part
-<!-- status: open -->
-
-Found 2026-11-27 shipping Month_of_birth R33 (`edited_r33.docx` on prev `67cd0901`). The truth has one section with
-`titlePg`, no `evenAndOddHeaders`, and six parts: `header1` (even, empty), `header2` (default, empty), `header3` (first,
-empty), `footer1` (even, EMPTY), `footer2` (default, PAGE field), `footer3` (first, empty). Word's Compare keeps only the
-default PAGE footer and names it **`footer1.xml`**. Ship's parts gate then reported five LOST (all but `footer1`), as it
-should; with those five in `[batch] carry` the rebuild passed (VERDICT PASS), and the batch's section reads
-`even → footer1` = **Compare's PAGE footer**, `default → footer2` (carried PAGE footer), `first → footer3`. Adding
-`word/footer1.xml` to `carry` changes nothing: the carry restores only parts missing by name, and the name is taken.
-So the truth's empty even footer is replaced by a page-number footer, and nothing reports it: not the parts gate (the
-name is there), not reject-all (paragraphs/glyphs/footnotes/links/structure all True), not `compare` (no header layer).
-
-Measured effect here: none on the page, because `evenAndOddHeaders` is off and the even footer is never used. But the
-same collision on a `titlePg` paper whose truth names its EMPTY first-page footer `footer1` would put a page number on
-the title page, silently, with every gate green — hence S2.
-
-**Suggested fix.** Reconcile carried header/footer parts by the baseline's sectPr TYPE map and by content, not by
-name: when Compare's surviving part has a name the baseline gives to a different reference type, rename Compare's part
-(or carry the baseline's under a fresh name) and wire each reference to the part whose content matches the baseline's
-part for that type. And a gate: for each `headerReference`/`footerReference` type, the accepted view's part content
-equals the baseline's (whitespace/rsid-normalized).
-
-**Workaround in use.** None needed for R33 (no visible effect; reported to the author). `carry` in the paper's
-`paper.toml` lists the five LOST parts.
-
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213

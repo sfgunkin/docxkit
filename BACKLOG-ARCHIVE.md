@@ -14,6 +14,51 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 `[batch] carry` restores header/footer parts by NAME, and Compare reuses the names: a reference lands on Compare's part~~ — FIXED 28.11, `bb899b4`
+
+<!-- status: fixed -->
+
+Found 2026-11-27 shipping Month_of_birth R33 (`edited_r33.docx` on prev `67cd0901`). The truth has one section with
+`titlePg`, no `evenAndOddHeaders`, and six parts: `header1` (even, empty), `header2` (default, empty), `header3` (first,
+empty), `footer1` (even, EMPTY), `footer2` (default, PAGE field), `footer3` (first, empty). Word's Compare keeps only the
+default PAGE footer and names it **`footer1.xml`**. Ship's parts gate then reported five LOST (all but `footer1`), as it
+should; with those five in `[batch] carry` the rebuild passed (VERDICT PASS), and the batch's section reads
+`even → footer1` = **Compare's PAGE footer**, `default → footer2` (carried PAGE footer), `first → footer3`. Adding
+`word/footer1.xml` to `carry` changes nothing: the carry restores only parts missing by name, and the name is taken.
+So the truth's empty even footer is replaced by a page-number footer, and nothing reports it: not the parts gate (the
+name is there), not reject-all (paragraphs/glyphs/footnotes/links/structure all True), not `compare` (no header layer).
+
+Measured effect here: none on the page, because `evenAndOddHeaders` is off and the even footer is never used. But the
+same collision on a `titlePg` paper whose truth names its EMPTY first-page footer `footer1` would put a page number on
+the title page, silently, with every gate green — hence S2.
+
+**Suggested fix.** Reconcile carried header/footer parts by the baseline's sectPr TYPE map and by content, not by
+name: when Compare's surviving part has a name the baseline gives to a different reference type, rename Compare's part
+(or carry the baseline's under a fresh name) and wire each reference to the part whose content matches the baseline's
+part for that type. And a gate: for each `headerReference`/`footerReference` type, the accepted view's part content
+equals the baseline's (whitespace/rsid-normalized).
+
+**Workaround in use.** None needed for R33 (no visible effect; reported to the author). `carry` in the paper's
+`paper.toml` lists the five LOST parts.
+
+**Fixed `bb899b4` (2026-11-28).** The diagnosis in the entry was half right. Measured with a raw Compare of
+`edited_r33.docx` against itself, Compare does not re-type the part it keeps. It RENAMES it: the default PAGE
+footer (`footer2`) survives as `footer1.xml`, still typed `default`. The 2026-08-29 Life_Expectancy reading
+("Compare re-types footer1 as default") was the same rename, and its repair, which moves the stale reference to the
+type the source gives the part *of that name*, is what put the PAGE footer at `even`.
+
+`hygiene._unrename_furniture` runs inside `restore_parts` before the wiring. When a part sits at a type the source
+gives a part being restored, and it prints what that part prints, it loses its reference and takes the source's
+bytes under its own name. On the real R33 output all six parts come back byte-identical and the type map equals the
+source's. `hygiene.furniture_changes` is the gate the entry asked for: what each section prints per type, with
+inheritance resolved. `tracked.build` refuses on it under `accept_check` (`FURNITURE`). There were 0 findings on 94
+batch pairs on disk. The `furniture_carry` writer probe ran on 400 manuscripts: HEAD put 252 parts in 240 documents
+back as the wrong part, and this fix puts all of them back exactly.
+
+**Left in the papers, not fixed by this:** Month_of_birth's live truth (`prev.docx`, and every batch since R33)
+has the PAGE footer as its even footer. Nothing changes on the page while `evenAndOddHeaders` is off. Life_Expectancy's
+round-2 promote is likely to carry the same shape (unmeasured). Repairing a truth is the paper's decision.
+
 ### ~~S2 `revision ship` does not hoist a link that Word's Compare put inside a `w:moveTo`: the ship refuses a batch whose clean edit is valid~~ — FIXED 27.11, `109b73b`
 
 <!-- status: fixed -->
