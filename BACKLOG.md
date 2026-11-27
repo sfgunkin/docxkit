@@ -891,6 +891,42 @@ around it wraps names in backticks — so an entry written in the file's
 own style would have been refused with a message about drift. The
 backtick is optional now.
 
+### S4 No oracle runs `tracked.build` over real Compare output; a refactor of it had to hand-roll a replay
+<!-- status: open -->
+
+Found 2026-11-28 splitting `build` into stages (`989c095`). `writer_oracle` and `pair_oracle` cannot reach `build`,
+because it opens Word, and `oracle_reach` exempts `_tracked_gates`/`_tracked_report` for that reason. The only way
+to show the split changed nothing was to hand-roll it in a scratchpad. `capture.py` wraps `_word.extract_flat_opc`
+to keep Word's raw Flat OPC for seven real pairs (Month_of_birth R35 with moves on and off, LE, CC_age_gap, HPPA,
+AFI v12->v13, FLOPs v34->v35), about 5 min of Word. `replay.py` fakes Word with the captured flat and runs
+`build` twice, all refusals off and then the defaults, under any `src` (a `git archive` of HEAD, or the tree); it
+diffs part hashes, findings, progress lines and refusal text. It found 0 differences in 14 runs. Each run takes
+seconds, and Word is needed only for the capture.
+
+**Suggested fix.** `tools/build_replay.py`: `--capture PAIRS.toml DIR` (needs Word, run rarely) and
+`--replay DIR [--base REV]` (no Word, diffs base against the tree in the `writer_oracle` style). Then
+`oracle_reach` can count `tracked.py`'s post-Compare half as measured and drop the exemption. Captures belong
+beside the corpus, not in the repo: they are real manuscripts.
+
+**Workaround in use.** None kept: the scratchpad scripts (`capture.py`, `replay.py`) die with the session.
+
+### S4 No command prints a document's header/footer map per section
+<!-- status: open -->
+
+Found 2026-11-27/28 on the R33 carry defect (`bb899b4`). `hygiene._furniture_map` and `furniture_changes` now
+answer it inside the package, but there is no way to ask from the command line which part each section prints as
+its default, even and first header and footer, and what those parts hold. A ~40-line probe was written by hand, and
+then fixed: its first `<w:sectPr>…/>` regex stopped at the first self-closed reference. It ran on `prev.docx`,
+`batch.docx`, two redlines, `edited_r33.docx` and a raw Compare output. That probe is what found the live truth
+carrying the PAGE footer as its even footer.
+
+**Suggested fix.** A `furniture` section in `docxkit inspect` (or `inspect --furniture`), one line per
+section/kind/type: the part name and `_furniture_print`. And `compare` could gain a FURNITURE layer from
+`furniture_changes`, so an author's own footer edit is visible at ingest. Measure that layer with `pair_oracle`
+before gating on it.
+
+**Workaround in use.** None kept (`furniture_probe.py`, session scratchpad).
+
 ### S4 No API for a tracked round on top of pending revisions; the paper had to hand-roll one
 <!-- status: open -->
 
