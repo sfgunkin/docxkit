@@ -974,6 +974,17 @@ exactly as before. The neighbour route that fixed R27 (`_tracked_replant`, "carr
 either: it works on bookmark tags INSIDE a `w:ins`, and an exhibit's anchor is a body-level `bookmarkStart` before an
 inserted caption paragraph. What remains is (b), still waiting on the author's call on the non-negotiable.
 
+**Measured again, 2026-11-27, Month_of_birth R35** (Sections 5 and 6 rebuilt: 32 paragraphs → 36, three moved whole,
+14 composed from stretches of the old ones, ten first-mention markers travelling; clean edit
+`revision/build/edited_r35.docx` passes the protocol's `post`). Not exhibits this time but citation markers, and both
+routes fail. Moves on (after `109b73b` hoisted the one link Compare left inside a `w:moveTo`): Compare wraps text the
+batch KEEPS in a `w:moveFrom` (#167, "The equation has no school-year fixed effects…") holding a nested move, a
+`w:del` and a `w:ins`, so accept-all drops that text (UNACCEPTED, the paragraph "The coefficient τ is the change…")
+and reject-all empties "We set the bandwidth…" (UNREJECTABLE). Moves off (`--no-moves`): lint clean, accept exact,
+XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed paragraph) and
+`RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
+paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
+
 ### S4 `tracked.build` holds the pipeline and the refusal policy in one function; the reject-side judgment is orchestrated twice
 <!-- status: open -->
 
@@ -1066,32 +1077,6 @@ equals the baseline's (whitespace/rsid-normalized).
 
 **Workaround in use.** None needed for R33 (no visible effect; reported to the author). `carry` in the paper's
 `paper.toml` lists the five LOST parts.
-
-### S2 `revision ship` does not hoist a link that Word's Compare put inside a `w:moveTo`: the ship refuses a batch whose clean edit is valid
-<!-- status: open -->
-
-Found 2026-11-27 shipping Month_of_birth R35 (`edited_r35.docx`, Sections 5 and 6 rebuilt: 32 paragraphs → 36,
-three moved whole, 14 composed from stretches of the old ones; clean edit passes lint, the protocol's `post`, and
-`compare` integrity). `docxkit revision ship build/edited_r35.docx --keep-math` stopped in the build's lint:
-`w:hyperlink inside w:moveTo — the link must wrap the tracked change, not sit in it`. In the refused package
-(`~batch.building.docx`) Compare marked the composed paragraph "Observations are weighted by a triangular kernel…"
-as one `w:moveTo` (id 172) whose children are runs, `m:oMath`, a nested `w:moveTo`, `w:del`/`w:ins` pairs, two
-bookmarks and the link `Calonico2019` ("Calonico et al. (2019)"). Nothing the clean edit holds is wrong; the shape
-comes from Compare's move detection across composed paragraphs.
-
-`_xml.hoist_links_out_of_tracked` turns exactly this inside out (link around the change, change split at the link,
-fresh ids), but only the link WRITERS call it (`crossrefs`, `_cite_build`); `tracked.py` never applies it to
-Compare's output, so lint (rule 4b, correctly) refuses, and the batch cannot ship. R27 failed the same way on two
-first-mention markers that travelled with their paragraphs and passed after docxkit was corrected.
-
-**Suggested fix.** In the ship's normalisation of Compare's output (where it already carries parts and restores
-math glyphs), run `hoist_links_out_of_tracked` on `word/document.xml` (and notes) for `ins`/`del`/`moveTo`/`moveFrom`
-before lint; report how many were hoisted. Check that the hoist copes with a move whose children include nested
-`moveTo`/`ins`/`del` (here it does: the link is a direct child). Gate stays as is. A test: a moved paragraph with an
-internal link through `tracked.build` must lint clean and keep the link (XML accept == Word accept).
-
-**Workaround in use.** None: R35 STOPPED at T3 (D4), nothing promoted; the author chooses the route (adopt the
-clean edit whole, as for R19/R23, or wait for this fix and re-ship).
 
 ## Where the fixed entries are
 

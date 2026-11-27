@@ -14,6 +14,35 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 `revision ship` does not hoist a link that Word's Compare put inside a `w:moveTo`: the ship refuses a batch whose clean edit is valid~~ — FIXED 27.11, `109b73b`
+
+<!-- status: fixed -->
+
+Found 2026-11-27 shipping Month_of_birth R35 (`edited_r35.docx`, Sections 5 and 6 rebuilt: 32 paragraphs → 36,
+three moved whole, 14 composed from stretches of the old ones; clean edit passes lint, the protocol's `post`, and
+`compare` integrity). `docxkit revision ship build/edited_r35.docx --keep-math` stopped in the build's lint:
+`w:hyperlink inside w:moveTo — the link must wrap the tracked change, not sit in it`. In the refused package
+(`~batch.building.docx`) Compare marked the composed paragraph "Observations are weighted by a triangular kernel…"
+as one `w:moveTo` (id 172) whose children are runs, `m:oMath`, a nested `w:moveTo`, `w:del`/`w:ins` pairs, two
+bookmarks and the link `Calonico2019` ("Calonico et al. (2019)"). Nothing the clean edit holds is wrong; the shape
+comes from Compare's move detection across composed paragraphs.
+
+`_xml.hoist_links_out_of_tracked` turns exactly this inside out (link around the change, change split at the link,
+fresh ids), but only the link WRITERS call it (`crossrefs`, `_cite_build`); `tracked.py` never applies it to
+Compare's output, so lint (rule 4b, correctly) refuses, and the batch cannot ship. R27 failed the same way on two
+first-mention markers that travelled with their paragraphs and passed after docxkit was corrected.
+
+**Suggested fix.** In the ship's normalisation of Compare's output (where it already carries parts and restores
+math glyphs), run `hoist_links_out_of_tracked` on `word/document.xml` (and notes) for `ins`/`del`/`moveTo`/`moveFrom`
+before lint; report how many were hoisted. Check that the hoist copes with a move whose children include nested
+`moveTo`/`ins`/`del` (here it does: the link is a direct child). Gate stays as is. A test: a moved paragraph with an
+internal link through `tracked.build` must lint clean and keep the link (XML accept == Word accept).
+
+**Workaround in use.** None: R35 STOPPED at T3 (D4), nothing promoted; the author chooses the route (adopt the
+clean edit whole, as for R19/R23, or wait for this fix and re-ship).
+
+Verified on the real case 2026-11-27: Month_of_birth R35 re-ship logged "word/document.xml: 1 link(s) Compare wrote inside a tracked change, now wrapped around it" and the build lint passed; the ship then failed on the separate open S2 (relocation, nested moves), measured there.
+
 ### ~~S4 A save in Word moves an exhibit's body-level bookmark into its caption when the label is plain text~~ — FIXED 25.11, `ff8e294`
 
 <!-- status: fixed -->
