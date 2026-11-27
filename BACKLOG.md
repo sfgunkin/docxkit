@@ -1032,26 +1032,6 @@ redlines sent out (`Loneliness Index/export/LI7_tracked.docx`, 1,930 revisions),
 
 **Workaround in use.** None kept; the scan was throwaway (`count_hidden.py`, session scratchpad).
 
-### S4 `compare` reports a heading that lost its style as a spacing change
-<!-- status: open -->
-
-Found 2026-11-27 ingesting an author save of Month_of_birth (`mb5.docx`, sha `f8f3b3bd` against prev `33b8237a`).
-The paragraph "5.2 Identification at the cutoff" lost `<w:pStyle w:val="Heading2"/>` and `keepNext`. It is now a
-Normal paragraph with justified alignment, 1.5 spacing and empty `pBdr` borders, so the paper has no heading 5.2 any
-more. `docxkit compare` / `revision ingest` show it only under `-- paragraph` as
-`['align left', 'keepNext', 'spacing after 120', 'spacing before 200', 'spacing line 240'] -> ['align both',
-'spacing after 160', 'spacing line 360']`. The paragraph layer resolves the cascade, so it lists the properties that
-moved but never says the STYLE changed. Read as a list of spacing values, a demoted heading looks like the author's
-spacing tweak (the line above it in the same report, eq. (2) "spacing after 160 -> 80", was exactly that). The
-`sections` audit catches it later, when the numbering breaks, but ingest is where the author's change is read and
-judged.
-
-**Suggested fix.** In the paragraph layer, report a `pStyle` difference as its own item (`style Heading2 -> Normal`),
-listed before the resolved properties, and put a heading style's loss under STRUCTURE so a heading-to-body demotion
-is not filed with spacing.
-
-**Workaround in use.** Read `pPr` by hand (`probe2.py`, session scratchpad).
-
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213

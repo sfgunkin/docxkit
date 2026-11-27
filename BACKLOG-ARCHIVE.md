@@ -14,6 +14,35 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 `compare` reports a heading that lost its style as a spacing change~~ — FIXED 28.11, `8ae4536`
+
+<!-- status: fixed -->
+
+Found 2026-11-27 ingesting an author save of Month_of_birth (`mb5.docx`, sha `f8f3b3bd` against prev `33b8237a`).
+The paragraph "5.2 Identification at the cutoff" lost `<w:pStyle w:val="Heading2"/>` and `keepNext`. It is now a
+Normal paragraph with justified alignment, 1.5 spacing and empty `pBdr` borders, so the paper has no heading 5.2 any
+more. `docxkit compare` / `revision ingest` show it only under `-- paragraph` as
+`['align left', 'keepNext', 'spacing after 120', 'spacing before 200', 'spacing line 240'] -> ['align both',
+'spacing after 160', 'spacing line 360']`. The paragraph layer resolves the cascade, so it lists the properties that
+moved but never says the STYLE changed. Read as a list of spacing values, a demoted heading looks like the author's
+spacing tweak (the line above it in the same report, eq. (2) "spacing after 160 -> 80", was exactly that). The
+`sections` audit catches it later, when the numbering breaks, but ingest is where the author's change is read and
+judged.
+
+**Suggested fix.** In the paragraph layer, report a `pStyle` difference as its own item (`style Heading2 -> Normal`),
+listed before the resolved properties, and put a heading style's loss under STRUCTURE so a heading-to-body demotion
+is not filed with spacing.
+
+**Workaround in use.** Read `pPr` by hand (`probe2.py`, session scratchpad).
+
+**Fixed `8ae4536` (2026-11-28).** The paragraph entry now leads with `style Heading2` -> `style Normal`. The style
+is the one the paragraph is IN: the one it names, or else the stylesheet default, so naming Normal and naming
+nothing compare equal. A heading level that moves is reported under STRUCTURE as `HEADING LOST (was level N)`,
+`HEADING ADDED` or `HEADING LEVEL a -> b`, using `find.heading_level` (outlineLvl first, then Title, Subtitle or
+HeadingN). `pair_oracle` ran on 240 version pairs: 103 existing entries now also name their style, 5 new ones are
+style swaps that render the same, and 23 heading changes appeared in 9 pairs. All of them are real author restyles.
+The workaround (`probe2.py`) was a throwaway in a scratchpad, so there is nothing to delete.
+
 ### ~~S2 `[batch] carry` restores header/footer parts by NAME, and Compare reuses the names: a reference lands on Compare's part~~ — FIXED 28.11, `bb899b4`
 
 <!-- status: fixed -->
