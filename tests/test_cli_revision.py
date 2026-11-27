@@ -811,7 +811,7 @@ def test_the_flag_the_staleness_refusal_advertises_EXISTS(monkeypatch,
     seen: list[bool] = []
 
     def _capture(original, revised, out, classify=None, **kw):
-        seen.append(kw["force"])
+        seen.append(kw["policy"].force)
         return _fake_build()(original, revised, out, classify, **kw)
 
     monkeypatch.setattr(revision.tracked, "build", _capture)

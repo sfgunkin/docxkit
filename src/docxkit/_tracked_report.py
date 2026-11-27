@@ -11,6 +11,7 @@ and continue past.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from . import footnotes as _footnotes
@@ -153,6 +154,39 @@ def _refuse_accept_side(report: BuildReport, revised: str, *,
             f"edit to the built batch instead. " + _ACCEPT_ESCAPE)
 
 
+@dataclass(frozen=True)
+class BuildPolicy:
+    """Which of `tracked.build`'s findings REFUSE to publish, as one value.
+
+    The five switches `build` has always taken, which turn off a REFUSAL
+    and never the check: the findings are computed and reported either
+    way. They were ten booleans among twenty parameters, and three
+    callers each spelled out the same combination (REVIEW_2026-11-20
+    #1), so the combinations have names:
+
+    * :data:`DIRECT` — a paper calling `build` itself: every gate refuses.
+    * :data:`PROTOCOL` — `revision build`: the reject side is REPORTED and
+      left to `revision validate`, which can see a moved footnote
+      reference that makes an unrejectable paragraph legitimate.
+    * :data:`PROBE` — `compare-probe`: nothing refuses, the deliverable
+      is always written, Word is not asked to reopen it.
+
+    ``dataclasses.replace(PROTOCOL, force=True)`` for one change.
+    """
+
+    reject_check: bool = True
+    accept_check: bool = True
+    lint_check: bool = True
+    verify_in_word: bool = True
+    force: bool = False
+
+
+DIRECT = BuildPolicy()
+PROTOCOL = BuildPolicy(reject_check=False)
+PROBE = BuildPolicy(reject_check=False, accept_check=False,
+                    lint_check=False, verify_in_word=False, force=True)
+
+
 #: The report's lists that `build` REFUSES on under its default
 #: switches, in the order it asks them, each with the word a report
 #: prints before one of its items. The one place that says which lists
@@ -181,14 +215,15 @@ ADVISORY: tuple[str, ...] = (
     "carried_properties", "shown_markup", "restored_glyphs",
     "returned_spaces",
     "replanted_bookmarks", "hoisted_links", "deduped_comments",
-    "uncommented", "phases",
+    "uncommented", "repair_breaks", "phases",
 )
 
 #: The advisory lists that want a person's LOOK — a Word call that
 #: failed and was skipped, a thing Compare dropped, a change no balloon
 #: explains — rather than a note of a repair made. `phases` is timing,
 #: not a finding, and is left out.
-_WARNINGS = frozenset({"suppressed", "dropped", "uncommented"})
+_WARNINGS = frozenset({"suppressed", "dropped", "uncommented",
+                       "repair_breaks"})
 
 
 class BuildReport:
@@ -311,6 +346,11 @@ class BuildReport:
         #: Comments Compare kept TWICE because both inputs carried them.
         #: See :func:`docxkit.hygiene.dedupe_comments`.
         self.deduped_comments: list[str] = []
+        #: A post-Compare repair that changed what it declares it keeps
+        #: (`tracked.REPAIRS`), named so a gate failing after the repairs
+        #: says which pass did it. A warning, not a refusal: the gates
+        #: that read the views still decide.
+        self.repair_breaks: list[str] = []
         self.phases: list[tuple[str, float]] = []
         self._t0 = self._last = time.perf_counter()
 

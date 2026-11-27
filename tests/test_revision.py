@@ -1446,12 +1446,15 @@ def test_build_hands_tracked_the_settings_the_PROTOCOL_depends_on(
 
     revision.build(project, clean)
 
-    assert fake.kwargs["verify_in_word"] is True
-    assert fake.kwargs["reject_check"] is False, (
+    policy = fake.kwargs["policy"]
+    assert policy == revision.tracked.PROTOCOL
+    assert policy.verify_in_word is True
+    assert policy.reject_check is False, (
         "refusing here would hand back names and no file — see the "
         "comment above the call")
+    assert policy.accept_check is True and policy.lint_check is True
     assert fake.kwargs["resolve_math"] is True, "the default"
-    assert fake.kwargs["force"] is False, "the default"
+    assert policy.force is False, "the default"
     assert fake.kwargs["moves"] is True, "the default"
 
 
@@ -1702,7 +1705,7 @@ def test_build_PASSES_ON_the_two_switches_it_is_given(project, monkeypatch):
     revision.build(project, clean, resolve_math=False, force=True)
 
     assert fake.kwargs["resolve_math"] is False
-    assert fake.kwargs["force"] is True
+    assert fake.kwargs["policy"].force is True
 
 
 def test_build_names_a_footnote_whose_REFERENCE_moved(project, monkeypatch):

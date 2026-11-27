@@ -43,6 +43,7 @@ import shutil
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +75,8 @@ from ._tracked_gates import compare_collateral as compare_collateral
 from ._tracked_gates import final_paragraph_cause as final_paragraph_cause
 from ._tracked_gates import inserted_only_bookmarks as inserted_only_bookmarks
 from ._tracked_gates import package_counts as package_counts
+from ._tracked_gates import reject_causes as reject_causes
+from ._tracked_gates import reject_structure as reject_structure
 from ._tracked_gates import rejected_view as rejected_view
 from ._tracked_gates import return_note_spaces as return_note_spaces
 from ._tracked_gates import revisions_by_part as revisions_by_part
@@ -87,6 +90,10 @@ from ._tracked_replant import (
 )
 from ._tracked_report import _ACCEPT_ESCAPE as _ACCEPT_ESCAPE
 from ._tracked_report import _LINT_ESCAPE as _LINT_ESCAPE
+from ._tracked_report import DIRECT as DIRECT
+from ._tracked_report import PROBE as PROBE
+from ._tracked_report import PROTOCOL as PROTOCOL
+from ._tracked_report import BuildPolicy as BuildPolicy
 from ._tracked_report import BuildReport as BuildReport
 from ._tracked_report import MathOutcome as MathOutcome
 from ._tracked_report import _refuse_accept_side as _refuse_accept_side
@@ -94,6 +101,8 @@ from ._xml import (
     COMMENT_ID_RE,
     COMMENTS,
     DOCUMENT,
+    ENDNOTES,
+    FOOTNOTES,
     Parts,
     append_before_close,
     element_spans,
@@ -140,12 +149,20 @@ from .word import _suppress_com
 # out would have moved the seam with it, test by test.
 
 __all__ = [
+    "AFTER_GATES",
     "CARRIED_PARTS",
+    "DIRECT",
+    "INVARIANTS",
+    "PROBE",
+    "PROTOCOL",
+    "REPAIRS",
     "STRUCTURE_TAGS",
+    "BuildPolicy",
     "BuildReport",
     "DocumentLocked",
     "MathOutcome",
     "PackageError",
+    "Repair",
     "ScaffoldMissing",
     "Unaccepted",
     "Untracked",
@@ -162,6 +179,8 @@ __all__ = [
     "final_paragraph_cause",
     "inserted_only_bookmarks",
     "package_counts",
+    "reject_causes",
+    "reject_structure",
     "rejected_view",
     "replant_reinserted_bookmarks",
     "return_note_spaces",
@@ -840,6 +859,456 @@ def _hoist_links(parts: Parts) -> list[str]:
     return notes
 
 
+# ------------------------------------------------------- build's stages
+#
+# `build` was one 377-line function with twenty parameters, ten of them
+# booleans, holding the pipeline and the refusal policy together
+# (REVIEW_2026-11-20 #1 and #2). It is now five stages — compare in
+# Word, repair, judge, refuse, publish — read top to bottom in `build`,
+# and a declared list of the repairs between the first two. The order
+# of every step, every progress line and every refusal is what it was:
+# a replay of seven real Compare outputs through both versions (all
+# refusals off, and the defaults) gives byte-identical packages, the
+# same findings and the same progress lines.
+
+
+@dataclass(frozen=True)
+class _Round:
+    """One build between its stages: the redline being repaired, the two
+    documents it must reproduce, and what is said about it.
+
+    Frozen: a stage changes the PACKAGE (`parts`, in place) and the
+    report, never which package or which report the round is about."""
+
+    parts: Parts
+    original: Parts
+    revised: Parts
+    report: BuildReport
+    say: Callable[[str], None]
+    carry: tuple[str, ...]
+    whitespace: bool
+    classify: Classifier | None
+    generic: str | None
+    tables: str
+    author: str
+
+
+def _resolve_policy(policy: BuildPolicy | None, **switches: bool
+                    ) -> BuildPolicy:
+    """`policy`, or the policy the five switches spell — not both.
+
+    A policy passed beside a switch turned away from its default is two
+    answers to one question, and silently preferring either would make
+    one of them a lie in the caller's source.
+    """
+    stated = BuildPolicy(**switches)
+    if policy is None:
+        return stated
+    if stated != BuildPolicy():
+        moved = ", ".join(f"{k}={v}" for k, v in switches.items()
+                          if v != getattr(BuildPolicy(), k))
+        raise TypeError(f"pass `policy` or the switches, not both "
+                        f"(policy={policy}, {moved})")
+    return policy
+
+
+def _compare_in_word(original: Path, revised: Path, flat: Path,
+                     building: Path, *, report: BuildReport,
+                     say: Callable[[str], None], author: str,
+                     whitespace: bool, formatting: bool, moves: bool,
+                     classify: Classifier | None, generic: str | None,
+                     resolve_math: bool, comment_math: bool,
+                     word_deadline: float | None) -> Parts:
+    """Stage 1: Word's Compare and the math pass, out as a package.
+
+    The only stage that needs Word, and it releases Word before the
+    package is read.
+    """
+    with _word.session(**_bounded(
+            word_deadline,
+            f"comparing {Path(revised).name} against "
+            f"{Path(original).name}")) as word, \
+            _word.open_doc(word, original) as orig, \
+            _word.open_doc(word, revised) as rev:
+        cmp_ = _word.compare_documents(
+            word, orig, rev, author=author,
+            whitespace=whitespace, formatting=formatting, moves=moves)
+        report.mark("compared")
+        _word.draft_view(cmp_)
+
+        _math_pass(cmp_, classify, generic, resolve_math=resolve_math,
+                   comment_math=comment_math, report=report, say=say)
+        for note in report.suppressed:
+            say(f"  WARNING: {note}")
+
+        # Word's body count, of the document about to be EXTRACTED —
+        # the one the package is counted from below. It was read
+        # straight after the Compare, and every revision the math
+        # pass accepted then counted in Word's figure and in no
+        # element of the package: the note compared two documents,
+        # its grouping remainder came out short by the math
+        # accepted, and when that equalled the footnote and grouping
+        # gap it said nothing at all. Re-read from Word rather than
+        # decremented, because an accept applies its whole span and
+        # can take other revisions with it (see
+        # `_accept_math_via_equations`), and Word's grouping is what
+        # the note exists to report.
+        report.body_revisions = int(cmp_.Revisions.Count)
+
+        # NOTE: keep orig/rev OPEN until after the extraction — the
+        # compare result lazily references their parts, and closing
+        # them first makes Content.WordOpenXML raise "A file error
+        # has occurred".
+        _word.extract_flat_opc(cmp_, flat)
+        report.mark("extracted Flat OPC")
+        with _suppress_com("close the compare result"):
+            cmp_.Close(SaveChanges=0)
+
+    n_parts = _word.flat_opc_to_docx(flat, building)
+    report.mark(f"packed {n_parts} parts")
+
+    parts = read_parts(building)
+    # The count that matters, read off the PACKAGE: every kind, every
+    # text-bearing part. Word's is the body only, so it is said aloud
+    # separately when the two disagree rather than quietly replaced.
+    report.revisions = package_counts(parts)["revisions"]
+    say(f"revisions: {report.revisions}")
+    if report.body_revisions != report.revisions:
+        say(_revision_gap(parts, report.body_revisions, report.revisions))
+    return parts
+
+
+# ---------------------------------------------------- stage 2: repairs
+
+#: The stories a repair's invariant is measured on: what the author reads.
+_STORIES = (DOCUMENT, FOOTNOTES, ENDNOTES)
+
+
+def _words(parts: Parts, views: tuple[str, ...], *,
+           fold: bool = False) -> tuple[tuple[str, ...], ...]:
+    """Each story's visible text in each of `views`, math glyphs folded
+    to Word's downgrades when `fold`."""
+    out = []
+    for name in _STORIES:
+        if name not in parts:
+            continue
+        xml = parts[name].decode("utf-8")
+        for view in views:
+            text = _revisions.text(xml, view)
+            out.append(tuple(_hygiene._downgraded(t) for t in text)
+                       if fold else tuple(text))
+    return tuple(out)
+
+
+#: What a repair may declare it keeps, each as the measure taken before
+#: and after the pass. "nothing" is a READER: no part may change at all.
+INVARIANTS: dict[str, Callable[[Parts], object]] = {
+    "the body's words": lambda p: _words(
+        {DOCUMENT: p[DOCUMENT]} if DOCUMENT in p else {},
+        (_revisions.FINAL, _revisions.ORIGINAL)),
+    "the words": lambda p: _words(p, (_revisions.FINAL,
+                                      _revisions.ORIGINAL)),
+    "the rejected words": lambda p: _words(p, (_revisions.ORIGINAL,)),
+    "the words, math glyphs aside": lambda p: _words(
+        p, (_revisions.FINAL, _revisions.ORIGINAL), fold=True),
+}
+
+
+@dataclass(frozen=True)
+class Repair:
+    """One pass over Compare's output, and the invariant it declares.
+
+    Each pass still proves its own safety where it judges a candidate
+    (`return_note_spaces` keeps a space only when fewer paragraphs fail
+    to accept); what this adds is the CENTRAL check after each pass, so
+    a gate that fails after the repairs can be traced to the pass that
+    changed what it said it would not (`BuildReport.repair_breaks`).
+    """
+
+    name: str
+    run: Callable[[_Round], None]
+    keeps: str          # "nothing", or a key of INVARIANTS
+
+
+def _step_carry(run: _Round) -> None:
+    # The data store is not referenced from the body, so putting it
+    # back is three mechanical edits and no judgment — which is
+    # exactly the sort of thing that belongs here rather than in a
+    # paper's script directory, hand-run after every single build.
+    _carry_parts(run.parts, run.revised, run.original, carry=run.carry,
+                 report=run.report, say=run.say)
+
+
+def _step_properties(run: _Round) -> None:
+    # And the same argument one level down, on the FIELDS of
+    # docProps/core.xml: Word rebuilds that part with its own four
+    # save fields and nothing else, so a titled manuscript becomes an
+    # untitled deliverable with the part still in place. Timestamps
+    # are left to the redline; only what the document says about
+    # itself is carried.
+    run.report.carried_properties = _hygiene.carry_properties(run.parts,
+                                                              run.revised)
+    if run.report.carried_properties:
+        run.say(f"  carried across: "
+                f"{', '.join(run.report.carried_properties)} "
+                f"(Compare regenerates core.xml with only its own save "
+                f"fields; metadata is not tracked-changeable, so nothing "
+                f"else would ever report this)")
+
+
+def _step_rewrites(run: _Round) -> None:
+    _carry_rewrites(run.parts, run.original, run.revised, run.report,
+                    run.say)
+
+
+def _step_spaces(run: _Round) -> None:
+    _return_spaces(run.parts, run.revised, run.report, run.say,
+                   fold_space=not run.whitespace)
+
+
+def _step_replant(run: _Round) -> None:
+    run.report.replanted_bookmarks = replant_reinserted_bookmarks(
+        run.parts, run.original)
+    for note in run.report.replanted_bookmarks:
+        run.say(f"  {note}")
+
+
+def _step_dropped(run: _Round) -> None:
+    run.report.dropped = compare_collateral(run.revised, run.parts)
+    for note in run.report.dropped:
+        run.say(f"  WARNING: Compare {note}")
+
+
+def _step_comments(run: _Round) -> None:
+    if run.classify is not None:
+        _comment_pass(run.parts, run.classify, generic=run.generic,
+                      tables=run.tables, author=run.author,
+                      inputs=(run.original, run.revised),
+                      report=run.report, say=run.say)
+
+
+def _step_hoist(run: _Round) -> None:
+    # Compare can mark a paragraph composed from moved stretches as ONE
+    # `w:moveTo` and leave a link of it as a direct child: on
+    # Month_of_birth R35 (2026-11-27) the citation Calonico et al.
+    # (2019) sat inside the move, lint rule 4b refused, and a clean
+    # edit that passed every gate could not ship. The writers already
+    # turn such a link inside out; Compare's output gets the same
+    # repair here, before the lint that would refuse it.
+    run.report.hoisted_links = _hoist_links(run.parts)
+    for note in run.report.hoisted_links:
+        run.say(f"  {note}")
+
+
+def _step_glyphs(run: _Round) -> None:
+    # Word rewrites the OMML while deriving the redline and flattens
+    # U+2212 to an ASCII hyphen doing it — measured on AFI: 2 minus
+    # signs in the baseline, 0 in the built batch, and the 57 in the
+    # PROSE of both untouched. Nothing else sees it: the text layer
+    # reads the same words, `validate`'s glyph gate says only that
+    # SOMETHING moved, and the equation still renders. Put back only
+    # what a source really spells that way (see the docstring for
+    # what is deliberately not inferred).
+    run.report.restored_glyphs = _hygiene.restore_math_glyphs(
+        run.parts, run.revised, run.original)
+    for note in run.report.restored_glyphs:
+        run.say(f"  restored math glyph — {note}")
+
+
+#: The repairs before the gates, in the order they run. Order is part
+#: of the contract: the carry comes first because every later pass reads
+#: the package it completes, the space and the bookmark repairs judge
+#: their candidates against the views, and the hoist runs last because
+#: it exists to clear the lint that follows. `dropped` is a READER at
+#: the point Compare's losses are still Compare's.
+REPAIRS: tuple[Repair, ...] = (
+    Repair("carry parts", _step_carry, "the body's words"),
+    Repair("carry properties", _step_properties, "the words"),
+    Repair("carry rewrites", _step_rewrites, "the words"),
+    Repair("return note spaces", _step_spaces, "the rejected words"),
+    Repair("replant bookmarks", _step_replant, "the words"),
+    Repair("what Compare dropped", _step_dropped, "nothing"),
+    Repair("comment revisions", _step_comments, "the words"),
+    Repair("hoist links", _step_hoist, "the words"),
+)
+
+#: After the gates: the glyph restore reads the gates' verdict as given,
+#: and the equation gate reads its result.
+AFTER_GATES: tuple[Repair, ...] = (
+    Repair("restore math glyphs", _step_glyphs,
+           "the words, math glyphs aside"),
+)
+
+
+def _broken(keeps: str, before: Parts, after: Parts) -> str:
+    """What a pass changed that its invariant says it keeps, or ""."""
+    changed = sorted(n for n in before.keys() | after.keys()
+                     if before.get(n) is not after.get(n)
+                     and before.get(n) != after.get(n))
+    if not changed:
+        return ""
+    if keeps == "nothing":
+        return f"the package ({', '.join(changed[:4])})"
+    if not any(n in _STORIES for n in changed):
+        return ""
+    measure = INVARIANTS[keeps]
+    return keeps if measure(before) != measure(after) else ""
+
+
+def _repair(run: _Round, passes: tuple[Repair, ...]) -> None:
+    """Stage 2: run `passes` in order, checking each one's invariant."""
+    for step in passes:
+        before = dict(run.parts)
+        step.run(run)
+        if broke := _broken(step.keeps, before, run.parts):
+            note = f"{step.name} changed {broke}, which it declares it keeps"
+            run.report.repair_breaks.append(note)
+            run.say(f"  WARNING: repair {note}")
+
+
+# --------------------------------------------- stages 3 and 4: judge, refuse
+
+def _lint_gate(run: _Round, policy: BuildPolicy) -> None:
+    """The offline gate, judged and refused before the views are read."""
+    # catch the "Word says unreadable content" classes offline,
+    # before the file is written and long before anyone opens it
+    run.report.lint = lint_parts(run.parts)
+    if run.report.lint and policy.lint_check:
+        listed = "\n  - ".join(run.report.lint)
+        raise PackageError(
+            f"the package would not open cleanly in Word:\n  - {listed}\n"
+            + _LINT_ESCAPE)
+    for problem in run.report.lint:
+        run.say(f"  LINT (kept, lint_check=False): {problem}")
+
+
+def _judge_views(run: _Round) -> tuple[Parts, Parts]:
+    """Stage 3: every finding about the two views; nothing refused yet.
+
+    Returns the accepted and rejected views, which the refusals and the
+    equation gate read again.
+    """
+    parts, report, say = run.parts, run.report, run.say
+    # The gate the whole deliverable exists for: everything in it
+    # must be REFUSABLE. A redline that cannot be rejected back to
+    # the original carries edits the author was never offered, and
+    # every other signal here reads as success while it does — LI7
+    # shipped one, and found it two rounds later with a hand-written
+    # difflib script.
+    report.unrejectable = untracked(parts, run.original)
+    # What a MOVE can duplicate, and what neither view can undo.
+    # Word's Compare answers a moved block by writing the table
+    # TWICE and marking neither copy: on DSI (2026-08-19) a redline
+    # carried 28 tables against the baseline's 27 and BOTH accept and
+    # reject left 28, so the author could not get rid of it and
+    # nothing said it was there. A move whose rows Word DOES flag is
+    # handled — `revisions._row_flag` reads `w:trPr` — and this is
+    # the shape it cannot: an unmarked copy is not a revision, so it
+    # is refused rather than resolved.
+    accepted = accepted_view(parts)
+    rejected = rejected_view(parts)
+    # Bookmarks by NAME, each view against the one it reproduces:
+    # Compare carries the clean copy's bookmark additions into both
+    # views and its deletions into neither (`bookmark_changes`). The
+    # rejected side is `reject_structure`, the judge `revision
+    # validate` asks too.
+    skip = ("bookmarkStart",)
+    report.structure_diff = (
+        [f"rejected: {d}" for d in reject_structure(
+            run.original, rejected, run.revised)]
+        + [f"accepted: {d}" for d in cell_property_changes(
+            run.revised, accepted)]
+        + [f"accepted: {d}" for d in structure_diff(
+            structure_counts(run.revised),
+            structure_counts(accepted), skip=skip)]
+        + [f"accepted: {d}" for d in bookmark_changes(
+            run.revised, accepted, run.original)])
+    # The carriers those counts do not hold: a hyperlink is not in
+    # STRUCTURE_TAGS, because Word legitimately re-represents a
+    # field-form link as an element and counting the tag would
+    # refuse that. Anchors are compared by NAME instead, which is
+    # blind to which form carries them.
+    report.accepted_losses = accepted_losses(run.revised, accepted)
+    # And the carrier neither of those reads: a definition whose
+    # only reference the accept removed. `_simulate` has already
+    # dropped the empty shells, so what is left here has words in
+    # it — a footnote that will render nowhere. Measured against
+    # the CLEAN copy rather than reported outright, because a
+    # manuscript that already carries one is not this build's doing.
+    report.orphan_notes = [
+        o for o in _footnotes.orphans(accepted)
+        if o not in set(_footnotes.orphans(run.revised))]
+    # And the same question of the OTHER view. `revised_parts` is
+    # the clean document this redline claims to reproduce; what an
+    # accept leaves has to be it, word for word.
+    report.unaccepted = unaccepted(parts, run.revised,
+                                   fold_space=not run.whitespace)
+    # And the parts no text gate opens: what each section's header
+    # and footer prints. Compare renumbers the one it keeps, and the
+    # carry used to pair by name (Month_of_birth R33).
+    report.furniture = _furniture(accepted, run.revised, say)
+    report.mark("checked reject-all against the original")
+    for para in report.unrejectable:
+        say(f"  UNREJECTABLE {para}")
+    for missed in report.unaccepted:
+        say(f"  UNACCEPTED {missed}")
+    return accepted, rejected
+
+
+def _refuse(run: _Round, policy: BuildPolicy, rejected: Parts,
+            original_name: str, revised_name: str) -> None:
+    """Stage 4: raise for what `policy` refuses, in the build's order."""
+    report = run.report
+    if report.structure_diff and policy.reject_check:
+        causes = reject_causes(report.structure_diff, run.parts, rejected,
+                               run.original, run.revised)
+        raise PackageError(_structure_refusal(report.structure_diff)
+                           + "".join(f"\n{c}" for c in causes))
+    if report.unrejectable and policy.reject_check:
+        listed = "\n  ".join(str(u) for u in report.unrejectable)
+        final = "\n".join(reject_causes(report.structure_diff, run.parts,
+                                        rejected, run.original,
+                                        run.revised))
+        raise PackageError(
+            f"rejecting every revision does NOT reproduce "
+            f"{original_name} — {len(report.unrejectable)} paragraph(s) "
+            f"differ with no revision on them, so the author cannot "
+            f"refuse those edits:\n  {listed}\n"
+            + (f"{final}\n" if final else
+               "An over-eager math accept is the usual cause: try "
+               "resolve_math=False. ")
+            + "Pass reject_check=False to build the file anyway and "
+              "inspect it.")
+    if policy.accept_check:
+        _refuse_accept_side(report, revised_name)
+
+
+# --------------------------------------------------- stage 5: publish
+
+def _write_and_verify(run: _Round, building: Path, policy: BuildPolicy,
+                      word_deadline: float | None) -> None:
+    """Write the staged deliverable and, when asked, have Word reopen it."""
+    report = run.report
+    write_docx(building, run.parts)
+    report.comments_total = package_counts(run.parts)["comments"]
+    if not policy.verify_in_word:
+        return
+    # the keyword only when a ceiling is asked for — `_bounded`'s
+    # rule, so a fake `verify` that knows no keyword is untouched
+    checked = verify(building, **({"word_deadline": word_deadline}
+                                  if word_deadline else {}))
+    report.verified_comments = checked["word"]["comments"]
+    report.verified_revisions = checked["word"]["revisions"]
+    if not checked["comments_match"]:
+        raise PackageError(
+            f"Word read back {report.verified_comments} comments, "
+            f"the package holds {report.comments_total} — it was "
+            "repaired on open")
+    report.mark("verified in Word")
+    run.say(f"verified in Word: {report.verified_comments} comments, "
+            f"{report.verified_revisions} revisions in the body")
+
+
 def build(original: str | Path, revised: str | Path, out: str | Path,
           classify: Classifier | None = None,
           *, author: str = "Revision", generic: str | None = _comments.GENERIC,
@@ -853,6 +1322,7 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
           progress: Callable[[str], None] | None = None,
           word_deadline: float | None = None,
           comment_math: bool = True,
+          policy: BuildPolicy | None = None,
           ) -> BuildReport:
     """Produce a tracked-changes docx at `out` from `original` -> `revised`.
 
@@ -947,11 +1417,15 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
     reference lands in is still the section the author meant. That case
     wants a person to look at the rendered page.
     """
+    policy = _resolve_policy(policy, reject_check=reject_check,
+                             accept_check=accept_check,
+                             lint_check=lint_check,
+                             verify_in_word=verify_in_word, force=force)
     original, revised, out = Path(original), Path(revised), Path(out)
     report = BuildReport()
     say = progress or (lambda _: None)
 
-    if (saved := _guard.check(out, force=force)) is not None:
+    if (saved := _guard.check(out, force=policy.force)) is not None:
         say(f"note: previous deliverable backed up to {saved.name}")
 
     # Build BESIDE the target and move it into place only once every gate
@@ -965,256 +1439,35 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
     building = out.with_name(f"~{out.stem}.building{out.suffix}")
     published = False
     try:
-        flat = staging / "flat.xml"
-
-        with _word.session(**_bounded(
-                word_deadline,
-                f"comparing {Path(revised).name} against "
-                f"{Path(original).name}")) as word, \
-                _word.open_doc(word, original) as orig, \
-                _word.open_doc(word, revised) as rev:
-            cmp_ = _word.compare_documents(
-                word, orig, rev, author=author,
-                whitespace=whitespace, formatting=formatting, moves=moves)
-            report.mark("compared")
-            _word.draft_view(cmp_)
-
-            _math_pass(cmp_, classify, generic, resolve_math=resolve_math,
-                       comment_math=comment_math, report=report, say=say)
-            for note in report.suppressed:
-                say(f"  WARNING: {note}")
-
-            # Word's body count, of the document about to be EXTRACTED —
-            # the one the package is counted from below. It was read
-            # straight after the Compare, and every revision the math
-            # pass accepted then counted in Word's figure and in no
-            # element of the package: the note compared two documents,
-            # its grouping remainder came out short by the math
-            # accepted, and when that equalled the footnote and grouping
-            # gap it said nothing at all. Re-read from Word rather than
-            # decremented, because an accept applies its whole span and
-            # can take other revisions with it (see
-            # `_accept_math_via_equations`), and Word's grouping is what
-            # the note exists to report.
-            report.body_revisions = int(cmp_.Revisions.Count)
-
-            # NOTE: keep orig/rev OPEN until after the extraction — the
-            # compare result lazily references their parts, and closing
-            # them first makes Content.WordOpenXML raise "A file error
-            # has occurred".
-            _word.extract_flat_opc(cmp_, flat)
-            report.mark("extracted Flat OPC")
-            with _suppress_com("close the compare result"):
-                cmp_.Close(SaveChanges=0)
-
-        n_parts = _word.flat_opc_to_docx(flat, building)
-        report.mark(f"packed {n_parts} parts")
-
-        parts = read_parts(building)
-        # The count that matters, read off the PACKAGE: every kind, every
-        # text-bearing part. Word's is the body only, so it is said aloud
-        # separately when the two disagree rather than quietly replaced.
-        report.revisions = package_counts(parts)["revisions"]
-        say(f"revisions: {report.revisions}")
-        if report.body_revisions != report.revisions:
-            say(_revision_gap(parts, report.body_revisions,
-                              report.revisions))
-
-        # Before anything is added to it: what did Compare decline to
-        # carry over? Checked against the REVISED input, which is the
-        # document the redline is supposed to be able to reproduce.
-        revised_parts = read_parts(revised)
-        # The baseline ONCE, for every reader below. It was read four
-        # times — the carry, the rewrites, the refusability gate and the
-        # glyph restore — and none of them writes to it.
-        original_parts = read_parts(original)
-        # The data store is not referenced from the body, so putting it
-        # back is three mechanical edits and no judgment — which is
-        # exactly the sort of thing that belongs here rather than in a
-        # paper's script directory, hand-run after every single build.
-        _carry_parts(parts, revised_parts, original_parts, carry=carry,
-                     report=report, say=say)
-        # And the same argument one level down, on the FIELDS of
-        # docProps/core.xml: Word rebuilds that part with its own four
-        # save fields and nothing else, so a titled manuscript becomes an
-        # untitled deliverable with the part still in place. Timestamps
-        # are left to the redline; only what the document says about
-        # itself is carried.
-        report.carried_properties = _hygiene.carry_properties(parts,
-                                                              revised_parts)
-        if report.carried_properties:
-            say(f"  carried across: {', '.join(report.carried_properties)} "
-                f"(Compare regenerates core.xml with only its own save "
-                f"fields; metadata is not tracked-changeable, so nothing "
-                f"else would ever report this)")
-        _carry_rewrites(parts, original_parts, revised_parts, report, say)
-        _return_spaces(parts, revised_parts, report, say,
-                       fold_space=not whitespace)
-        report.replanted_bookmarks = replant_reinserted_bookmarks(
-            parts, original_parts)
-        for note in report.replanted_bookmarks:
-            say(f"  {note}")
-        report.dropped = compare_collateral(revised_parts, parts)
-        for note in report.dropped:
-            say(f"  WARNING: Compare {note}")
-
-        if classify is not None:
-            _comment_pass(parts, classify, generic=generic, tables=tables,
-                          author=author, inputs=(original_parts,
-                                                 revised_parts),
-                          report=report, say=say)
-
-        # Compare can mark a paragraph composed from moved stretches as ONE
-        # `w:moveTo` and leave a link of it as a direct child: on
-        # Month_of_birth R35 (2026-11-27) the citation Calonico et al.
-        # (2019) sat inside the move, lint rule 4b refused, and a clean
-        # edit that passed every gate could not ship. The writers already
-        # turn such a link inside out; Compare's output gets the same
-        # repair here, before the lint that would refuse it.
-        report.hoisted_links = _hoist_links(parts)
-        for note in report.hoisted_links:
-            say(f"  {note}")
-
-        # catch the "Word says unreadable content" classes offline,
-        # before the file is written and long before anyone opens it
-        report.lint = lint_parts(parts)
-        if report.lint and lint_check:
-            listed = "\n  - ".join(report.lint)
-            raise PackageError(
-                f"the package would not open cleanly in Word:\n  - {listed}\n"
-                + _LINT_ESCAPE)
-        for problem in report.lint:
-            say(f"  LINT (kept, lint_check=False): {problem}")
-
-        # The gate the whole deliverable exists for: everything in it
-        # must be REFUSABLE. A redline that cannot be rejected back to
-        # the original carries edits the author was never offered, and
-        # every other signal here reads as success while it does — LI7
-        # shipped one, and found it two rounds later with a hand-written
-        # difflib script.
-        report.unrejectable = untracked(parts, original_parts)
-        # What a MOVE can duplicate, and what neither view can undo.
-        # Word's Compare answers a moved block by writing the table
-        # TWICE and marking neither copy: on DSI (2026-08-19) a redline
-        # carried 28 tables against the baseline's 27 and BOTH accept and
-        # reject left 28, so the author could not get rid of it and
-        # nothing said it was there. A move whose rows Word DOES flag is
-        # handled — `revisions._row_flag` reads `w:trPr` — and this is
-        # the shape it cannot: an unmarked copy is not a revision, so it
-        # is refused rather than resolved.
-        accepted = accepted_view(parts)
-        rejected = rejected_view(parts)
-        # Bookmarks by NAME, each view against the one it reproduces:
-        # Compare carries the clean copy's bookmark additions into both
-        # views and its deletions into neither (`bookmark_changes`).
-        skip = ("bookmarkStart",)
-        report.structure_diff = (
-            [f"rejected: {d}" for d in structure_diff(
-                structure_counts(original_parts),
-                structure_counts(rejected), skip=skip)]
-            + [f"rejected: {d}" for d in bookmark_changes(
-                original_parts, rejected, revised_parts)]
-            + [f"rejected: {d}" for d in cell_property_changes(
-                original_parts, rejected)]
-            + [f"accepted: {d}" for d in cell_property_changes(
-                revised_parts, accepted)]
-            + [f"accepted: {d}" for d in structure_diff(
-                structure_counts(revised_parts),
-                structure_counts(accepted), skip=skip)]
-            + [f"accepted: {d}" for d in bookmark_changes(
-                revised_parts, accepted, original_parts)])
-        # The carriers those counts do not hold: a hyperlink is not in
-        # STRUCTURE_TAGS, because Word legitimately re-represents a
-        # field-form link as an element and counting the tag would
-        # refuse that. Anchors are compared by NAME instead, which is
-        # blind to which form carries them.
-        report.accepted_losses = accepted_losses(revised_parts,
-                                                 accepted)
-        # And the carrier neither of those reads: a definition whose
-        # only reference the accept removed. `_simulate` has already
-        # dropped the empty shells, so what is left here has words in
-        # it — a footnote that will render nowhere. Measured against
-        # the CLEAN copy rather than reported outright, because a
-        # manuscript that already carries one is not this build's doing.
-        report.orphan_notes = [
-            o for o in _footnotes.orphans(accepted)
-            if o not in set(_footnotes.orphans(revised_parts))]
-        # And the same question of the OTHER view. `revised_parts` is
-        # the clean document this redline claims to reproduce; what an
-        # accept leaves has to be it, word for word.
-        report.unaccepted = unaccepted(parts, revised_parts,
-                                       fold_space=not whitespace)
-        # And the parts no text gate opens: what each section's header
-        # and footer prints. Compare renumbers the one it keeps, and the
-        # carry used to pair by name (Month_of_birth R33).
-        report.furniture = _furniture(accepted, revised_parts, say)
-        report.mark("checked reject-all against the original")
-        for para in report.unrejectable:
-            say(f"  UNREJECTABLE {para}")
-        for missed in report.unaccepted:
-            say(f"  UNACCEPTED {missed}")
-        if report.structure_diff and reject_check:
-            cause = inserted_only_bookmarks(report.structure_diff, parts)
-            raise PackageError(_structure_refusal(report.structure_diff)
-                               + (f"\n{cause}" if cause else ""))
-        if report.unrejectable and reject_check:
-            listed = "\n  ".join(str(u) for u in report.unrejectable)
-            final = final_paragraph_cause(rejected, original_parts,
-                                          revised_parts)
-            raise PackageError(
-                f"rejecting every revision does NOT reproduce "
-                f"{original.name} — {len(report.unrejectable)} paragraph(s) "
-                f"differ with no revision on them, so the author cannot "
-                f"refuse those edits:\n  {listed}\n"
-                + (f"{final}\n" if final else
-                   "An over-eager math accept is the usual cause: try "
-                   "resolve_math=False. ")
-                + "Pass reject_check=False to build the file anyway and "
-                  "inspect it.")
-        if accept_check:
-            _refuse_accept_side(report, revised.name)
-        # Word rewrites the OMML while deriving the redline and flattens
-        # U+2212 to an ASCII hyphen doing it — measured on AFI: 2 minus
-        # signs in the baseline, 0 in the built batch, and the 57 in the
-        # PROSE of both untouched. Nothing else sees it: the text layer
-        # reads the same words, `validate`'s glyph gate says only that
-        # SOMETHING moved, and the equation still renders. Put back only
-        # what a source really spells that way (see the docstring for
-        # what is deliberately not inferred).
-        report.restored_glyphs = _hygiene.restore_math_glyphs(
-            parts, revised_parts, original_parts)
-        for note in report.restored_glyphs:
-            say(f"  restored math glyph — {note}")
-
+        parts = _compare_in_word(
+            original, revised, staging / "flat.xml", building,
+            report=report, say=say, author=author, whitespace=whitespace,
+            formatting=formatting, moves=moves, classify=classify,
+            generic=generic, resolve_math=resolve_math,
+            comment_math=comment_math, word_deadline=word_deadline)
+        # Both inputs ONCE, for every stage below; none of them writes to
+        # either. What Compare declined to carry is judged against the
+        # REVISED one, the document the redline must reproduce.
+        run = _Round(parts=parts, original=read_parts(original),
+                     revised=read_parts(revised), report=report, say=say,
+                     carry=carry, whitespace=whitespace, classify=classify,
+                     generic=generic, tables=tables, author=author)
+        _repair(run, REPAIRS)
+        _lint_gate(run, policy)
+        _, rejected = _judge_views(run)
+        _refuse(run, policy, rejected, original.name, revised.name)
+        _repair(run, AFTER_GATES)
         # AFTER the glyph restore, and after the write below would be too
         # late. Compare diffs INSIDE an inline equation, so accepting can
         # leave a number nobody wrote — see `accepted_math`. Refused with
         # the other accept-side gate, because a wrong number in the
         # deliverable is not something to report and continue past.
-        report.accepted_math = accepted_math(
-            revised_parts, accepted_view(parts))
-        if accept_check:
+        report.accepted_math = accepted_math(run.revised,
+                                             accepted_view(run.parts))
+        if policy.accept_check:
             _refuse_accept_side(report, revised.name, math_only=True)
 
-        write_docx(building, parts)
-        report.comments_total = package_counts(parts)["comments"]
-
-        if verify_in_word:
-            # the keyword only when a ceiling is asked for — `_bounded`'s
-            # rule, so a fake `verify` that knows no keyword is untouched
-            checked = verify(building, **({"word_deadline": word_deadline}
-                                          if word_deadline else {}))
-            report.verified_comments = checked["word"]["comments"]
-            report.verified_revisions = checked["word"]["revisions"]
-            if not checked["comments_match"]:
-                raise PackageError(
-                    f"Word read back {report.verified_comments} comments, "
-                    f"the package holds {report.comments_total} — it was "
-                    "repaired on open")
-            report.mark("verified in Word")
-            say(f"verified in Word: {report.verified_comments} comments, "
-                f"{report.verified_revisions} revisions in the body")
-
+        _write_and_verify(run, building, policy, word_deadline)
         building.replace(out)          # every gate passed: publish
         published = True
         # `base_sha256` is the batch's link to the BASELINE it was built
@@ -1227,8 +1480,8 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
         # bookmark against: it has no clean copy, and only this call does.
         _guard.stamp(out, original=original.name, revised=revised.name,
                      base_sha256=_guard.sha256(original),
-                     bookmarks_added=bookmark_additions(original_parts,
-                                                        revised_parts))
+                     bookmarks_added=bookmark_additions(run.original,
+                                                        run.revised))
         return report
     finally:
         _clear_staging(staging, building, published, say)

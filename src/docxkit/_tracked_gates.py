@@ -957,6 +957,40 @@ def _reinserted_cause(shown: str, more: str) -> str:
             f"the bookmark.")
 
 
+def reject_structure(base: Parts, rejected: Parts,
+                     carried: Parts | Counter[str]) -> list[str]:
+    """What the REJECTED view does to `base`'s structure that `carried`
+    does not explain: tables, rows and section breaks by count,
+    bookmarks by name (:func:`bookmark_changes`), cell properties.
+
+    The reject side's one judge. `tracked.build` asks it with the clean
+    copy as the witness and `revision validate` with the baseline plus
+    what the build stamped, and until 2026-11-28 each wrote the three
+    calls out for itself, so a new cause had to be wired into both
+    (`e810cc7` touched both files for one) and the day it reached only
+    one, the two would give different verdicts on the same redline.
+    """
+    return (structure_diff(structure_counts(base),
+                           structure_counts(rejected),
+                           skip=("bookmarkStart",))
+            + bookmark_changes(base, rejected, carried)
+            + cell_property_changes(base, rejected))
+
+
+def reject_causes(structure: list[str], redline: Parts, rejected: Parts,
+                  base: Parts, clean: Parts) -> list[str]:
+    """The NAMED causes of a reject-side refusal, in the order said.
+
+    `structure` is :func:`reject_structure`'s answer; `clean` is the
+    document the redline accepts to, the clean copy when the caller has
+    it (`build`) and the accepted view when it does not (`validate`).
+    Asked only once a refusal is certain: each cause reads the views
+    again. A new cause goes here, and both ladders say it.
+    """
+    return [c for c in (inserted_only_bookmarks(structure, redline),
+                        final_paragraph_cause(rejected, base, clean)) if c]
+
+
 def final_paragraph_cause(rejected: Parts, original: Parts,
                           revised: Parts) -> str:
     """Why the original's LAST body paragraph cannot be rejected back.

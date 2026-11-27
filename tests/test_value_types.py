@@ -33,6 +33,9 @@ import docxkit
 # claim that the type is an ANSWER: something a caller may keep, hash or
 # compare, and never edit.
 VALUES = [
+    "_tracked_report.BuildPolicy",  # which findings refuse, as one value
+    "tracked.Repair",               # a declared pass and its invariant
+    "tracked._Round",               # the build's packages, between stages
     "batch.Edit",
     "batch.Step",
     "batch.Verdict",

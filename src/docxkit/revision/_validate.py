@@ -34,14 +34,10 @@ from ..tracked import (
     _paras,
     _root,
     accepted_view,
-    bookmark_changes,
     bookmark_names,
-    cell_property_changes,
-    final_paragraph_cause,
-    inserted_only_bookmarks,
+    reject_causes,
+    reject_structure,
     rejected_view,
-    structure_counts,
-    structure_diff,
     untracked,
 )
 from ._gates import GateResult
@@ -520,12 +516,7 @@ def validate(path: str | Path, baseline: str | Path | None = None,
         report.bookmarks_judged = added is not None
         witness = (bookmark_names(base) + Counter(added)
                    if added is not None else bookmark_names(accepted))
-        struct_moved = (
-            structure_diff(structure_counts(base),
-                           structure_counts(rejected),
-                           skip=("bookmarkStart",))
-            + bookmark_changes(base, rejected, witness)
-            + cell_property_changes(base, rejected))
+        struct_moved = reject_structure(base, rejected, witness)
         detail = {
             "paragraphs": _paras(_root(rejected)) == _paras(_root(base)),
             "glyphs": body_now == body_was,
@@ -566,10 +557,8 @@ def validate(path: str | Path, baseline: str | Path | None = None,
             report.lost_links, report.retargeted_links = _lost_or_retargeted(
                 was, now, bookmark_names(rejected))
             report.structure_diff = struct_moved
-            report.reject_causes = [c for c in (
-                inserted_only_bookmarks(struct_moved, parts),
-                final_paragraph_cause(rejected, base, accepted))
-                if c]
+            report.reject_causes = reject_causes(struct_moved, parts,
+                                                 rejected, base, accepted)
 
     if word_accept_glyph is not None:
         report.accept_paths_agree = (

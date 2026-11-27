@@ -341,6 +341,7 @@ HARNESS: dict[str, list[str]] = {
                    "tests/test_tracked_edges.py",
                    "tests/test_tracked_guard.py",
                    "tests/test_tracked_replant.py",
+                   "tests/test_tracked_stages.py",
                    "tests/test_cli_revision.py", "tests/test_parts_gaps.py",
                    "tests/test_value_types.py"],
     # `tracked.py` grew two halves on 2026-09-11, and each gets the
@@ -352,6 +353,7 @@ HARNESS: dict[str, list[str]] = {
                       "tests/test_tracked_edges.py",
                       "tests/test_tracked_guard.py",
                       "tests/test_tracked_replant.py",
+                      "tests/test_tracked_stages.py",
                       "tests/test_cli_revision.py",
                       "tests/test_parts_gaps.py",
                       "tests/test_value_types.py"]
@@ -363,6 +365,7 @@ HARNESS: dict[str, list[str]] = {
                             "tests/test_tracked_gates.py",
                             "tests/test_tracked_edges.py",
                             "tests/test_tracked_guard.py",
+                            "tests/test_tracked_stages.py",
                             "tests/test_value_types.py"],
     "_cite_audit.py": ["tests/test_citations.py", "tests/test_crossrefs.py",
                        "tests/test_link_convention.py",

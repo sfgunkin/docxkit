@@ -1285,8 +1285,7 @@ def cmd_compare_probe(args: argparse.Namespace) -> int:
         shutil.copyfile(args.clean, clean)
         report = tracked.build(
             orig, clean, out, None, author="compare-probe",
-            verify_in_word=False, reject_check=False, accept_check=False,
-            lint_check=False, force=True, moves=args.moves,
+            policy=tracked.PROBE, moves=args.moves,
             resolve_math=not args.keep_math)
         kinds = revision_kinds(read_parts(out)[DOCUMENT].decode("utf-8"))
         if args.keep:

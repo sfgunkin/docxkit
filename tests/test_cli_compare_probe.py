@@ -153,11 +153,11 @@ def test_the_probe_builds_REPORTING_offline_and_as_asked_about_maths(
     orig, cln, _ = _pair(tmp_path, clean_document(), clean_document())
 
     run_cli(monkeypatch, "compare-probe", str(orig), str(cln))
-    assert {k: seen[k] for k in ("verify_in_word", "reject_check",
-                                 "accept_check", "lint_check", "force",
-                                 "resolve_math")} == {
-        "verify_in_word": False, "reject_check": False, "accept_check": False,
-        "lint_check": False, "force": True, "resolve_math": True}
+    assert seen["policy"] == tracked.PROBE
+    assert tracked.BuildPolicy(
+        verify_in_word=False, reject_check=False, accept_check=False,
+        lint_check=False, force=True) == tracked.PROBE
+    assert seen["resolve_math"] is True
 
     run_cli(monkeypatch, "compare-probe", str(orig), str(cln), "--keep-math")
     assert seen["resolve_math"] is False

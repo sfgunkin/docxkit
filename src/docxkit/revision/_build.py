@@ -6,6 +6,7 @@ is part of :mod:`docxkit.revision`; import from there.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import sys
 from pathlib import Path
@@ -422,6 +423,8 @@ def build(paper: Paper, revised: str | Path, out: str | Path | None = None,
     # accepted text is not the clean copy is not a batch to hand back,
     # and no later gate looks at that view.
     #
+    # `PROTOCOL` is that policy: `reject_check=False` and Word asked to
+    # reopen the batch (`verify_in_word`), `force` from the caller.
     # `reject_check=False` — the refusal, not the check: `tracked.build`
     # computes it either way and its notes come through `_say`. The
     # protocol REPORTS an unrejectable paragraph and lets gate 5 decide,
@@ -439,10 +442,11 @@ def build(paper: Paper, revised: str | Path, out: str | Path | None = None,
     # a classifier as without one, and any of it is refused below anyway.
     report = tracked.build(paper.prev, revised, out, _classifier(paper),
                            generic=None, comment_math=False,
-                           author=paper.author, verify_in_word=True,
+                           author=paper.author,
                            resolve_math=resolve_math, moves=moves,
-                           reject_check=False,
-                           force=force, progress=_say,
+                           policy=dataclasses.replace(tracked.PROTOCOL,
+                                                      force=force),
+                           progress=_say,
                            carry=tracked.CARRIED_PARTS + paper.carry,
                            # `[batch] word_deadline`; 0 is no ceiling
                            word_deadline=paper.word_deadline or None)
