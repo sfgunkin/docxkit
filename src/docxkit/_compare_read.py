@@ -38,6 +38,7 @@ from ._xml import (
 )
 from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
+from .find import heading_level
 from .package import is_part_name
 from .styles import Cascade
 
@@ -498,11 +499,13 @@ class Para:
         "edges",
         "fields",
         "fmt",
+        "heading",
         "mtext",
         "omml",
         "omml_fmt",
         "pid",
         "ppr",
+        "pstyle",
         "text",
         "wtext",
         "wtext_f",
@@ -520,6 +523,8 @@ class Para:
     omml_fmt: list[list[str]]
     fields: Fields
     ppr: frozenset[str]     # paragraph properties, styles applied
+    pstyle: str | None      # the style it is IN: named, else the default
+    heading: int | None     # `find.heading_level`, 1..6, or None
     pid: str | None
     at: str                 # "table 3 r2c1", or "" outside a table
 
@@ -549,6 +554,15 @@ class Para:
         self.wtext_f, self.fmt = _char_fmt(xml, cascade)
         self.ppr = _para_props(
             xml, cascade if cascade is not None else Cascade())
+        # The STYLE beside the properties it resolves to. Resolved, the
+        # properties say what moved and never that the style did: a
+        # heading demoted to Normal read as a spacing tweak (Month_of_birth
+        # mb5, 2026-11-27). The default style stands in for "names none",
+        # so a paragraph naming Normal and one naming nothing are equal.
+        self.pstyle = Cascade.paragraph_style(xml) or (
+            cascade.default_paragraph_style if cascade is not None
+            else None)
+        self.heading = heading_level(xml)
         # The equation's identity and its typography are kept apart: a
         # report entry carries the (skeleton, tokens) pair it always
         # did, so the JSON shape papers read is unchanged.

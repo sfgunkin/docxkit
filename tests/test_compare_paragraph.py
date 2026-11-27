@@ -141,7 +141,72 @@ def test_the_layer_reads_every_PART_a_reader_sees(tmp_path):
     assert entry["from"] == ["indent left 360"]
 
 
+HEADINGS = STYLES.replace(
+    "</w:styles>",
+    '<w:style w:type="paragraph" w:styleId="Heading2">'
+    '<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="120"/>'
+    "</w:pPr></w:style></w:styles>")
+
+
+def test_a_heading_DEMOTED_to_body_is_a_style_change_AND_structure(tmp_path):
+    """mb5, 2026-11-27: "5.2 Identification at the cutoff" lost
+    `Heading2`, and the paragraph layer listed the resolved spacing that
+    moved — beside a real spacing tweak — and never said the style had.
+    The paper no longer had a section 5.2 and nothing said so."""
+    heading = _para('<w:pStyle w:val="Heading2"/>',
+                    text="5.2 Identification at the cutoff")
+    body = _para('<w:jc w:val="both"/>',
+                 text="5.2 Identification at the cutoff")
+
+    report = compare(*_pair(tmp_path, heading, body, styles=HEADINGS))
+
+    (entry,) = report["paragraph"]
+    assert entry["from"][0] == "style Heading2", entry
+    assert entry["to"][0] == "style Normal", entry
+    assert "keepNext" in entry["from"]
+    (moved,) = report["structure"]
+    assert moved["type"] == "HEADING LOST (was level 2)"
+    assert moved["text"].startswith("5.2 Identification")
+    code, out = _rendered(report)
+    assert code == 1 and "HEADING LOST" in out
+
+
+@pytest.mark.parametrize(("before", "after", "label"), [
+    ("", '<w:pStyle w:val="Heading2"/>', "HEADING ADDED (level 2)"),
+    ('<w:pStyle w:val="Heading2"/>', '<w:outlineLvl w:val="0"/>',
+     "HEADING LEVEL 2 -> 1"),
+], ids=["promoted", "re-levelled"])
+def test_a_heading_GAINED_or_RE_LEVELLED_is_structure_too(tmp_path, before,
+                                                           after, label):
+    report = compare(*_pair(tmp_path, _para(before, text="Data"),
+                            _para(after, text="Data"), styles=HEADINGS))
+
+    assert [s["type"] for s in report["structure"]] == [label]
+
+
+def test_a_restyle_that_renders_the_same_still_NAMES_the_style(tmp_path):
+    """`RefBased` resolves to every property `Reference` has, so the
+    resolved claims are equal, and a style swap was invisible here."""
+    report = compare(*_pair(tmp_path, _para('<w:pStyle w:val="Reference"/>'),
+                            _para('<w:pStyle w:val="RefBased"/>')))
+
+    (entry,) = report["paragraph"]
+    assert entry["from"] == ["style Reference"]
+    assert entry["to"] == ["style RefBased"]
+    assert report["structure"] == []
+
+
 # ----------------------------------------- what it must NOT cry wolf on --
+
+
+def test_naming_the_DEFAULT_style_and_naming_none_are_the_same(tmp_path):
+    """A paragraph with no `w:pStyle` IS in the default style; Word
+    writes `Normal` on some saves and nothing on others."""
+    report = compare(*_pair(tmp_path, _para('<w:pStyle w:val="Normal"/>'),
+                            _para()))
+
+    assert report["paragraph"] == []
+    assert report["structure"] == []
 
 
 def test_a_value_INHERITED_on_one_side_and_stated_on_the_other_is_equal(

@@ -541,6 +541,15 @@ def label_moves(gone: Counter[str],
 
 
 # ----------------------------------------------------------------- aligning
+def _heading_change(pa: Para, pb: Para) -> str:
+    """The STRUCTURE label for a paragraph whose heading level moved."""
+    if pb.heading is None:
+        return f"HEADING LOST (was level {pa.heading})"
+    if pa.heading is None:
+        return f"HEADING ADDED (level {pb.heading})"
+    return f"HEADING LEVEL {pa.heading} -> {pb.heading}"
+
+
 class _Alignment:
     """One pair of parts, being aligned paragraph by paragraph.
 
@@ -592,10 +601,22 @@ class _Alignment:
         # The SYMMETRIC difference, not both sets: a paragraph states
         # half a dozen of these and one of them moved, and printing the
         # five that did not is how a layer becomes unreadable.
-        if pa.ppr != pb.ppr:
+        # The style FIRST, as its own claim: the resolved properties say
+        # what moved and never why, so a heading demoted to Normal read
+        # as a spacing tweak beside a real one (mb5, 2026-11-27).
+        restyled = pa.pstyle != pb.pstyle
+        if pa.ppr != pb.ppr or restyled:
+            styles = ([f"style {pa.pstyle or '∅'}"],
+                      [f"style {pb.pstyle or '∅'}"]) if restyled else ([], [])
             self.add("paragraph", {"context": pa.text[:60],
-                                   "from": sorted(pa.ppr - pb.ppr),
-                                   "to": sorted(pb.ppr - pa.ppr)}, pa)
+                                   "from": styles[0] + sorted(pa.ppr - pb.ppr),
+                                   "to": styles[1] + sorted(pb.ppr - pa.ppr)},
+                     pa)
+        # And a heading that stopped being one is not typesetting at all:
+        # the section is gone from the outline and from any numbering.
+        if pa.heading != pb.heading:
+            self.add("structure", {"type": _heading_change(pa, pb),
+                                   "text": pa.text[:60]}, pa)
         for change in formula_diff(pa, pb):
             self.add(change.bucket, change.entry(), pa)
         # A REAL text change, in the TEXT bucket, on a pair the matcher
