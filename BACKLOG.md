@@ -1004,6 +1004,22 @@ and whose pages hold "12-9": only the pages should change.
 **Workaround in use.** `Month_of_birth_and_school_outcomes/revision/scripts/r37_references.py` puts the title back
 after `--fix` and asserts that it was the only such change.
 
+### S4 `citations` reports a structural bookmark after the reference list as REF WITHOUT CITE, so no link gate can pass
+<!-- status: open -->
+
+Found 2026-11-29 on Month_of_birth (R37 link pass). It has stood in every audit of that paper since R24.
+
+**Measured.** The reference list ends with a page-break paragraph. After it, at body level, stand
+`<w:bookmarkStart w:name="Figure1"/>` and `<w:bookmarkStart w:name="appendix"/>`. The second is the target of the
+paper's internal links to the appendix, and it is not a reference. `docxkit citations PAPER --later-mentions` still
+reports "REF WITHOUT CITE: 'appendix' (body) in references and nothing points at it — no in-text hyperlink and no
+'appendixtxt' marker", and exits 1. The paper's `link_citations.py` gates `--write` on that exit code, so it can never
+write. R37 had to use its own pass with an allow-list (`revision/scripts/applied/r37_links.py`).
+
+**Suggested fix.** End the reference region at the page break, or at the first bookmark that is not followed by a
+reference-shaped paragraph. Or count a bookmark as a reference only if the paragraph it opens parses as an entry
+(`parse_reference`).
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
