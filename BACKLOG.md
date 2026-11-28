@@ -985,6 +985,25 @@ XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed pa
 `RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
 paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
 
+### S2 `refstyle --fix` rewrites a year range inside a quoted TITLE as if it were a page range
+<!-- status: open -->
+
+Found 2026-11-29 on Month_of_birth (R37, the reference list put into house style).
+
+**Measured.** The entry was "Meitern, R., Valge, M., Lauringson, V., and P. Hõrak. (2026). “Reverse Relative Age
+Effects in Growth and Educational Attainment in Estonian Children Born in 1937–62.” Working Paper, SSRN. https://…".
+`docxkit refstyle PAPER --fix` reported `¶144: en-dash` and wrote "Born in 1937–1962.”". That changes the article's
+published title. `refstyle.py:435` runs the range check (`_RANGE_RE` → `_expanded`) over every token after the year,
+and the title, which sits between the curly quotes, is among those tokens. The audit (without `--fix`) reports the same
+token as an `en-dash` finding, so the audit is wrong here too.
+
+**Suggested fix.** Skip the quoted title (“…” or "…") when scanning for ranges, and perhaps the italic title of a book
+or report as well. Page ranges sit in the locator after the outlet. Pin it with a test entry whose title holds "1937–62"
+and whose pages hold "12-9": only the pages should change.
+
+**Workaround in use.** `Month_of_birth_and_school_outcomes/revision/scripts/r37_references.py` puts the title back
+after `--fix` and asserts that it was the only such change.
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
