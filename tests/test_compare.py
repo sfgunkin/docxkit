@@ -1962,14 +1962,15 @@ def test_the_glyph_total_is_both_glyph_layers_summed(glyph, formula_glyph):
 
 
 def test_the_summary_counts_each_review_layer_separately():
-    """Four counts share one line, and a reader tells "nothing to do"
+    """Five counts share one line, and a reader tells "nothing to do"
     from "eyeball these" by which number moved."""
     _, out = _out(_filled(integrity=2, stripped_fields=3, hyperlinks=1,
-                          comments=4))
+                          comments=4, furniture=5))
     for label, n in (("built-doc integrity flags", 2),
                      ("field-restores (info)", 3),
                      ("hyperlink diffs (review)", 1),
-                     ("comment diffs (review)", 4)):
+                     ("comment diffs (review)", 4),
+                     ("furniture diffs (review)", 5)):
         assert f"{label}: {n}" in out, f"{label} miscounted:\n{out}"
 
 

@@ -87,7 +87,7 @@ def load_pairs(path: Path) -> dict[str, tuple[Path, Path, dict[str, Any]]]:
             raise SystemExit(f"{path.name}: [{case}] needs `original` and "
                              "`revised`")
         options = spec.get("options", {})
-        clash = sorted(set(options) & set(_CAPTURE_KW))
+        clash = sorted(set(options) & (set(_CAPTURE_KW) | {"word_deadline"}))
         if clash:
             raise SystemExit(f"{path.name}: [{case}] options {clash} are "
                              "set by the capture itself")
@@ -247,10 +247,15 @@ def replay_case(case_dir: Path, mode: str, scratch: Path) -> dict[str, str]:
     except Exception as exc:
         answer["refused"] = f"{type(exc).__name__}: {exc}"
     else:
-        answer["findings"] = "\n".join(f"{f.code} {f.message}"
-                                       for f in report.findings())
-        for name, blob in sorted(read_parts(out).items()):
-            answer[f"part {name}"] = hashlib.sha256(blob).hexdigest()[:16]
+        # A side that builds and then cannot say what it built is a
+        # difference for this case, not the end of the whole replay.
+        try:
+            answer["findings"] = "\n".join(f"{f.code} {f.message}"
+                                           for f in report.findings())
+            for name, blob in sorted(read_parts(out).items()):
+                answer[f"part {name}"] = hashlib.sha256(blob).hexdigest()[:16]
+        except Exception as exc:
+            answer["unreadable"] = f"{type(exc).__name__}: {exc}"
     finally:
         tracked._word = real
     answer["said"] = "\n".join(said)
@@ -330,6 +335,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--expect-same", action="store_true")
     args = ap.parse_args(args_in)
 
+    if args.case and not args.capture:
+        ap.error("--case selects pairs to capture; it needs --capture")
+    if args.capture and not args.dir:
+        ap.error(f"--capture needs DIR (or {REPLAY_ENV}) to write into")
     if not args.dir:
         print(f"SKIPPED: no capture directory — set {REPLAY_ENV} or pass DIR")
         return SKIPPED

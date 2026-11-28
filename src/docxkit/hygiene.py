@@ -27,6 +27,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from ._xml import (
+    _SECTPR_OPEN_RE as _SECTPR_OPEN,
+)
+from ._xml import (
     COMMENT_RANGE_START_RE,
     COMMENT_REFERENCE_RE,
     COMMENTS,
@@ -348,7 +351,48 @@ def _furniture_map(parts: Parts) -> list[dict[tuple[str, str], str]]:
 
 
 _ID_ANY_RE = re.compile(r'\bId="([^"]*)"')
-_FALLBACK_RE = re.compile(r"<mc:Fallback\b.*?</mc:Fallback>", re.DOTALL)
+# the slash captured: `<mc:Fallback/>` is EMPTY, and a lazy run to the
+# next `</mc:Fallback>` from it swallows the text between (review of
+# ec8534e, 2026-11-28)
+_FALLBACK_OPEN_RE = re.compile(r"<mc:Fallback\b[^>]*?(/?)>")
+_FALLBACK_CLOSE = "</mc:Fallback>"
+
+
+def _balanced_end(xml: str, open_re: re.Pattern[str], close: str,
+                  start: int) -> int | None:
+    """Where the element opened just before `start` ends (past its close
+    tag), counting nested opens of the same element; None if it never
+    does. `open_re`'s group 1 is the empty-element slash."""
+    depth, pos = 1, start
+    while depth:
+        shut = xml.find(close, pos)
+        if shut == -1:
+            return None
+        nested = open_re.search(xml, pos, shut)
+        if nested is not None:
+            depth += 0 if nested.group(1) else 1
+            pos = nested.end()
+            continue
+        depth -= 1
+        pos = shut + len(close)
+    return pos
+
+
+def _drop_fallbacks(xml: str) -> str:
+    """`xml` without its ``mc:Fallback`` elements, empty and nested ones
+    included."""
+    out, pos = [], 0
+    while (m := _FALLBACK_OPEN_RE.search(xml, pos)) is not None:
+        out.append(xml[pos:m.start()])
+        end = (m.end() if m.group(1)
+               else _balanced_end(xml, _FALLBACK_OPEN_RE, _FALLBACK_CLOSE,
+                                  m.end()))
+        if end is None:                     # malformed; keep the rest
+            out.append(xml[m.start():])
+            return "".join(out)
+        pos = end
+    out.append(xml[pos:])
+    return "".join(out)
 
 
 def _furniture_print(blob: bytes) -> str:
@@ -363,7 +407,7 @@ def _furniture_print(blob: bytes) -> str:
     # A text box is written twice, the DrawingML shape and its VML
     # fallback; read once, "Official Use Only" printed as itself twice
     # (API7/8, VLI 6/7, measured 2026-11-28).
-    xml = _FALLBACK_RE.sub("", blob.decode("utf-8", "replace"))
+    xml = _drop_fallbacks(blob.decode("utf-8", "replace"))
     text = "".join(re.findall(r"<w:t\b[^>/]*>([^<]*)</w:t>", xml))
     codes = re.findall(r"<w:instrText\b[^>]*>([^<]*)</w:instrText>", xml)
     codes += re.findall(r'\bw:instr="([^"]*)"', xml)
@@ -541,7 +585,11 @@ def _switched_on(xml: str, tag: str) -> bool:
 def furniture(parts: Parts) -> list[Furniture]:
     """Every section's header and footer slots: which part each prints
     and what that part holds. The map `docxkit inspect --furniture`
-    prints, and the one :func:`furniture_changes` compares.
+    prints. :func:`furniture_changes` (the build's gate) compares the
+    same slots but not `shows`: a slot Word does not print is still
+    judged there, because a build that moved a part into one has wired
+    it wrong whether or not a page shows it. `compare`'s FURNITURE layer
+    reads :func:`furniture_pages`, which does go by what prints.
 
     A reference to a part the package lacks is listed with ``prints``
     ``"(missing)"``: that is the shape a lost part leaves, and a map
@@ -573,7 +621,7 @@ def _page_switches(parts: Parts) -> tuple[bool, list[bool]]:
     doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
     settings = parts.get("word/settings.xml", b"").decode("utf-8", "replace")
     return (_switched_on(settings, "evenAndOddHeaders"),
-            [_switched_on(doc[lo:hi], "titlePg")
+            [_switched_on(_SECTPR_CHANGE_RE.sub("", doc[lo:hi]), "titlePg")
              for lo, hi in _section_spans(doc)])
 
 
@@ -710,8 +758,12 @@ def _section_bound(pkg: Parts, part: str) -> bool:
 #: count differently is how a footer ends up wired to the wrong section,
 #: with the reference present, the orphan check satisfied, and the build
 #: reporting the part carried across.
-_SECTPR_OPEN = re.compile(r"<w:sectPr\b[^>]*>")
 _SECTPR_CLOSE = "</w:sectPr>"
+#: A tracked change to section properties keeps the OLD ones as a
+#: `w:sectPr` inside `w:sectPrChange`, inside the section it changes.
+_SECTPR_CHANGE_RE = re.compile(
+    r"<w:sectPrChange\b[^>]*/>|<w:sectPrChange\b.*?</w:sectPrChange>",
+    re.DOTALL)
 
 
 def _section_spans(xml: str) -> list[tuple[int, int]]:
@@ -724,16 +776,27 @@ def _section_spans(xml: str) -> list[tuple[int, int]]:
     matches the `>` that is left, and one span runs from an empty
     section to the END of the next one. Written that way first, and it
     put the restored reference outside the section entirely.
+
+    The old properties a ``w:sectPrChange`` keeps are a ``w:sectPr`` too,
+    nested in the section they belong to. They are not a section: the
+    span runs to the section's OWN close, and the nested one is skipped.
+    Counted as one, a Compare redline had a section more than its source
+    and the furniture readers took the old ``w:titlePg`` (review of
+    ec8534e, 2026-11-28).
     """
-    out = []
+    out: list[tuple[int, int]] = []
+    done = 0
     for m in _SECTPR_OPEN.finditer(xml):
-        if m.group(0).endswith("/>"):
+        if m.start() < done:                # nested in a sectPrChange
+            continue
+        if m.group(1):
             out.append((m.start(), m.end()))
             continue
-        shut = xml.find(_SECTPR_CLOSE, m.end())
-        if shut == -1:                      # malformed; not ours to repair
+        end = _balanced_end(xml, _SECTPR_OPEN, _SECTPR_CLOSE, m.end())
+        if end is None:                     # malformed; not ours to repair
             continue
-        out.append((m.start(), shut + len(_SECTPR_CLOSE)))
+        out.append((m.start(), end))
+        done = end
     return out
 
 

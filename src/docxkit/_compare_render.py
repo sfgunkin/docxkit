@@ -224,7 +224,8 @@ def render(report: Report, expect_clean: bool) -> int:
           f"built-doc integrity flags: {len(report['integrity'])}   |   "
           f"field-restores (info): {len(report['stripped_fields'])}   |   "
           f"hyperlink diffs (review): {len(report['hyperlinks'])}   |   "
-          f"comment diffs (review): {len(report['comments'])}")
+          f"comment diffs (review): {len(report['comments'])}   |   "
+          f"furniture diffs (review): {len(report['furniture'])}")
     if expect_clean and (real or report["integrity"]):
         print("EXPECT-CLEAN FAILED: unresolved real differences or integrity "
               "issues in the built doc.")

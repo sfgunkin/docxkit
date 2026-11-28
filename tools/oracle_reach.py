@@ -116,6 +116,12 @@ EXEMPT: dict[str, str] = {
                                        "and headers; the entries are "
                                        "compare_docs', which compare.self "
                                        "sweeps and pair_oracle diffs",
+    "docxkit._compare_render:render": "prints every layer and the summary "
+                                      "line of counts; the counts are of "
+                                      "compare_docs' entries, which "
+                                      "compare.self sweeps and pair_oracle "
+                                      "diffs, and tests/test_compare.py "
+                                      "pins the line",
     "docxkit._compare_read:load": "opens a FILE and reads the parts named "
                                   "in it; the reading is `load_parts`, "
                                   "which the oracles call, and "

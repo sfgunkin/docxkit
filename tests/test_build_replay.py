@@ -93,6 +93,8 @@ def test_pairs_read_each_case_with_its_build_options(tmp_path):
     ('[x]\noriginal = "a.docx"\n', "needs `original` and `revised`"),
     ('[x]\noriginal = "a"\nrevised = "b"\noptions = { force = false }\n',
      "set by the capture itself"),
+    ('[x]\noriginal = "a"\nrevised = "b"\n'
+     'options = { word_deadline = 1800 }\n', "set by the capture itself"),
 ])
 def test_pairs_refuse_a_case_the_capture_cannot_run(tmp_path, text, says):
     """A missing side, and an option that would turn a refusal back ON:
@@ -180,6 +182,40 @@ def test_a_capture_replays_in_both_modes_and_the_same_way_twice(tmp_path):
     assert "refused" not in anyway, anyway.get("refused")
     assert "part word/document.xml" in anyway
     assert "revisions: 2" in anyway["said"]
+
+
+def test_a_side_that_cannot_READ_its_build_differs_for_that_case_only(
+        tmp_path, monkeypatch):
+    """Review of ec8534e: an error after the build ended the worker, and
+    the whole replay with it."""
+    from docxkit import package
+
+    def broken(_path: Any) -> dict[str, bytes]:
+        raise ValueError("not a zip")
+
+    monkeypatch.setattr(package, "read_parts", broken)
+
+    got = br.replay_case(_capture(tmp_path / "c"), "anyway", tmp_path)
+
+    assert got["unreadable"] == "ValueError: not a zip"
+    assert "refused" not in got and "said" in got
+
+
+@pytest.mark.parametrize(("argv", "says"), [
+    (["--case", "x"], "needs --capture"),
+    (["--capture", "pairs.toml"], "--capture needs DIR"),
+])
+def test_main_refuses_arguments_that_do_nothing(argv, says, monkeypatch,
+                                                capsys):
+    """Not exit 3: SKIPPED is "nothing to replay", and a wrapper that
+    takes it as fine would carry on with nothing captured."""
+    monkeypatch.delenv(br.REPLAY_ENV, raising=False)
+
+    with pytest.raises(SystemExit) as stop:
+        br.main(argv)
+
+    assert stop.value.code == 2
+    assert says in capsys.readouterr().err
 
 
 def test_the_replay_puts_Word_back(tmp_path):

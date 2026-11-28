@@ -3355,6 +3355,81 @@ def test_a_text_box_footer_prints_its_text_ONCE():
     assert _furniture_print(box) == "Official Use Only | | 1"
 
 
+@pytest.mark.parametrize("fallback", [
+    b"<mc:Fallback/>",
+    b'<mc:Fallback xmlns:x="u" />',
+    # a Fallback holding a text box of its own: drops whole, nothing of
+    # its outer tail left behind
+    (b"<mc:Fallback><w:pict><mc:AlternateContent><mc:Choice><w:t>A</w:t>"
+     b"</mc:Choice><mc:Fallback><w:t>A</w:t></mc:Fallback>"
+     b"</mc:AlternateContent><w:t>A</w:t></w:pict></mc:Fallback>"),
+])
+def test_an_EMPTY_or_NESTED_fallback_keeps_the_footer_after_it(fallback):
+    """Review of ec8534e: a lazy run from `<mc:Fallback/>` to the next
+    close swallowed "Page", the second box and its picture."""
+    from docxkit.hygiene import _furniture_print
+    box = (b"<w:ftr><w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>"
+           b"<w:t>A</w:t></w:drawing></mc:Choice>" + fallback
+           + b"</mc:AlternateContent></w:r></w:p>"
+           b"<w:p><w:r><w:t>Page</w:t></w:r></w:p>"
+           b"<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>"
+           b"<w:t>B</w:t></w:drawing></mc:Choice><mc:Fallback><w:pict>"
+           b"<w:t>B</w:t></w:pict></mc:Fallback></mc:AlternateContent>"
+           b"</w:r></w:p></w:ftr>")
+
+    assert _furniture_print(box) == "APageB | | 2"
+
+
+def _redlined_section(old_title_page: bool) -> dict[str, bytes]:
+    """One section with a default and a first footer and NO titlePg,
+    whose sectPrChange keeps old properties (with or without one)."""
+    old = "<w:titlePg/>" if old_title_page else ""
+    sect = ('<w:sectPr><w:footerReference w:type="default" r:id="rId4"/>'
+            '<w:footerReference w:type="first" r:id="rId5"/>'
+            '<w:pgSz w:w="11906" w:h="16838"/>'
+            '<w:sectPrChange w:id="9" w:author="x"><w:sectPr>'
+            f'<w:pgSz w:w="12240" w:h="15840"/>{old}</w:sectPr>'
+            "</w:sectPrChange></w:sectPr>")
+    parts = make_parts(f"{para(run('body'))}{sect}")
+    for n, said in (("1", "page 1"), ("2", "first 2")):
+        parts[f"word/footer{n}.xml"] = (
+            f"<w:ftr>{para(run(said))}</w:ftr>").encode()
+    parts["word/_rels/document.xml.rels"] = (
+        "<Relationships>" + "".join(
+            f'<Relationship Id="rId{int(n) + 3}" Target="footer{n}.xml"/>'
+            for n in "12") + "</Relationships>").encode()
+    return parts
+
+
+def test_a_sectPrChange_is_not_a_SECTION_of_its_own():
+    """Compare writes the old section properties inside the new ones.
+    Read as a section, a redline had one more than its source and the
+    FURNITURE layer fell silent on exactly the files it is for."""
+    from docxkit.hygiene import _section_spans, furniture
+    parts = _redlined_section(old_title_page=True)
+    doc = parts["word/document.xml"].decode()
+
+    spans = _section_spans(doc)
+
+    assert len(spans) == 1
+    assert doc[slice(*spans[0])].endswith("</w:sectPrChange></w:sectPr>")
+    assert {s.section for s in furniture(parts)} == {1}
+
+
+def test_the_first_page_switch_is_the_section_s_OWN_not_the_old_one():
+    """The old properties had titlePg; the section now has none, so Word
+    prints the default footer on page 1."""
+    from docxkit.hygiene import furniture, furniture_pages
+    parts = _redlined_section(old_title_page=True)
+
+    first = next(s for s in furniture(parts) if s.type == "first")
+
+    assert not first.shows
+    assert furniture_pages(parts)[0][("footer", "first")] == "page 1 | | 0"
+    assert furniture_pages(_redlined_section(old_title_page=False)) == \
+        furniture_pages(parts), "the old titlePg changes nothing printed"
+
+
 def test_compare_furniture_reports_a_reference_moved_to_ANOTHER_PART():
     """The R33 shape with even pages on: the same parts, the same text,
     one reference pointing elsewhere. TEXT pairs parts and is clean."""
