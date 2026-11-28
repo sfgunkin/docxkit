@@ -14,6 +14,74 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 No oracle runs `tracked.build` over real Compare output; a refactor of it had to hand-roll a replay~~ — FIXED 28.11, `ec8534e`
+
+<!-- status: fixed -->
+
+Found 2026-11-28 splitting `build` into stages (`989c095`). `writer_oracle` and `pair_oracle` cannot reach `build`,
+because it opens Word, and `oracle_reach` exempts `_tracked_gates`/`_tracked_report` for that reason. The only way
+to show the split changed nothing was to hand-roll it in a scratchpad. `capture.py` wraps `_word.extract_flat_opc`
+to keep Word's raw Flat OPC for seven real pairs (Month_of_birth R35 with moves on and off, LE, CC_age_gap, HPPA,
+AFI v12->v13, FLOPs v34->v35), about 5 min of Word. `replay.py` fakes Word with the captured flat and runs
+`build` twice, all refusals off and then the defaults, under any `src` (a `git archive` of HEAD, or the tree); it
+diffs part hashes, findings, progress lines and refusal text. It found 0 differences in 14 runs. Each run takes
+seconds, and Word is needed only for the capture.
+
+**Suggested fix.** `tools/build_replay.py`: `--capture PAIRS.toml DIR` (needs Word, run rarely) and
+`--replay DIR [--base REV]` (no Word, diffs base against the tree in the `writer_oracle` style). Then
+`oracle_reach` can count `tracked.py`'s post-Compare half as measured and drop the exemption. Captures belong
+beside the corpus, not in the repo: they are real manuscripts.
+
+**Workaround in use.** None kept: the scratchpad scripts (`capture.py`, `replay.py`) die with the session.
+
+**Fixed `ec8534e` (2026-11-28).** `tools/build_replay.py`. `--capture PAIRS.toml DIR` runs each pair through the real
+`build` with every refusal off and keeps Word's raw Flat OPC beside copies of the inputs, with `opts.json` and
+`meta.json` (the docxkit commit that captured it). `DIR [--base REV]` fakes Word with the capture and builds each
+case twice a side (all refusals off, then the default policy) under `--base`'s `src` and the tree's, then diffs
+part hashes, findings, progress lines and refusal texts. `DOCXKIT_REPLAY` names the folder; exit 3 when there is
+none. The fake implements exactly the `_word` calls `_compare_in_word` makes and names any other one rather than
+reaching real Word. It is the third oracle in `oracle_reach.ORACLES`. The exemptions for `tracked`,
+`_tracked_gates` and `_tracked_report` are gone: 50 of `tracked`'s 60 defs and 53 of `_tracked_gates`' 58 are now
+reached. What is not reached is exempted by name, with its reason: `annotate_in_place` and its seeding helpers,
+`width_changes` (read by `revision build`), and the three policy presets. On the seven session captures the tree
+against HEAD gives 0 differences. Disabling the parts carry in a copy of `src` gives 100, so the replay does see a
+change. Two caveats are recorded in CONTRIBUTING. The two Month_of_birth captures hold no revisions (by capture
+time the pair's sides were the same text), so `989c095`'s replay proof rested on five pairs, not seven. And none
+of the seven exercises the footer-rename shape, which is why a base from before `bb899b4` also reads 0. Captures
+are manuscripts and stay outside the repo; the seven are in the session scratchpad only.
+
+### ~~S4 No command prints a document's header/footer map per section~~ — FIXED 28.11, `ec8534e`
+
+<!-- status: fixed -->
+
+Found 2026-11-27/28 on the R33 carry defect (`bb899b4`). `hygiene._furniture_map` and `furniture_changes` now
+answer it inside the package, but there is no way to ask from the command line which part each section prints as
+its default, even and first header and footer, and what those parts hold. A ~40-line probe was written by hand, and
+then fixed: its first `<w:sectPr>…/>` regex stopped at the first self-closed reference. It ran on `prev.docx`,
+`batch.docx`, two redlines, `edited_r33.docx` and a raw Compare output. That probe is what found the live truth
+carrying the PAGE footer as its even footer.
+
+**Suggested fix.** A `furniture` section in `docxkit inspect` (or `inspect --furniture`), one line per
+section/kind/type: the part name and `_furniture_print`. And `compare` could gain a FURNITURE layer from
+`furniture_changes`, so an author's own footer edit is visible at ingest. Measure that layer with `pair_oracle`
+before gating on it.
+
+**Workaround in use.** None kept (`furniture_probe.py`, session scratchpad).
+
+**Fixed `ec8534e` (2026-11-28).** `docxkit inspect --furniture` prints one line per section, kind and type: the part,
+what it prints (text | field codes | pictures), whether the section inherits it, and, for a slot Word does not
+print, why ("even pages are off", "no titlePg here"). On the Month_of_birth truth it shows the PAGE footer in the
+even slot, NOT PRINTED. The map is `hygiene.furniture` (a `Furniture` value per slot). `hygiene.furniture_pages`
+says what an odd, an even and a first page of each section actually PRINT. `compare` gains a FURNITURE layer
+over it, reported and not gated, with cached PAGE/DATE results masked as every other layer has them. One change
+is one entry, listing the section/pages it shows on. Measured with `pair_oracle` on 240 pairs: the first cut gave
+134 entries in 27 pairs, almost all cached page numbers and per-page repeats. After masking and grouping it gives
+12 entries in 11 pairs, and each one is real: a page number added or dropped, an "Official Use Only" footer, a
+first page that now prints the page number. `_furniture_print` now reads a text box once (its VML fallback is
+skipped). Over 2,018 manuscripts the map raised nothing; 153 park a PAGE field in a slot Word does not print, the
+Month_of_birth shape, which Word itself produces. `sweep` has a `hygiene.furniture` routine, so `oracle_reach`
+reaches both readers.
+
 ### ~~S4 The post-Compare repairs are an undeclared pipeline: no stated order, each proves its own safety~~ — FIXED 28.11, `989c095`
 
 <!-- status: fixed -->
@@ -66,6 +134,8 @@ been moved off its default raises a TypeError. `revision build` passes `replace(
 both sides). The split was checked with a replay: seven real Compare outputs ran through HEAD and through the split,
 once with every refusal off and once with the defaults. All 14 runs were byte-identical in packages, findings,
 progress lines and refusal texts. A real Word build (CC_age_gap r3, default policy, verify on) passes.
+*Correction, `ec8534e`:* two of the seven captures (Month_of_birth R35, moves on and off) hold no revisions, because
+by capture time the pair's two sides were the same text. The replay proof rests on five pairs with revisions.
 
 ### ~~S4 Nothing lists the manuscripts that open with their markup hidden~~ — FIXED 28.11, `f1c69fc`
 
