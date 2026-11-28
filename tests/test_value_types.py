@@ -36,6 +36,7 @@ VALUES = [
     "_tracked_report.BuildPolicy",  # which findings refuse, as one value
     "tracked.Repair",               # a declared pass and its invariant
     "tracked._Round",               # the build's packages, between stages
+    "hygiene.Furniture",            # one section's header/footer slot
     "batch.Edit",
     "batch.Step",
     "batch.Verdict",

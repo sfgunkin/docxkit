@@ -7,7 +7,7 @@ r"""``docxkit`` command line — the one-off jobs, without a throwaway script.
     docxkit refstyle PAPER.docx [--chicago] [--json R.json]
     docxkit crossrefs PAPER.docx [--write] [--audit]
     docxkit authors PAPER.docx [--set NAME] [--only A,B] [--write]
-    docxkit inspect PAPER.docx [--comments] [--revisions]
+    docxkit inspect PAPER.docx [--comments] [--revisions] [--furniture]
     docxkit locate PAPER.docx ANCHOR... | --revisions
     docxkit api [TOPIC] [--signatures]   # the public surface by subject
     docxkit sites PAPER.docx "sig" [--part body|footnotes]
@@ -424,6 +424,8 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     hidden = hidden_markup(parts)
     view = f"markup HIDDEN  {hidden}" if hidden else "markup shown"
     print(f"  view        {view}")
+    if args.furniture:
+        _print_furniture(parts)
     if args.comments and com:
         # One line per comment the count above counted, an EMPTY
         # `<w:comment .../>` included: read as an open tag it ran on to
@@ -439,6 +441,32 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             kind = "ins" if doc[span[0]:span[0] + 6] == "<w:ins" else "del"
             print(f"    [{kind}] {revision_text(doc, span)[:100]!r}")
     return 0
+
+
+_FURNITURE_OFF = {"even": "even pages are off", "first": "no titlePg here"}
+
+
+def _print_furniture(parts: Parts) -> None:
+    """One line per section, kind and type: the part it prints and what
+    that part holds (text | field codes | pictures). A slot Word does not
+    print is said so, with the reason, because Month_of_birth's wrong
+    even footer (R33, found 2026-11-28) was invisible for exactly that
+    reason. Before this a probe had to be written by hand each time."""
+    from .hygiene import _furniture_print, furniture
+    slots = furniture(parts)
+    if not slots:
+        print("  furniture   none")
+        return
+    blank = _furniture_print(b"")
+    print("  furniture   (text | field codes | pictures)")
+    for s in slots:
+        notes = [] if s.stated else ["inherited"]
+        if not s.shows:
+            notes.append(f"NOT PRINTED: {_FURNITURE_OFF[s.type]}")
+        said = f"  ({'; '.join(notes)})" if notes else ""
+        holds = "(blank)" if s.prints == blank else f"[{s.prints}]"
+        print(f"    section {s.section}  {s.kind:<6} {s.type:<7}  "
+              f"{s.part.removeprefix('word/'):<12}  {holds}{said}")
 
 
 _LocateRows = tuple[list[dict[str, object]], list[str], list[str]]
@@ -2666,6 +2694,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("docx")
     p.add_argument("--comments", action="store_true")
     p.add_argument("--revisions", action="store_true")
+    p.add_argument("--furniture", action="store_true",
+                   help="each section's headers and footers: the part "
+                        "and what it prints")
     p.set_defaults(fn=cmd_inspect)
 
     p = sub.add_parser(

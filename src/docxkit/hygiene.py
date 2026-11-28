@@ -55,12 +55,15 @@ __all__ = [
     "CUSTOM_XML",
     "MATH_DOWNGRADES",
     "NOTE_LEADS",
+    "Furniture",
     "PackageError",
     "SmartenReport",
     "SpacingReport",
     "carry_properties",
     "dedupe_comments",
+    "furniture",
     "furniture_changes",
+    "furniture_pages",
     "hidden_markup",
     "keep_tracking",
     "restore_math_glyphs",
@@ -345,6 +348,7 @@ def _furniture_map(parts: Parts) -> list[dict[tuple[str, str], str]]:
 
 
 _ID_ANY_RE = re.compile(r'\bId="([^"]*)"')
+_FALLBACK_RE = re.compile(r"<mc:Fallback\b.*?</mc:Fallback>", re.DOTALL)
 
 
 def _furniture_print(blob: bytes) -> str:
@@ -356,7 +360,10 @@ def _furniture_print(blob: bytes) -> str:
     footers. Field RESULTS are kept: Compare carries the cached page
     number across, measured on Month_of_birth R33 (2026-11-27).
     """
-    xml = blob.decode("utf-8", "replace")
+    # A text box is written twice, the DrawingML shape and its VML
+    # fallback; read once, "Official Use Only" printed as itself twice
+    # (API7/8, VLI 6/7, measured 2026-11-28).
+    xml = _FALLBACK_RE.sub("", blob.decode("utf-8", "replace"))
     text = "".join(re.findall(r"<w:t\b[^>/]*>([^<]*)</w:t>", xml))
     codes = re.findall(r"<w:instrText\b[^>]*>([^<]*)</w:instrText>", xml)
     codes += re.findall(r'\bw:instr="([^"]*)"', xml)
@@ -491,6 +498,113 @@ def _inherited(sections: list[dict[tuple[str, str], str]]
     for refs in sections:
         carried = {**carried, **refs}
         out.append(dict(carried))
+    return out
+
+
+@dataclass(frozen=True)
+class Furniture:
+    """One header or footer slot of one section, as Word lays it out.
+
+    `stated` is False when the section names no part of this type and
+    takes the previous section's (:func:`_inherited`). `shows` says
+    whether Word prints the slot at all: an ``even`` part only with
+    ``w:evenAndOddHeaders`` in the settings, a ``first`` part only with
+    ``w:titlePg`` in that section. Month_of_birth's truth carried the
+    PAGE footer as its even footer from R33 on (found 2026-11-28), and
+    nothing showed on the page because even pages were off, which is
+    why the map says so rather than leaving it to the reader.
+    """
+
+    section: int          # 1-based, in body order
+    kind: str             # "header" | "footer"
+    type: str             # "default" | "even" | "first"
+    part: str             # "word/footer2.xml"
+    stated: bool
+    shows: bool
+    prints: str           # :func:`_furniture_print`
+
+
+_ON_OFF_FALSE = ("0", "false", "off")
+
+
+def _switched_on(xml: str, tag: str) -> bool:
+    """An OOXML on/off element: present, and not ``w:val`` 0/false/off."""
+    # the slash captured: `<w:titlePg/>` is the usual, EMPTY form, and its
+    # attributes are all this reads
+    m = re.search(rf"<w:{tag}\b([^>]*?)(/?)>", xml)
+    if m is None:
+        return False
+    val = re.search(r'w:val="([^"]*)"', m.group(1))
+    return val is None or val.group(1).lower() not in _ON_OFF_FALSE
+
+
+def furniture(parts: Parts) -> list[Furniture]:
+    """Every section's header and footer slots: which part each prints
+    and what that part holds. The map `docxkit inspect --furniture`
+    prints, and the one :func:`furniture_changes` compares.
+
+    A reference to a part the package lacks is listed with ``prints``
+    ``"(missing)"``: that is the shape a lost part leaves, and a map
+    that dropped the row would hide it.
+    """
+    even, titles = _page_switches(parts)
+    stated = _furniture_map(parts)
+    out: list[Furniture] = []
+    for at, refs in enumerate(_inherited(stated)):
+        first = at < len(titles) and titles[at]
+        for (kind, kind_type), name in sorted(refs.items()):
+            out.append(Furniture(
+                section=at + 1, kind=kind, type=kind_type, part=name,
+                stated=(kind, kind_type) in stated[at],
+                shows={"even": even, "first": first}.get(kind_type, True),
+                prints=_prints_of(parts, name)))
+    return out
+
+
+def _prints_of(parts: Parts, name: str) -> str:
+    blob = parts.get(name)
+    return "(missing)" if blob is None else _furniture_print(blob)
+
+
+def _page_switches(parts: Parts) -> tuple[bool, list[bool]]:
+    """Whether even pages have furniture of their own (a document-wide
+    setting), and whether each section gives its first page its own
+    (``w:titlePg``, which belongs to its section and is not inherited)."""
+    doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
+    settings = parts.get("word/settings.xml", b"").decode("utf-8", "replace")
+    return (_switched_on(settings, "evenAndOddHeaders"),
+            [_switched_on(doc[lo:hi], "titlePg")
+             for lo, hi in _section_spans(doc)])
+
+
+def furniture_pages(parts: Parts) -> list[dict[tuple[str, str], str]]:
+    """What each section's pages PRINT, as a reader turning them sees it:
+    ``(kind, page)`` -> :func:`_furniture_print`, for the pages
+    ``default`` (an odd page), ``even`` and ``first``.
+
+    Not the slots. An even page prints the DEFAULT part unless even pages
+    are switched on, and then prints the even part, or nothing when the
+    section has none; a first page likewise with ``w:titlePg``. So the
+    PAGE footer parked in Month_of_birth's even slot changes nothing
+    here until someone switches even pages on, and switching them on
+    changes every even page at once: both are what a reader would see.
+    """
+    even, titles = _page_switches(parts)
+    blank = _furniture_print(b"")
+    out: list[dict[tuple[str, str], str]] = []
+    for at, refs in enumerate(_inherited(_furniture_map(parts))):
+        page: dict[tuple[str, str], str] = {}
+        for kind in ("header", "footer"):
+            default = refs.get((kind, "default"))
+            prints = {"default": default,
+                      "even": refs.get((kind, "even")) if even else default,
+                      "first": (refs.get((kind, "first"))
+                                if at < len(titles) and titles[at]
+                                else default)}
+            for kind_type, name in prints.items():
+                page[kind, kind_type] = (blank if name is None
+                                         else _prints_of(parts, name))
+        out.append(page)
     return out
 
 

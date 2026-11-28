@@ -176,8 +176,21 @@ def routines(blob: bytes) -> dict[str, Routine]:
         # setting no text routine reads (BACKLOG S4, 2026-11-25).
         "hygiene.hidden_markup": lambda: bool(
             hygiene.hidden_markup(dict(raw))),
+        # The header/footer map `inspect --furniture` prints and the
+        # page view compare's FURNITURE layer diffs (BACKLOG S4,
+        # 2026-11-28): slots, slots Word does not print, and references
+        # to a part the package lacks.
+        "hygiene.furniture": lambda: _furniture_size(dict(raw)),
         "probe": lambda: _probe_size(dict(raw)),
     }
+
+
+def _furniture_size(raw: dict[str, bytes]) -> str:
+    slots = hygiene.furniture(raw)
+    pages = hygiene.furniture_pages(raw)
+    return (f"{len(slots)} slots, {sum(not s.shows for s in slots)} not "
+            f"printed, {sum(s.prints == '(missing)' for s in slots)} "
+            f"missing; {len(pages)} sections")
 
 
 def _probe_size(raw: dict[str, bytes]) -> int:

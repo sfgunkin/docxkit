@@ -53,7 +53,7 @@ Report = dict[str, list[Any]]
 #: its unit tests and raised KeyError on every real report.
 BUCKETS = ("structure", "text", "glyph", "formula", "formula_glyph",
            "formula_format", "format", "paragraph", "hyperlinks",
-           "integrity", "stripped_fields", "comments", "media")
+           "integrity", "stripped_fields", "comments", "media", "furniture")
 
 #: `paragraph` gates too, and that is the whole point of it: the layer
 #: was added because `--expect-clean` printed OK over 7 reference
@@ -790,6 +790,44 @@ def compare_paras(a: list[Para], b: list[Para], report: Report,
 
     align.structure()
     return report
+
+
+def compare_furniture(a: Doc, b: Doc, report: Report) -> None:
+    """What the pages print in their headers and footers, section by
+    section, for an odd, an even and a first page.
+
+    TEXT already diffs each header and footer part, paired by name and
+    then by similarity. What it cannot see is which part a page PRINTS:
+    a reference moved to another part, even pages switched on or off, a
+    titlePg dropped. Month_of_birth R33 parked the PAGE footer in the
+    even slot and every layer was clean (2026-11-27); with even pages
+    on, the same package would print the page number twice as often as
+    the truth and TEXT would still say nothing.
+
+    One entry per CHANGE, with the pages it shows on: a footer edited
+    once changes the odd, even and first page of every section that
+    inherits it, and the first run listed each of those separately (134
+    entries in 27 of 240 pairs, three to nine per edit). ``at`` is
+    ``"<section> <page>"``, in document order.
+
+    Reported, not gated. Sections pair by position, so with a section
+    gained or lost the layer says nothing: STRUCTURE reports the section
+    break itself.
+    """
+    if len(a.furniture) != len(b.furniture):
+        return
+    changes: dict[tuple[str, str, str], list[str]] = {}
+    for at, (was, now) in enumerate(zip(a.furniture, b.furniture,
+                                        strict=True)):
+        for kind, page in sorted(set(was) | set(now)):
+            before = was.get((kind, page), "")
+            after = now.get((kind, page), "")
+            if before != after:
+                changes.setdefault((kind, before, after), []).append(
+                    f"{at + 1} {page}")
+    for (kind, before, after), at_pages in changes.items():
+        report["furniture"].append({"kind": kind, "at": at_pages,
+                                    "from": before, "to": after})
 
 
 def compare_media(a: Doc, b: Doc, report: Report) -> None:

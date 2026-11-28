@@ -389,8 +389,11 @@ HARNESS: dict[str, list[str]] = {
     "_cite_repair.py": ["tests/test_citations.py", "tests/test_pathological.py",
                         "tests/test_cite_anchor_reuse.py",
                         "tests/test_cite_repair_edges.py"],
+    # test_parts_gaps holds the FURNITURE layer's tests, beside the
+    # three-section fixture `hygiene.furniture_pages` is tested on
     "_compare_diff.py": ["tests/test_compare.py",
-                         "tests/test_compare_paragraph.py"],
+                         "tests/test_compare_paragraph.py",
+                         "tests/test_parts_gaps.py"],
     "_compare_render.py": ["tests/test_compare.py",
                            "tests/test_compare_paragraph.py"],
     # test_tables_update and test_tables were MISSING here on the first

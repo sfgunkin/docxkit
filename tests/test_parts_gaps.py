@@ -3138,6 +3138,252 @@ def test_furniture_changes_leaves_a_LOST_type_to_the_parts_gate():
     assert furniture_changes(batch, source) == []
 
 
+# --- the map `inspect --furniture` prints ------------------------------
+
+
+def _three_sections(settings: str = "", title_page: bool = True
+                    ) -> dict[str, bytes]:
+    """Three sections: the first states a default and a first footer (and
+    titlePg), the second states nothing and inherits, the third states
+    an even footer of its own and drops titlePg."""
+    first = '<w:titlePg/>' if title_page else ""
+    one = ('<w:pPr><w:sectPr><w:footerReference w:type="default" '
+           'r:id="rId4"/><w:footerReference w:type="first" r:id="rId5"/>'
+           f"{first}</w:sectPr></w:pPr>")
+    two = "<w:pPr><w:sectPr/></w:pPr>"
+    three = ('<w:sectPr><w:footerReference w:type="even" r:id="rId6"/>'
+             "</w:sectPr>")
+    parts = make_parts(f"<w:p>{one}{run('one')}</w:p>"
+                       f"<w:p>{two}{run('two')}</w:p>"
+                       f"{para(run('three'))}{three}")
+    for n, said in (("1", "page 1"), ("2", ""), ("3", "even 3")):
+        parts[f"word/footer{n}.xml"] = (
+            f"<w:ftr>{para(run(said)) if said else '<w:p/>'}</w:ftr>"
+            ).encode()
+    parts["word/_rels/document.xml.rels"] = (
+        "<Relationships>" + "".join(
+            f'<Relationship Id="rId{int(n) + 3}" Target="footer{n}.xml"/>'
+            for n in "123") + "</Relationships>").encode()
+    if settings:
+        parts["word/settings.xml"] = (
+            f"<w:settings {NS}>{settings}</w:settings>").encode()
+    return parts
+
+
+def _slots(parts: dict[str, bytes]) -> list[tuple[int, str, str, bool, bool]]:
+    from docxkit.hygiene import furniture
+    return [(s.section, s.type, s.part, s.stated, s.shows)
+            for s in furniture(parts)]
+
+
+def test_furniture_maps_every_section_with_what_it_INHERITS():
+    """Section 2 states nothing and prints section 1's footers; the map
+    says which part, and that it was inherited rather than stated."""
+    got = _slots(_three_sections("<w:evenAndOddHeaders/>"))
+
+    assert got == [
+        (1, "default", "word/footer1.xml", True, True),
+        (1, "first", "word/footer2.xml", True, True),
+        (2, "default", "word/footer1.xml", False, True),
+        (2, "first", "word/footer2.xml", False, False),
+        (3, "default", "word/footer1.xml", False, True),
+        (3, "even", "word/footer3.xml", True, True),
+        (3, "first", "word/footer2.xml", False, False),
+    ]
+
+
+@pytest.mark.parametrize(("settings", "shows"), [
+    ("", False),
+    ('<w:evenAndOddHeaders w:val="0"/>', False),
+    ('<w:evenAndOddHeaders w:val="false"/>', False),
+    ('<w:evenAndOddHeaders w:val="off"/>', False),
+    ('<w:evenAndOddHeaders w:val="1"/>', True),
+    ("<w:evenAndOddHeaders/>", True),
+])
+def test_an_even_footer_SHOWS_only_with_even_pages_on(settings, shows):
+    """Month_of_birth's truth carried the PAGE footer as its even footer
+    from R33 on, and nothing on the page showed it: even pages were off."""
+    even = [s for s in _slots(_three_sections(settings)) if s[1] == "even"]
+
+    assert [s[4] for s in even] == [shows]
+
+
+def test_a_first_footer_SHOWS_only_where_the_section_says_titlePg():
+    """titlePg belongs to its section and is not inherited: section 1
+    prints its first footer, 2 and 3 do not."""
+    on = [s[4] for s in _slots(_three_sections()) if s[1] == "first"]
+    off = [s[4] for s in _slots(_three_sections(title_page=False))
+           if s[1] == "first"]
+
+    assert on == [True, False, False]
+    assert off == [False, False, False]
+
+
+def test_furniture_says_what_each_part_PRINTS_and_names_a_missing_one():
+    from docxkit.hygiene import _furniture_print, furniture
+    parts = _three_sections()
+    parts.pop("word/footer3.xml")
+
+    prints = {s.part: s.prints for s in furniture(parts)}
+
+    assert prints["word/footer1.xml"] == "page 1 | | 0"
+    assert prints["word/footer2.xml"] == _furniture_print(b"")
+    assert prints["word/footer3.xml"] == "(missing)"
+
+
+def test_furniture_of_a_document_with_no_header_or_footer_is_empty():
+    from docxkit.hygiene import furniture
+
+    assert furniture(make_parts(para(run("body")))) == []
+
+
+def _page(parts: dict[str, bytes], section: int, page: str) -> str:
+    from docxkit.hygiene import furniture_pages
+    return furniture_pages(parts)[section - 1]["footer", page]
+
+
+def test_an_even_page_prints_the_DEFAULT_footer_while_even_pages_are_off():
+    """The slot holds footer3 ('even 3'); the page does not print it."""
+    off, on = _three_sections(), _three_sections("<w:evenAndOddHeaders/>")
+
+    assert _page(off, 3, "even") == "page 1 | | 0"
+    assert _page(on, 3, "even") == "even 3 | | 0"
+
+
+def test_an_even_page_with_no_even_footer_prints_NOTHING_once_they_are_on():
+    """Sections 1 and 2 state no even footer: with even pages on, their
+    even pages are blank — not the default footer."""
+    from docxkit.hygiene import _furniture_print
+    on = _three_sections("<w:evenAndOddHeaders/>")
+
+    assert _page(on, 1, "even") == _furniture_print(b"")
+    assert _page(on, 2, "even") == _furniture_print(b"")
+    assert _page(on, 1, "default") == "page 1 | | 0"
+
+
+def test_a_first_page_prints_its_own_footer_only_where_titlePg_is():
+    """Section 1 says titlePg and prints footer2 (blank) on its first
+    page; section 2 inherits the REFERENCE but not titlePg, so its first
+    page prints the default footer."""
+    from docxkit.hygiene import _furniture_print
+    parts = _three_sections()
+
+    assert _page(parts, 1, "first") == _furniture_print(b"")
+    assert _page(parts, 2, "first") == "page 1 | | 0"
+    assert _page(_three_sections(title_page=False), 1, "first") == (
+        "page 1 | | 0")
+
+
+def test_furniture_pages_has_a_row_for_a_section_with_no_furniture():
+    """Sections count from the sectPr, not from the references, so two
+    documents without headers still pair section for section."""
+    from docxkit.hygiene import furniture_pages
+    rows = furniture_pages(make_parts(para(run("one")) + "<w:sectPr/>"))
+
+    assert len(rows) == 1
+    assert sorted(rows[0]) == [(k, t) for k in ("footer", "header")
+                               for t in ("default", "even", "first")]
+
+
+# --- the compare FURNITURE layer ---------------------------------------
+
+
+def _furniture_report(a: dict[str, bytes], b: dict[str, bytes]
+                      ) -> list[dict[str, object]]:
+    from docxkit.compare import compare_docs, load_parts
+    return compare_docs(load_parts(a), load_parts(b))["furniture"]
+
+
+def test_compare_furniture_is_silent_on_the_same_package():
+    assert _furniture_report(_three_sections(), _three_sections()) == []
+
+
+def test_compare_furniture_reports_EVEN_PAGES_switched_on_page_by_page():
+    """A settings change no TEXT diff sees: every section's even page."""
+    got = _furniture_report(_three_sections(),
+                            _three_sections("<w:evenAndOddHeaders/>"))
+
+    assert [(f["kind"], f["at"], f["from"], f["to"]) for f in got] == [
+        ("footer", ["1 even", "2 even"], "page 1 | | 0", "| | 0"),
+        ("footer", ["3 even"], "page 1 | | 0", "even 3 | | 0"),
+    ]
+
+
+def test_compare_furniture_reports_ONE_edit_once_with_every_page_it_shows_on():
+    """The default footer edited: odd pages of all three sections, the
+    even pages that print it while even pages are off, and the first
+    pages of the sections without titlePg — one change, one entry."""
+    a = _three_sections()
+    b = dict(a)
+    b["word/footer1.xml"] = a["word/footer1.xml"].replace(b"page 1", b"p. 1")
+
+    got = _furniture_report(a, b)
+
+    assert got == [{"kind": "footer", "from": "page 1 | | 0",
+                    "to": "p. 1 | | 0",
+                    "at": ["1 default", "1 even", "2 default", "2 even",
+                           "2 first", "3 default", "3 even", "3 first"]}]
+
+
+def test_compare_furniture_ignores_a_cached_PAGE_number():
+    """Word stores whatever page the field last rendered on; two saves of
+    one footer disagree. Every other layer masks it, and so does this."""
+    w = NS
+    footer = ("<w:ftr {w}><w:p><w:r><w:fldChar w:fldCharType=\"begin\"/>"
+              "</w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r>"
+              "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>{n}"
+              "</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"
+              "</w:p></w:ftr>")
+    a, b = _three_sections(), _three_sections()
+    a["word/footer1.xml"] = footer.format(w=w, n=9).encode()
+    b["word/footer1.xml"] = footer.format(w=w, n=1).encode()
+
+    assert _furniture_report(a, b) == []
+    b["word/footer1.xml"] = footer.format(w=w, n=1).replace(
+        " PAGE ", " NUMPAGES ").encode()
+    assert _furniture_report(a, b), "a field CHANGED is still a change"
+
+
+def test_a_text_box_footer_prints_its_text_ONCE():
+    """DrawingML and its VML fallback hold the same words."""
+    from docxkit.hygiene import _furniture_print
+    box = (b"<w:ftr><w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>"
+           b"<w:t>Official Use Only</w:t></w:drawing></mc:Choice>"
+           b"<mc:Fallback><w:pict><w:t>Official Use Only</w:t></w:pict>"
+           b"</mc:Fallback></mc:AlternateContent></w:r></w:p></w:ftr>")
+
+    assert _furniture_print(box) == "Official Use Only | | 1"
+
+
+def test_compare_furniture_reports_a_reference_moved_to_ANOTHER_PART():
+    """The R33 shape with even pages on: the same parts, the same text,
+    one reference pointing elsewhere. TEXT pairs parts and is clean."""
+    from docxkit.compare import compare_docs, load_parts
+    a = _three_sections("<w:evenAndOddHeaders/>")
+    b = dict(a)
+    b["word/document.xml"] = a["word/document.xml"].replace(
+        b'w:type="even" r:id="rId6"', b'w:type="even" r:id="rId4"')
+
+    got = _furniture_report(a, b)
+
+    assert [(f["at"], f["to"]) for f in got] == [
+        (["3 even"], "page 1 | | 0")]
+    assert compare_docs(load_parts(a), load_parts(b))["text"] == []
+
+
+def test_compare_furniture_says_nothing_when_a_SECTION_was_gained():
+    """Sections pair by position; one more and every pairing after it
+    is a guess. STRUCTURE reports the section break."""
+    a = _three_sections()
+    b = dict(a)
+    b["word/document.xml"] = a["word/document.xml"].replace(
+        b"<w:p><w:pPr><w:sectPr/>",
+        b"<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:sectPr/>", 1)
+    assert b["word/document.xml"].count(b"<w:sectPr") == 4, "no section added"
+
+    assert _furniture_report(a, b) == []
+
+
 def test_a_rename_is_not_assumed_when_the_content_says_otherwise():
     """Type alone is not the rule: the part must print what the source
     part for that type prints. Here Compare's footer1 prints the source's

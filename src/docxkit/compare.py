@@ -47,6 +47,10 @@ Layers reported
   INTEGRITY  bookmark start/end balance, dangling hyperlink anchors, cite_/ref_
              pairing, and citation/footnote fields STRIPPED by Word's edit
              (a paragraph that had a field in A but is plain text in B)
+  FURNITURE  what each section's odd, even and first pages print in their
+             header and footer — which part, and whether even pages or
+             titlePg are on. TEXT diffs the parts; this says which part a
+             page prints. Reported, not gated (added 2026-11-28)
 
 Usage
   docxkit compare BUILT.docx USER_EDITED.docx
@@ -81,6 +85,7 @@ from ._compare_diff import FormulaChange as FormulaChange
 from ._compare_diff import Report as Report
 from ._compare_diff import bookmark_names as bookmark_names
 from ._compare_diff import compare_comments as compare_comments
+from ._compare_diff import compare_furniture as compare_furniture
 from ._compare_diff import compare_media as compare_media
 from ._compare_diff import compare_paras as compare_paras
 from ._compare_diff import edge_diff as edge_diff
@@ -129,6 +134,7 @@ __all__ = [
     "compare",
     "compare_comments",
     "compare_docs",
+    "compare_furniture",
     "compare_media",
     "compare_paras",
     "drawn_media",
@@ -190,6 +196,7 @@ def compare_docs(a: Doc, b: Doc) -> Report:
 
     compare_comments(a, b, report)
     compare_media(a, b, report)
+    compare_furniture(a, b, report)
 
     # Hyperlink-label diff: a link whose visible text differs between the
     # built and user docs (a content-fix that bled prose into a link grows

@@ -1894,6 +1894,51 @@ def test_inspect_says_whether_the_file_opens_with_its_markup_HIDDEN(
     assert hidden.read_bytes() == before, "inspect must not repair it"
 
 
+def test_inspect_furniture_prints_each_slot_and_says_which_DO_NOT_PRINT(
+        monkeypatch, tmp_path, capsys):
+    """The R33 shape: the even footer is the PAGE footer, invisible only
+    because even pages are off. The map has to say both halves."""
+    from docxkit.package import write_docx
+    w = b'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    page = (b"<w:ftr " + w + b"><w:p><w:r><w:instrText> PAGE </w:instrText>"
+            b"</w:r><w:r><w:t>2</w:t></w:r></w:p></w:ftr>")
+    parts = make_parts(
+        para(run("body")) + '<w:sectPr xmlns:r="http://schemas.openxmlformats'
+        '.org/officeDocument/2006/relationships">'
+        '<w:footerReference w:type="even" '
+        'r:id="rId4"/><w:footerReference w:type="default" r:id="rId5"/>'
+        '<w:headerReference w:type="first" r:id="rId6"/></w:sectPr>')
+    parts["word/footer1.xml"] = page
+    parts["word/footer2.xml"] = page
+    parts["word/header1.xml"] = b"<w:hdr " + w + b"><w:p/></w:hdr>"
+    parts["word/_rels/document.xml.rels"] = (
+        b'<Relationships><Relationship Id="rId4" Target="footer1.xml"/>'
+        b'<Relationship Id="rId5" Target="footer2.xml"/>'
+        b'<Relationship Id="rId6" Target="header1.xml"/></Relationships>')
+    path = tmp_path / "even.docx"
+    write_docx(path, parts)
+
+    run_cli(monkeypatch, "inspect", str(path))
+    assert "furniture" not in capsys.readouterr().out, "only when asked"
+    run_cli(monkeypatch, "inspect", str(path), "--furniture")
+    lines = [ln.strip() for ln in capsys.readouterr().out.splitlines()]
+
+    assert "section 1  footer default  footer2.xml   [2 | PAGE | 0]" in lines
+    assert ("section 1  footer even     footer1.xml   [2 | PAGE | 0]  "
+            "(NOT PRINTED: even pages are off)") in lines
+    assert ("section 1  header first    header1.xml   (blank)  "
+            "(NOT PRINTED: no titlePg here)") in lines
+
+
+def test_inspect_furniture_says_NONE_for_a_document_without_any(
+        monkeypatch, tmp_path, capsys):
+    path = _bookmarked(tmp_path, ("1",), ("1",), "plain.docx")
+
+    run_cli(monkeypatch, "inspect", str(path), "--furniture")
+
+    assert "  furniture   none" in capsys.readouterr().out
+
+
 def test_inspect_cuts_a_long_comment_and_a_long_revision(monkeypatch,
                                                          tmp_path, capsys):
     """Both previews are one line each in a list an author reads down.

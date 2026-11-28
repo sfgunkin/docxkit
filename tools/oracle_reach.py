@@ -47,7 +47,10 @@ ROOT = HERE.parent
 SRC = ROOT / "src"
 PACKAGE = "docxkit"
 #: The oracles, as source: the docxkit names they reference are the roots.
-ORACLES = (HERE / "writer_oracle.py", HERE / "sweep.py")
+#: `build_replay` runs `tracked.build` with Word faked by its captured
+#: Compare output; Word's own half (`docxkit.word`) stays exempt.
+ORACLES = (HERE / "writer_oracle.py", HERE / "sweep.py",
+           HERE / "build_replay.py")
 
 #: Module -> why no corpus oracle can run it. A change here is reported
 #: as exempt, never as a failure.
@@ -60,8 +63,35 @@ EXEMPT: dict[str, str] = {
     "docxkit.timings": "records gate timings; touches no document",
     "docxkit.word": "drives Microsoft Word through COM, which neither "
                     "oracle starts",
-    "docxkit.tracked": "a redline is Word's CompareDocuments; the oracles "
-                       "start no Word",
+    # `tracked.build` is reached through build_replay, which fakes Word
+    # with captured Compare output (2026-11-28). What it does not run:
+    **dict.fromkeys(
+        ("docxkit.tracked:annotate_in_place",
+         "docxkit.tracked:_seed_in_word", "docxkit.tracked:_seeded",
+         "docxkit.tracked:_graft_comment_parts",
+         "docxkit.tracked:_graft_styles",
+         "docxkit.tracked:_no_empty_comments",
+         "docxkit.tracked:_only_comments_changed",
+         "docxkit.tracked:<_APPENDED>",
+         "docxkit.tracked:<_COMMENT_MACHINERY>",
+         "docxkit.tracked:<_STYLE_RE>"),
+        "comments a PENDING redline in place, seeding the comment "
+        "machinery through Word; no capture holds that round-trip"),
+    **dict.fromkeys(
+        ("docxkit._tracked_gates:width_changes",
+         "docxkit._tracked_gates:_tables_by_text",
+         "docxkit._tracked_gates:<_CELL_TEXT_RE>",
+         "docxkit._tracked_gates:<_GRID_W_RE>",
+         "docxkit._tracked_gates:<_TCW_W_RE>"),
+        "read by `revision build` alone (exempt below), not by "
+        "`tracked.build`"),
+    **dict.fromkeys(
+        ("docxkit._tracked_report:<DIRECT>",
+         "docxkit._tracked_report:<PROTOCOL>",
+         "docxkit._tracked_report:<PROBE>"),
+        "presets of the switches build_replay passes one by one, so that "
+        "a base from before BuildPolicy still replays; "
+        "tests/test_tracked_stages.py pins each"),
     "docxkit.moves": "a tracked move is made by Word; the oracles start "
                      "no Word",
     "docxkit.pages": "reads a render Word exports",
@@ -70,9 +100,6 @@ EXEMPT: dict[str, str] = {
                          "batch, baseline, ledger and verdicts; a corpus "
                          "of manuscripts has none of them, and "
                          "tests/test_revision*.py run it end to end",
-    "docxkit._tracked_gates": "the gates inside `tracked.build`, which "
-                              "runs Word's Compare first",
-    "docxkit._tracked_report": "what `tracked.build` reports",
     "docxkit.equations:inline": "builds OMML from LaTeX the caller "
                                 "supplies, through Office's XSL; no "
                                 "manuscript holds its input, and the "
@@ -85,6 +112,16 @@ EXEMPT: dict[str, str] = {
     "docxkit.equations:<_WHOLE_RPR_RE>": "read by `inline` alone",
     "docxkit.package:next_backup_path": "names a backup FILE on disk; "
                                         "reads and writes no document",
+    "docxkit._compare_render:_review": "prints the review layers' entries "
+                                       "and headers; the entries are "
+                                       "compare_docs', which compare.self "
+                                       "sweeps and pair_oracle diffs",
+    "docxkit._compare_read:load": "opens a FILE and reads the parts named "
+                                  "in it; the reading is `load_parts`, "
+                                  "which the oracles call, and "
+                                  "tests/test_compare.py pins what `load` "
+                                  "reads",
+    "docxkit._compare_read:<SETTINGS_PART>": "read by `load` alone",
     "docxkit._compare_render:_media": "prints the MEDIA layer's entries "
                                       "and its header; the entries are "
                                       "compare_media's, which compare.self "

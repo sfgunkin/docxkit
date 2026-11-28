@@ -39,6 +39,7 @@ from ._xml import (
 from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
 from .find import heading_level
+from .hygiene import furniture_pages
 from .package import is_part_name
 from .styles import Cascade
 
@@ -589,6 +590,9 @@ COMMENTS_PART = COMMENTS
 #: Not compared itself — read so the FORMAT layer can RESOLVE size and
 #: colour rather than compare what each run happens to state.
 STYLES_PART = "word/styles.xml"
+#: Read for one switch: whether even-page headers and footers print
+#: (``w:evenAndOddHeaders``), which the FURNITURE layer reports.
+SETTINGS_PART = "word/settings.xml"
 
 #: Report order, so two runs list their parts the same way.
 _PART_RANK = ("document", "footnotes", "endnotes", "header", "footer")
@@ -907,7 +911,7 @@ class Part:
 class Doc:
     """A package as the comparison sees it: parts, comments, and media."""
 
-    __slots__ = ("comments", "drawn", "media", "parts", "path")
+    __slots__ = ("comments", "drawn", "furniture", "media", "parts", "path")
 
     path: str
     parts: list[Part]
@@ -921,15 +925,23 @@ class Doc:
     """``(caption key, media part)`` for each drawing, in document order
     (:func:`drawn_media`)."""
 
+    furniture: list[dict[tuple[str, str], str]]
+    """What each section's odd, even and first pages print in their
+    header and footer (:func:`hygiene.furniture_pages`). Blank throughout
+    when the caller's parts held no document rels to resolve through."""
+
     def __init__(self, path: str, parts: list[Part],
                  comments: list[tuple[str, str, str]],
                  media: dict[str, Media] | None = None,
-                 drawn: list[tuple[str, str]] | None = None) -> None:
+                 drawn: list[tuple[str, str]] | None = None, *,
+                 furniture: list[dict[tuple[str, str], str]] | None = None
+                 ) -> None:
         self.path = path
         self.parts = parts
         self.comments = comments
         self.media = media or {}
         self.drawn = drawn or []
+        self.furniture = furniture or []
 
 
 def _rank(name: str) -> tuple[int, str]:
@@ -954,7 +966,22 @@ def load_parts(raw: Parts, path: str = "") -> Doc:
     parts = [Part(n, raw[n].decode("utf-8"), cascade)
              for n in sorted(raw, key=_rank) if TEXT_PART_RE.match(n)]
     return Doc(path, parts, _read_comments(raw), _media_of(raw),
-               drawn_media(raw))
+               drawn_media(raw),
+               furniture=furniture_pages(_masked_furniture(raw)))
+
+
+def _masked_furniture(raw: Parts) -> Parts:
+    """`raw` with each header and footer's cached PAGE/DATE results
+    masked, as every other layer reads them. Unmasked, the first
+    pair_oracle run (2026-11-28, 240 pairs) reported a footer change in
+    every pair whose last save happened to stop on another page: "9 |
+    PAGE" against "1 | PAGE"."""
+    return {n: (mask_volatile_fields(b.decode("utf-8", "replace"))
+                .encode("utf-8") if _HDR_FTR_PART_RE.match(n) else b)
+            for n, b in raw.items()}
+
+
+_HDR_FTR_PART_RE = re.compile(r"^word/(?:header|footer)\d*\.xml$")
 
 
 def load(path: str) -> Doc:
@@ -971,7 +998,7 @@ def load(path: str) -> Doc:
                TEXT_PART_RE.match(n)
                or MEDIA_PART_RE.match(n)
                or n.startswith("word/_rels/")
-               or n in (COMMENTS_PART, STYLES_PART))}
+               or n in (COMMENTS_PART, STYLES_PART, SETTINGS_PART))}
     return load_parts(raw, path)
 
 

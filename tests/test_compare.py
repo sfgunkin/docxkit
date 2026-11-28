@@ -1872,7 +1872,10 @@ def _entry(bucket: str) -> object:
                           "to": ("eq1", f"{mark}-to")},
         "hyperlinks": {"side": "user-only", "label": mark, "n": 1},
         "comments": {"side": "user-only", "text": mark, "n": 1},
-        "integrity": mark,                       # a plain string, not a dict
+        # compare_furniture: kind, at, from, to
+        "furniture": {"kind": "footer", "at": [f"2 {mark}-at"],
+                      "from": f"{mark}-from", "to": f"{mark}-to"},
+        "integrity": mark,                     # a plain string, not a dict
         "stripped_fields": {"context": mark, "lost": [f"{mark}-lost"]},
     }[bucket]
 
@@ -2120,6 +2123,7 @@ _SECTION_HEADING = {
     "formula_format": "FORMULA TYPOGRAPHY", "format": "FORMAT",
     "paragraph": "PARAGRAPH", "media": "MEDIA", "hyperlinks": "HYPERLINK",
     "comments": "COMMENTS", "stripped_fields": "FIELD DIFFERENCES",
+    "furniture": "FURNITURE",
 }
 
 #: The buckets that are NOT a section of their own with a "(none)" of
@@ -4032,8 +4036,9 @@ def test_load_reads_the_parts_it_compares_and_NOTHING_else(tmp_path,
                             .encode(),
         "word/styles.xml": f"<w:styles {NS}/>".encode(),
         "word/comments.xml": f"<w:comments {NS}/>".encode(),
-        # none of these are prose a reader sees, and two of them are the
-        # big ones in a real manuscript
+        # none of these are prose a reader sees, and the theme is one of
+        # the big ones in a real manuscript; settings.xml is READ, for one
+        # switch (see the assertion below)
         "word/settings.xml": f"<w:settings {NS}/>".encode(),
         "word/theme/theme1.xml":
             b'<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
@@ -4054,11 +4059,15 @@ def test_load_reads_the_parts_it_compares_and_NOTHING_else(tmp_path,
 
     # media joined the list on 2026-08-24, with the rels that NAME it:
     # a figure replaced, corrupted or deleted used to report as zero
-    # changes. settings.xml, the theme and customXml stay out — they are
-    # not prose a reader sees, and two of them are the big ones.
+    # changes. The theme and customXml stay out — they are not prose a
+    # reader sees. settings.xml joined on 2026-11-28 for FURNITURE: whether
+    # even pages print their own header and footer is a setting there.
+    # Measured on 60 manuscripts: median 11 KB against a 230 KB
+    # document.xml, 0.12 ms to read.
     assert set(read) == {"word/document.xml", "word/footnotes.xml",
                          "word/endnotes.xml", "word/header1.xml",
                          "word/styles.xml", "word/comments.xml",
+                         "word/settings.xml",
                          "word/media/image1.png"}, read
 
 

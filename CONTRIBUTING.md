@@ -290,6 +290,25 @@ It prints what went and what came by audit and kind, with the shape of
 the names involved. That breakdown is how the 2026-10-05 exhibit-anchor
 fix was caught dropping author-year findings that tests depended on.
 
+For a change to `tracked.build` (its repair passes, its view gates,
+its refusals), replay Word's captured Compare output through both
+versions:
+
+```
+python tools/build_replay.py --capture pairs.toml D:/replay   # Word, rarely
+python tools/build_replay.py D:/replay --base HEAD            # no Word
+```
+
+The capture keeps Word's raw Flat OPC for each pair once; the replay
+fakes Word with it and diffs every part written, every finding, every
+progress line and every refusal, with every refusal off and with the
+default policy. `DOCXKIT_REPLAY` names the folder. It lives beside the
+corpus, never in the repo, because a capture is a manuscript. Check
+that a capture holds revisions before counting it: two of the first
+seven captures (Month_of_birth R35, 2026-11-28) were of a pair whose
+sides had become the same text, and a replay of those proves only that
+nothing changed where there was nothing to change.
+
 For anything Word-backed, the real check is `docxkit verify` — does Word
 read the file back as written, or repair it on open?
 

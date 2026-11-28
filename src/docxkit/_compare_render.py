@@ -162,6 +162,17 @@ def _review(report: Report) -> None:
     if not report["comments"]:
         print("  (none)")
 
+    _head("FURNITURE  (what a page prints in its header/footer — REVIEW; "
+          "not gated)")
+    print("  [text | field codes | pictures], per section, for an odd, an "
+          "even and a first page. TEXT diffs the parts themselves; this "
+          "says which part a page prints.")
+    for f in report.get("furniture", []):
+        print(f"  {f['kind']}: [{f['from']}] -> [{f['to']}]  "
+              f"(section/page: {', '.join(f['at'])})")
+    if not report.get("furniture"):
+        print("  (none)")
+
     _head("GLYPH  (normalization-only — likely Word artifact, usually NOT "
           "a user edit)")
     for g in report["glyph"]:
