@@ -14,6 +14,63 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 Five smaller findings from the review of `ec8534e`~~ — FIXED 28.11, `b55e4f6`
+
+<!-- status: fixed -->
+
+Found 2026-11-28 by `/code-review high`. (1) compare's summary line has no FURNITURE count. (2) `build_replay`
+lets a pair set `word_deadline`, which the capture also passes: a duplicate-keyword TypeError, recorded as a
+status, and no flat. (3) An error after a replay build (reading findings or parts) ends the worker and the whole
+replay. (4) `--capture` without DIR exits 3 (SKIPPED) instead of an argument error; `--case` without `--capture`
+is ignored. (5) `hygiene.furniture`'s docstring says `furniture_changes` compares it; that gate reads the slots
+and ignores `shows`.
+
+**Fixed `b55e4f6` (2026-11-28).** (1) The summary line ends `furniture diffs (review): N`, pinned in
+`test_the_summary_counts_each_review_layer_separately`; `render` is exempt in `oracle_reach` with its reason.
+(2) `load_pairs` refuses `word_deadline` with the capture's own keywords. (3) Reading findings or parts after a
+build is in its own `try`; an error there is the case's `unreadable` answer, so it differs for that case alone.
+(4) `--capture` without DIR and `--case` without `--capture` are argument errors (exit 2), not SKIPPED.
+(5) `furniture()`'s docstring says `furniture_changes` judges the slots without `shows`, and that compare's layer
+reads `furniture_pages`. Each has a test that fails on `e2778a2`, except (5), a docstring.
+
+### ~~S2 `_furniture_print` deletes header/footer text after an empty or nested `mc:Fallback`~~ — FIXED 28.11, `b55e4f6`
+
+<!-- status: fixed -->
+
+Found 2026-11-28 by `/code-review high` of `ec8534e`, which added the pattern. `<mc:Fallback\b.*?</mc:Fallback>`
+ran from an EMPTY `<mc:Fallback/>` to the next close, swallowing the text between. A Fallback holding a text box
+of its own ended at the inner close and left the outer tail. A footer "A · Page · B" (two boxes) read "A".
+`_furniture_print` also feeds `furniture_changes` and `_unrename_furniture` in `tracked.build`, so an edit to
+the swallowed text was invisible to the build's furniture gate as well as to compare.
+
+**Fixed `b55e4f6` (2026-11-28).** `_drop_fallbacks` replaces the regex. The open tag is matched with its
+empty-element slash captured: an empty `<mc:Fallback/>` drops as the tag alone, and a full one drops to its
+balanced close (`_balanced_end`), nested Fallbacks included. Malformed input keeps the rest unchanged. Tests:
+the two-box footer with an empty Fallback, an empty one with attributes, and a Fallback holding a text box of
+its own all read `APageB | | 2`. All three fail on `e2778a2`. furniture and furniture_pages over 3,133
+manuscripts: no errors from docxkit; 3 files are not valid zips.
+
+### ~~S2 `_section_spans` counts the old properties inside a `w:sectPrChange` as a section of their own~~ — FIXED 28.11, `b55e4f6`
+
+<!-- status: fixed -->
+
+Found 2026-11-28 by `/code-review high` of `ec8534e`. A tracked change to section properties (Compare writes
+one) keeps the OLD properties as a `w:sectPr` nested in the section's own. `_section_spans` matched that inner
+`w:sectPr` as a section and ended the outer span at the inner close. So `furniture` / `furniture_pages` on a
+redline gave a phantom extra section, and read the first-page switch (`w:titlePg`) from the old properties.
+compare's FURNITURE layer pairs sections by count, so it fell silent on exactly the redline-vs-clean
+comparisons it is for. The build's furniture gate and reference repair split sections the same way. Over the
+manuscripts, 12 files hold a `w:sectPrChange`, and all 12 read a phantom section.
+
+**Fixed `b55e4f6` (2026-11-28).** `_section_spans` skips any `w:sectPr` that opens inside a span already
+taken, and ends each section at its OWN close (`_balanced_end`, which counts nested opens). `_page_switches`
+reads `w:titlePg` with the `w:sectPrChange` cut out, so a redline's first-page switch is the section's own.
+The open pattern is `_xml._SECTPR_OPEN_RE`, imported, not compiled twice. Tests: one section with a
+`w:sectPrChange` gives one span ending at the section's own close and one furniture section, and an old
+`w:titlePg` changes nothing printed. Both fail on `e2778a2`. `build_replay` on the 7 captures and `pair_oracle`
+on 240 pairs give no difference against HEAD; neither set holds a `w:sectPrChange`, so the 12 manuscripts that
+do are where the change shows.
+
 ### ~~S4 No oracle runs `tracked.build` over real Compare output; a refactor of it had to hand-roll a replay~~ — FIXED 28.11, `ec8534e`
 
 <!-- status: fixed -->

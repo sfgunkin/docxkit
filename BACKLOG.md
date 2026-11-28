@@ -985,36 +985,6 @@ XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed pa
 `RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
 paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
 
-### S2 `_section_spans` counts the old properties inside a `w:sectPrChange` as a section of their own
-<!-- status: open -->
-
-Found 2026-11-28 by `/code-review high` of `ec8534e`. A tracked change to section properties (Compare writes
-one) keeps the OLD properties as a `w:sectPr` nested in the section's own. `_section_spans` matched that inner
-`w:sectPr` as a section and ended the outer span at the inner close. So `furniture` / `furniture_pages` on a
-redline gave a phantom extra section, and read the first-page switch (`w:titlePg`) from the old properties.
-compare's FURNITURE layer pairs sections by count, so it fell silent on exactly the redline-vs-clean
-comparisons it is for. The build's furniture gate and reference repair split sections the same way. Over the
-manuscripts, 12 files hold a `w:sectPrChange`, and all 12 read a phantom section.
-
-### S2 `_furniture_print` deletes header/footer text after an empty or nested `mc:Fallback`
-<!-- status: open -->
-
-Found 2026-11-28 by `/code-review high` of `ec8534e`, which added the pattern. `<mc:Fallback\b.*?</mc:Fallback>`
-ran from an EMPTY `<mc:Fallback/>` to the next close, swallowing the text between. A Fallback holding a text box
-of its own ended at the inner close and left the outer tail. A footer "A · Page · B" (two boxes) read "A".
-`_furniture_print` also feeds `furniture_changes` and `_unrename_furniture` in `tracked.build`, so an edit to
-the swallowed text was invisible to the build's furniture gate as well as to compare.
-
-### S4 Five smaller findings from the review of `ec8534e`
-<!-- status: open -->
-
-Found 2026-11-28 by `/code-review high`. (1) compare's summary line has no FURNITURE count. (2) `build_replay`
-lets a pair set `word_deadline`, which the capture also passes: a duplicate-keyword TypeError, recorded as a
-status, and no flat. (3) An error after a replay build (reading findings or parts) ends the worker and the whole
-replay. (4) `--capture` without DIR exits 3 (SKIPPED) instead of an argument error; `--case` without `--capture`
-is ignored. (5) `hygiene.furniture`'s docstring says `furniture_changes` compares it; that gate reads the slots
-and ignores `shows`.
-
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
