@@ -3112,6 +3112,31 @@ def test_a_DELETE_reports_what_the_paragraph_TOOK_WITH_IT(tmp_path):
     assert entry["lost_fields"]["anchors"] == ["Smith2020txt"]
 
 
+def test_a_DELETE_beside_an_EDITED_neighbour_names_the_deleted_one(tmp_path):
+    """Month_of_birth R38: one paragraph deleted, one word changed in the
+    next. Paired by position, the leftover at the block's end was the
+    KEPT paragraph — reported DELETED with its links LOST, and the deleted
+    one reported rewritten into it."""
+    kept = ('<w:p><w:r><w:t xml:space="preserve">Children born just after '
+            "1 January receive higher marks by 0.174 marks, as </w:t></w:r>"
+            '<w:hyperlink w:anchor="Table2"><w:r><w:t>Table 2</w:t></w:r>'
+            "</w:hyperlink><w:r><w:t> shows.</w:t></w:r></w:p>")
+    gone = para(run("The outcome throughout is the overall mark, the mean "
+                    "of the subject marks."))
+    a, b = docs(tmp_path,
+                para(run("Alpha.")) + gone + kept + para(run("Omega.")),
+                para(run("Alpha.")) + kept.replace("0.174 marks", "0.174 points")
+                + para(run("Omega.")))
+
+    report = compare(a, b)
+    (entry,) = [s for s in report["structure"] if s["type"] == "DELETE"]
+
+    assert entry["text"].startswith("The outcome throughout"), entry
+    assert entry["lost_fields"]["anchors"] == [], entry
+    (edit,) = report["text"]
+    assert edit["context"].startswith("Children born just after"), edit
+
+
 # ----------------------------------------- machinery a block really lost ---
 #
 # The "Word deleted my hyperlink field" layer, and the one whose false

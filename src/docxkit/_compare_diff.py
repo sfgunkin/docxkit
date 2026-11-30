@@ -550,6 +550,73 @@ def _heading_change(pa: Para, pb: Para) -> str:
     return f"HEADING LEVEL {pa.heading} -> {pb.heading}"
 
 
+#: Above this many candidate pairs a replace block keeps the positional
+#: pairing: the similarity table is one word-level match per pair, and a
+#: block that large is a rewrite in which no pairing reads better.
+_PAIR_CAP = 2500
+
+
+def _pair_block(left: list[Para], right: list[Para],
+                ) -> list[tuple[Para | None, Para | None]]:
+    """The pairs of a replace block, in order, with the odd ones out.
+
+    An EQUAL-length block pairs positionally, as it always has. An
+    unequal one still makes as many pairs as its shorter side has
+    paragraphs, and leaves the same number over — only WHICH paragraphs
+    are left over is chosen, by the order-keeping pairing with the
+    largest total word-level match. Positional pairing left over
+    whatever stood at the block's END: Month_of_birth R38 deleted one
+    paragraph and changed a word in the next, and `compare` named the
+    KEPT paragraph DELETED, with its links "lost", while the deleted one
+    was reported rewritten into it (BACKLOG S2 2026-11-29).
+
+    The count is held on purpose. Free to leave any paragraph unpaired,
+    one strong match across a block unpaired the rest of it, and 21 of
+    40 sampled version pairs reported rewrites as deletions and
+    insertions (`tools/pair_oracle.py`, 2026-11-30).
+    """
+    n, m = len(left), len(right)
+    if n == m or n * m > _PAIR_CAP:
+        return [(left[k] if k < n else None, right[k] if k < m else None)
+                for k in range(max(n, m))]
+    words_a = [_norm_glyph(p.text).split() for p in left]
+    words_b = [_norm_glyph(p.text).split() for p in right]
+    sim = [[SequenceMatcher(None, wa, wb, autojunk=False).ratio()
+            for wb in words_b] for wa in words_a]
+    # best[i][j]: the largest total over left[i:], right[j:], every
+    # paragraph of the shorter remainder paired. Only the LONGER side may
+    # skip, and only while it stays at least as long as the other.
+    neg = float("-inf")
+    best = [[neg] * (m + 1) for _ in range(n + 1)]
+    best[n][m] = 0.0
+    for i in range(n, -1, -1):
+        for j in range(m, -1, -1):
+            if i == n and j == m:
+                continue
+            cands = []
+            if i < n and j < m:
+                cands.append(sim[i][j] + best[i + 1][j + 1])
+            if i < n and n - i > m - j:
+                cands.append(best[i + 1][j])
+            if j < m and m - j > n - i:
+                cands.append(best[i][j + 1])
+            best[i][j] = max(cands, default=neg)
+    pairs: list[tuple[Para | None, Para | None]] = []
+    i = j = 0
+    while i < n or j < m:
+        if (i < n and j < m
+                and best[i][j] == sim[i][j] + best[i + 1][j + 1]):
+            pairs.append((left[i], right[j]))
+            i, j = i + 1, j + 1
+        elif i < n and n - i > m - j and best[i][j] == best[i + 1][j]:
+            pairs.append((left[i], None))
+            i += 1
+        else:
+            pairs.append((None, right[j]))
+            j += 1
+    return pairs
+
+
 class _Alignment:
     """One pair of parts, being aligned paragraph by paragraph.
 
@@ -630,14 +697,14 @@ class _Alignment:
                      pa)
 
     def replaced(self, left: list[Para], right: list[Para]) -> None:
-        """A replace run: pair positionally, word-diff EVERY paragraph.
+        """A replace run: pair (:func:`_pair_block`), word-diff EVERY pair.
 
         Never truncated and never summarised — a block reported as
         changed that listed only its first difference is the "para 9-11"
         class of misses this layer exists to prevent.
 
         The FIELD question is asked of the BLOCK, not of the pairs. The
-        pairing here is positional, so a block of unequal length — one
+        pairing was positional when this was written, so a block of unequal length — one
         inserted heading in front of four rewritten paragraphs — pairs
         every paragraph after the insertion against its NEIGHBOUR, and
         the machinery then reads as lost while it sits one paragraph
@@ -654,9 +721,7 @@ class _Alignment:
                 part_short=self.footnote_short):
             pending[id(holder)].append(note)
             holders[id(holder)] = holder
-        for off in range(max(len(left), len(right))):
-            pa = left[off] if off < len(left) else None
-            pb = right[off] if off < len(right) else None
+        for pa, pb in _pair_block(left, right):
             if pa is None:
                 if pb is not None:
                     self.inserted.append(pb)
