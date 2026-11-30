@@ -122,6 +122,7 @@ docxkit.crossrefs	audit
 docxkit.crossrefs	find_captions
 docxkit.crossrefs	link
 docxkit.crossrefs	link_more
+docxkit.crossrefs	link_notes
 docxkit.edit	_links_to
 docxkit.edit	_locate
 docxkit.edit	_plain_runs
