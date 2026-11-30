@@ -704,8 +704,9 @@ class _Alignment:
         class of misses this layer exists to prevent.
 
         The FIELD question is asked of the BLOCK, not of the pairs. The
-        pairing was positional when this was written, so a block of unequal length — one
-        inserted heading in front of four rewritten paragraphs — pairs
+        pairing was positional when this was written, so a block of
+        unequal length — one inserted heading in front of four rewritten
+        paragraphs — pairs
         every paragraph after the insertion against its NEIGHBOUR, and
         the machinery then reads as lost while it sits one paragraph
         down. That is what put four present targets on the FIELD layer

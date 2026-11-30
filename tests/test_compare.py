@@ -3125,7 +3125,8 @@ def test_a_DELETE_beside_an_EDITED_neighbour_names_the_deleted_one(tmp_path):
                     "of the subject marks."))
     a, b = docs(tmp_path,
                 para(run("Alpha.")) + gone + kept + para(run("Omega.")),
-                para(run("Alpha.")) + kept.replace("0.174 marks", "0.174 points")
+                para(run("Alpha."))
+                + kept.replace("0.174 marks", "0.174 points")
                 + para(run("Omega.")))
 
     report = compare(a, b)

@@ -1030,8 +1030,8 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     """The ``--accept-loss`` value to print for `loss`, quoted for a shell.
 
     A prefix is enough, so it stops before the first quote character:
-    "footnote:A pupil’s …" printed whole ends a PowerShell string at the
-    curly apostrophe (Month_of_birth R41). The shortened prefix is used
+    "footnote:A pupil" + U+2019 + "s …" printed whole ends a PowerShell
+    string at the curly apostrophe (Month_of_birth R41). The shortened prefix is used
     only while it names `loss` alone among `among`; otherwise the full
     key is printed as before, and the reader quotes it.
     """
