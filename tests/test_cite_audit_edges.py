@@ -555,6 +555,22 @@ def test_a_marker_HOISTED_above_the_first_entry_is_inside_the_list():
     assert found == [("REF WITHOUT CITE", "ref_adams")]
 
 
+def test_a_body_level_anchor_BELOW_the_last_entry_is_not_in_the_list():
+    """Month_of_birth R37: the list ends on a page-break paragraph, and the
+    appendix's `appendix` and `Figure1` anchors stand body-level after it,
+    in the gap that belongs to the paragraph BELOW. Sliced to the stop
+    line's start they read as entries — REF WITHOUT CITE: 'appendix' in
+    every audit since R24, so the paper's link gate could never pass."""
+    page_break = P('<w:r><w:br w:type="page"/></w:r>')
+    after = (page_break + _mark("Figure1", 50) + _mark("appendix", 51)
+             + P(R("Appendix A. Tables and figures")))
+
+    findings, stats = _audit(_parts(_linked_paper(after)))
+
+    assert [(f.kind, f.subject) for f in findings] == []
+    assert stats["ref_bookmarks"] == 3
+
+
 def test_with_NO_reference_list_every_candidate_is_still_judged():
     """No list, no place to judge against: dropping every candidate would
     empty the audit in silence."""

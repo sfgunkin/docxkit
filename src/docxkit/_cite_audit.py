@@ -223,7 +223,15 @@ def _outside_the_list(marks: dict[str, int], doc: str,
     if bounds is None:
         return set()
     start, end = bounds
-    stop_at = paras[end].start() if end < len(paras) else len(doc)
+    # The slice ends at the LAST ENTRY's end, not at the stop line's
+    # start. A hoisted marker lands in the gap ABOVE its own paragraph,
+    # so the gap below the last entry belongs to what comes next: in
+    # Month_of_birth the list ends on a page-break paragraph and the
+    # appendix's `appendix` anchor stands body-level after it, which read
+    # as an entry — REF WITHOUT CITE in every audit since R24, and the
+    # paper's link gate could never pass (BACKLOG S4 2026-11-29).
+    last = end - 1
+    stop_at = paras[last].end() if last > start else paras[start].end()
     inside = set(_BOOKMARK_NAME_RE.findall(doc[paras[start].end():stop_at]))
     return {n for n in marks.keys() - inside if not _KEY_SHAPE_RE.match(n)}
 
