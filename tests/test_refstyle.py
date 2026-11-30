@@ -1707,6 +1707,33 @@ def test_convert_leaves_a_DOI_and_a_YEAR_RANGE_alone():
     assert [f.code for f in fixes] == ["en-dash"]
 
 
+@pytest.mark.parametrize("quote", ["“{}”", '"{}"'])
+def test_a_year_range_in_a_quoted_TITLE_keeps_its_digits(quote):
+    """Month_of_birth R37: "…Children Born in 1937–62." is the article's
+    published title, and `--fix` wrote "1937–1962". Only the page range
+    in the locator is a range to write out in full; the title's dash is
+    still typography, its digits are not."""
+    title = quote.format("Effects in Children Born in 1937-62.")
+    out, fixes = convert_text(
+        f"Meitern, R., and P. Hõrak. (2026). {title} "
+        "Journal, 3(1): 12-9.")
+
+    assert "Born in 1937–62." in out, out
+    assert "1937–1962" not in out, out
+    assert "12–19." in out, out
+    assert [f.code for f in fixes] == ["en-dash", "en-dash"]
+
+
+def test_the_SAME_digits_in_title_and_pages_each_get_their_own_fix():
+    """The fixes are applied first-occurrence; a page range whose digits
+    also stand in the title must not hand its expansion to the title."""
+    out, _ = convert_text(
+        'Smith, J. (2020). "Infants Aged 12-9 Weeks." Journal, 3(1): 12-9.')
+
+    assert '"Infants Aged 12–9 Weeks."' in out, out
+    assert out.endswith("12–19."), out
+
+
 def test_a_range_whose_SECOND_number_is_longer_only_gets_its_dash_fixed():
     """Expansion carries the first number's leading digits onto the
     second, which is nonsense when the second is already longer — an

@@ -388,6 +388,28 @@ def _alnum(text: str) -> str:
     return "".join(c for c in text if c.isalnum()).casefold()
 
 
+#: A quoted title: curly “…” or straight "…". Its closing quote may be
+#: missing at the end of a damaged entry, and then nothing is skipped —
+#: an unclosed quote is not evidence of where the title ends.
+_QUOTED_RE = re.compile(r"“[^”]*”|\"[^\"]*\"")
+
+
+def _tokens(text: str, start: int = 0) -> Iterator[tuple[int, str, bool]]:
+    """The whitespace tokens of `text` from `start` — offset, token, and
+    whether it sits inside a quoted title.
+
+    A title is the published title, and "Children Born in 1937–62" is not
+    an abbreviated page range: `--fix` wrote it as "1937–1962" and
+    changed the article's name (Month_of_birth R37, BACKLOG S2
+    2026-11-29). Its DASH is still typography — "A history, 1875-1912"
+    takes the en-dash like any range — but its DIGITS are the author's.
+    """
+    quoted = [q.span() for q in _QUOTED_RE.finditer(text, start)]
+    for t in re.finditer(r"\S+", text[start:]):
+        at = start + t.start()
+        yield at, t.group(0), any(s <= at < e for s, e in quoted)
+
+
 def _skip_token(token: str) -> bool:
     """A DOI, a URL or an ISBN keeps its hyphens."""
     low = token.lower()
@@ -432,13 +454,22 @@ def convert_entry(text: str, style: Style = HOUSE) -> list[Fix]:
         # a page range further down the entry.
         lead = text[max(0, at - 8):at]
         fixes.append(Fix("year-parens", lead + m.group(0), lead + want))
-    for token in text[at:].split():
+    for pos, token, in_title in _tokens(text, at):
         if _skip_token(token):
             continue
         if (r := _RANGE_RE.search(token)) is not None:
-            fixed = _expanded(r.group(1), r.group(2))
+            fixed = (f"{r.group(1)}–{r.group(2)}" if in_title
+                     else _expanded(r.group(1), r.group(2)))
             if fixed != r.group(0):
-                fixes.append(Fix("en-dash", r.group(0), fixed))
+                # Widened left until it occurs ONCE: the fix is applied
+                # with a first-occurrence replace, and the same digits in
+                # the title ("…in 12-9 Weeks." … ": 12-9.") would take the
+                # page range's expansion.
+                lo, hi = pos + r.start(), pos + r.end()
+                while lo > 0 and text.count(text[lo:hi]) > 1:
+                    lo -= 1
+                fixes.append(Fix("en-dash", text[lo:hi],
+                                 text[lo:pos + r.start()] + fixed))
     if style.journal_comma:
         # The fragment STARTS at the space after the journal, not on the
         # journal's last word: `replace_in_para` writes the new text into
@@ -554,10 +585,14 @@ def convert_text(text: str, style: Style = HOUSE) -> tuple[str, list[Fix]]:
     before = _alnum(text.replace("&", "and"))
     after = _alnum(out.replace("&", "and"))
     if before != after:  # an expanded page range may account for it
+        # Replayed on the TEXT, where each fix's `old` is unique, not on
+        # the letters-and-digits form: ": 12-9" is "129" there, and the
+        # first "129" may be the title's "12-9", which kept its digits.
+        expanded = text
         for fix in applied:
             if fix.code == "en-dash":
-                before = _alnum(
-                    before.replace(_alnum(fix.old), _alnum(fix.new), 1))
+                expanded = expanded.replace(fix.old, fix.new, 1)
+        before = _alnum(expanded.replace("&", "and"))
     if before != after:
         raise ConversionRefused(
             f"converting this entry would change what it SAYS, not just "
