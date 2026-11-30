@@ -16,7 +16,7 @@ from ..hygiene import restore_math_glyphs
 from . import _ledger, _timing
 from ._common import word_only_what
 from ._config import Paper
-from ._losses import Loss, _names, _unmet, losses
+from ._losses import Loss, _flag_value, _names, _unmet, losses
 from ._state import State, state
 from ._verdict import Verdict, _proposal, deleted_by_batch, log_batch, verdict
 
@@ -202,7 +202,7 @@ def baseline(paper: Paper, *, force: bool = False,
             # hatch then rejected the words it had just shown.
             listed = "\n  - ".join(
                 f"{loss}{' [words survive]' if loss.words else ''}"
-                f"\n      --accept-loss {loss.key[:60]!r}"
+                f"\n      --accept-loss {_flag_value(loss, found)}"
                 for loss in unacknowledged)
             # Only claim the collapse where the words are actually still
             # there. Asserting it over a passage the author deleted told

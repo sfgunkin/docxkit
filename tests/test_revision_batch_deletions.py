@@ -163,6 +163,30 @@ def test_the_batch_s_own_note_deletions_do_not_block_the_baseline(tmp_path):
         paper.working)
 
 
+def test_a_minus_Word_FLATTENED_in_a_kept_note_does_not_unexcuse_the_cuts(
+        tmp_path):
+    """Month_of_birth R41: one kept note's equation came back with U+2212
+    as a hyphen. The accepted view and the hand-back then differed by
+    that glyph, so every note the batch cut was reported LOST — though
+    the glyph is Word's downgrade, reported as its own loss."""
+    from docxkit.revision._losses import losses
+    from docxkit.revision._verdict import deleted_by_batch
+
+    notes = {**NOTES, 1: "Note 1 sets K(x) = 1−|x|/h and nothing else."}
+    paper = _round(tmp_path, notes=notes)
+    parts = _accept_all(paper)
+    parts["word/footnotes.xml"] = parts["word/footnotes.xml"].replace(
+        "1−|x|".encode(), b"1-|x|")
+    write(paper.working, parts)
+    work, prev = package.read_parts(paper.working), package.read_parts(
+        paper.prev)
+
+    deleted, _still = deleted_by_batch(paper, work, prev, losses(work, prev))
+
+    assert sorted(loss.what for loss in deleted) == sorted(
+        notes[k] for k in (2, 4, 6))
+
+
 def test_a_note_WORD_ate_beside_them_still_refuses(tmp_path):
     """One note the batch did not touch is gone too. The kind is no
     longer the proposal accepted in full, so nothing of it is excused:

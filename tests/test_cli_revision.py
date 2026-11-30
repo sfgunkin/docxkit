@@ -571,6 +571,61 @@ def test_accept_loss_still_takes_ONE_comma_separated_list(monkeypatch,
     assert project.prev.read_bytes() == project.working.read_bytes()
 
 
+def _cut_one_note(project, text: str) -> None:
+    """A truth with two notes, and a hand-back with the second gone."""
+    def notes(*texts: str) -> str:
+        body = "".join(f'<w:footnote w:id="{k}">{para(run(t))}</w:footnote>'
+                       for k, t in enumerate(texts, 2))
+        return FOOTNOTES.format(body="").replace(
+            '<w:footnote w:id="2"></w:footnote>', body)
+
+    def ref(k: int) -> str:
+        return f'<w:r><w:footnoteReference w:id="{k}"/></w:r>'
+
+    write(project.prev, make_parts(
+        para(run("One."), ref(2)) + para(run("Two."), ref(3)),
+        footnotes=notes("The kept note.", text)))
+    write(project.working, make_parts(
+        para(run("One."), ref(2)) + para(run("Two.")),
+        footnotes=notes("The kept note.")))
+
+
+def test_accept_loss_keeps_a_note_text_s_COMMAS_in_one_token(monkeypatch,
+                                                             project):
+    """Month_of_birth R41: "Of these, 771 …" was split at its comma, and
+    baseline refused "771 are observed in Syrdarya" as never lost."""
+    _cut_one_note(project, "Of these, 771 are observed in Syrdarya and "
+                           "outside it, and 2,504 only outside it.")
+
+    code, _ = run_cli(monkeypatch, "revision", "baseline", "--accept-loss",
+                      "footnote:Of these, 771 are observed in Syrdarya and "
+                      "outside it, and 2,504", "--paper", str(project.root))
+
+    assert code == 0
+    assert project.prev.read_bytes() == project.working.read_bytes()
+
+
+def test_the_suggested_flag_stops_before_a_CURLY_APOSTROPHE(monkeypatch,
+                                                            project, capsys):
+    """Month_of_birth R41: the refusal printed 'footnote:A pupil’s …', and
+    PowerShell ends a single-quoted string at the curly apostrophe. The
+    prefix before it is printed instead, and it works."""
+    from docxkit.errors import HandbackLoss
+
+    _cut_one_note(project, "A pupil’s school-entry cohort is the year "
+                           "the pupil started grade 1.")
+    code, _ = run_cli(monkeypatch, "revision", "baseline",
+                      "--paper", str(project.root))
+    printed = capsys.readouterr()
+    assert code == HandbackLoss.exit_code
+    assert "--accept-loss 'footnote:A pupil'" in printed.out + printed.err
+
+    code, _ = run_cli(monkeypatch, "revision", "baseline", "--accept-loss",
+                      "footnote:A pupil", "--paper", str(project.root))
+
+    assert code == 0
+
+
 def test_ingest_flags_a_style_edit_and_the_parts_that_moved(monkeypatch,
                                                             project,
                                                             capsys):

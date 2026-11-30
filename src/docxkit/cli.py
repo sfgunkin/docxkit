@@ -2427,6 +2427,23 @@ def cmd_revision_redlines(args: argparse.Namespace) -> int:
     return 0
 
 
+#: A comma that SEPARATES list items: not one followed by a space, which
+#: is prose ("Of these, 771 …"), and not one between digits ("2,504").
+_LIST_COMMA_RE = re.compile(r"(?<!\d),(?!\s)|,(?![\s\d])")
+
+
+def _loss_tokens(chunk: str) -> list[str]:
+    """The tokens of one ``--accept-loss`` value.
+
+    A note is named by its text, and a note's text has commas in it. Split
+    on every comma, "footnote:Of these, 771 are observed …" became two
+    tokens, and baseline refused the second as a loss that never happened
+    (Month_of_birth R41, BACKLOG S4 2026-11-29). Anchors and keys hold no
+    spaces, so the documented ``A,B`` list still splits.
+    """
+    return [t.strip() for t in _LIST_COMMA_RE.split(chunk) if t.strip()]
+
+
 def cmd_revision_baseline(args: argparse.Namespace) -> int:
     """The author accepted: record the manuscript as the new truth."""
     from .revision import baseline
@@ -2434,9 +2451,8 @@ def cmd_revision_baseline(args: argparse.Namespace) -> int:
     # Both forms, and mixtures of them: one flag per loss (what the
     # refusal prints, one line each) and one comma-separated list (what
     # the help has always documented).
-    accepted = tuple(t.strip()
-                     for chunk in (args.accept_loss or [])
-                     for t in chunk.split(",") if t.strip())
+    accepted = tuple(t for chunk in (args.accept_loss or [])
+                     for t in _loss_tokens(chunk))
     report = baseline(paper, force=args.force, accept_loss=accepted,
                       repair_math=args.repair_math, note=args.note,
                       log=not args.no_log)

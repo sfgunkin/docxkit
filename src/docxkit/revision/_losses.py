@@ -599,7 +599,13 @@ def _structure(parts: Parts, kind: str) -> Counter[str | tuple[str, str]]:
     found: Counter[str | tuple[str, str]] = Counter()
     if kind in ("footnote", "endnote"):
         part = FOOTNOTES if kind == "footnote" else ENDNOTES
-        found.update(f.text for f in _notes(parts, part, kind))
+        # Read through Word's glyph downgrades. One note's equation came
+        # back with U+2212 as a hyphen (Month_of_birth R41), which made
+        # the accepted view and the hand-back unequal, and so every note
+        # the batch cut a LOSS — while the flattened glyph was already
+        # reported as its own `glyph` loss. The downgrade is that loss,
+        # not a note that came or went.
+        found.update(_downgraded(f.text) for f in _notes(parts, part, kind))
     elif kind == "bookmark":
         found.update(_bookmarks(parts))
     else:
@@ -1013,6 +1019,31 @@ def _unmet(accepted: tuple[str, ...], found: list[Loss]) -> list[str]:
     """
     return [token for token in accepted
             if not any(_names(token, loss) for loss in found)]
+
+
+#: Characters that end a single-quoted shell string: PowerShell takes the
+#: curly single quotes as quotes too.
+_QUOTE_CHARS = "'‘’‚‛"
+
+
+def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
+    """The ``--accept-loss`` value to print for `loss`, quoted for a shell.
+
+    A prefix is enough, so it stops before the first quote character:
+    "footnote:A pupil’s …" printed whole ends a PowerShell string at the
+    curly apostrophe (Month_of_birth R41). The shortened prefix is used
+    only while it names `loss` alone among `among`; otherwise the full
+    key is printed as before, and the reader quotes it.
+    """
+    key = loss.key[:60]
+    cut = next((i for i, c in enumerate(key) if c in _QUOTE_CHARS), len(key))
+    if cut == len(key):
+        return f"'{key}'"
+    short = key[:cut].rstrip()
+    others = [x for x in among if x is not loss and _names(short, x)]
+    if short and _names(short, loss) and not others:
+        return f"'{short}'"
+    return repr(key)
 
 
 def _names(token: str, loss: Loss) -> bool:
