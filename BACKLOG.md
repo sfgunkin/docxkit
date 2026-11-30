@@ -1020,6 +1020,73 @@ write. R37 had to use its own pass with an allow-list (`revision/scripts/applied
 reference-shaped paragraph. Or count a bookmark as a reference only if the paragraph it opens parses as an entry
 (`parse_reference`).
 
+### S2 `compare` names the wrong paragraph DELETED, with false LOST FIELDS, when a deletion sits next to an edited paragraph
+<!-- status: open -->
+
+Found 2026-11-29 on Month_of_birth (R38 build gate).
+
+**Measured.** Two copies of the same truth (`revision/build/prev.docx`). Copy 1 deletes ONE paragraph ("The outcome
+throughout is the overall mark…", no links, no bookmarks). `docxkit compare prev copy1` is right: `[DELETE] The outcome
+throughout…`, 1 location. Copy 2 makes the same deletion and also changes one word in the NEXT paragraph ("0.174
+marks" → "0.174 points"). `docxkit compare prev copy2` reports `[DELETE] Children born just after 1 January receive
+higher marks…  LOST FIELDS: {'anchors': ['Table2', …]}`. That is the paragraph that was KEPT and changed by one word.
+The TEXT layer then shows "The outcome throughout…" rewritten into it. The deleted paragraph is never named, and
+link targets that are all still present (the build's own count gate: unchanged) are reported as lost. On the real R38
+edit (one deletion inside a run of edited paragraphs in Section 7) the same thing named "The change is similar across
+cutoffs…" as DELETED, with Figure1 and Table3 LOST.
+
+**Diagnosis.** `_compare_diff.py` `replaced()` pairs a replace block positionally: old ¶k goes against new ¶k, and the
+old paragraph left over at the end becomes the DELETE. Its `lost_fields` are computed for that paragraph alone,
+although the docstring's own rule is that a field's survival is a property of the BLOCK.
+
+**Suggested fix.** Inside a replace block of unequal length, pair by similarity (the `SequenceMatcher` ratio that
+`_compare_read` already uses at :1032), not by position. Report as DELETE the old paragraph that has no counterpart,
+and take LOST FIELDS from the block. Pin it with the two copies above, built synthetically: one deletion plus a
+one-word edit to its neighbour must report the deleted paragraph and no lost field.
+
+**Workaround in use.** None is needed for the redline, which Word's Compare builds. R38's build script counts
+bookmarks and link targets itself, and the false DELETE is set aside in `notes/r38_consistency.md`.
+
+### S4 `revision baseline` calls a footnote the promoted batch DELETED a loss, and `--accept-loss` splits a note text on its comma
+<!-- status: open -->
+
+Found 2026-11-29 on Month_of_birth (R41, footnotes 21 -> 15 by tracked changes, accepted in full in Word).
+
+**Measured.** The batch deleted six footnotes and rebuilt three. `revision validate` passed, and so did the protocol's
+`final` gate (15 footnotes as built, every link and bookmark kept). `revision ingest` and `revision baseline` still
+list six footnotes as LOST (each old text, as `footnote '…'`) and refuse until each is named with `--accept-loss`.
+For a link the same batch path prints "deleted by the batch: link …" (R39, `Lokshin2012`), but it still has to be named.
+The batch is stamped on the paper, so the tool can tell a deletion the author accepted from one Word made.
+Naming the six took three tries:
+- the suggested `--accept-loss 'footnote:A pupil’s …'` breaks in PowerShell, because the curly apostrophe ends a
+  single-quoted string;
+- a note text that holds a comma ("Of these, 771 …") is split as a comma-separated list, and the baseline then refuses
+  "771 are observed in Syrdarya", which was never lost.
+
+**Suggested fix.** In ingest and baseline, put a footnote whose deletion is in the promoted batch's own `w:del` under
+"deleted by the batch", and do not refuse on it once the batch is accepted. Suggest `--accept-loss` values without
+commas or curly quotes (the prefix up to the first one), or accept the flag once per value without splitting it.
+
+### S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers
+<!-- status: open -->
+
+Found 2026-11-29 on Month_of_birth (R42, an outside review: §2 condensed, Table 7 moved to the appendix as Table A4,
+Table A4/A5 -> A5/A6, Table 8 -> 7; clean edit gated, audits clean).
+
+**Measured.** Ship with moves: refused. Compare dropped the label text of two renumbered captions, so reject-all and
+accept-all could not reproduce either side:
+- an element-less caption "Table A4. Validity …" became "Validity …" in the rejected view;
+- the field-form caption label "Table 8" (a HYPERLINK field to Table8txt, renamed 7 by `renumber.remap_parts`) became
+  bare text in the accepted view.
+
+Ship with `--no-moves`: 831 revisions, and reject-all lost 12 first-mention bookmarks (Bassok2013txt, …, Table7txt).
+Their paragraphs were deleted and `citations.link_all` rebuilt them at the new first mentions, and the rejected view
+has neither copy. The paper had to fall back to adopting the clean edit, with a gate-less reading redline.
+
+**Suggested fix.** In `tracked.build`, carry a renumbered caption's label the way the math glyphs are restored: pair
+captions by their bookmark, not by text. And when a `<key>txt` marker exists only on inserted text, re-set it on the
+deleted copy for the rejected view, as is already done for Cavallo2026txt-style "deleted and inserted again".
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
