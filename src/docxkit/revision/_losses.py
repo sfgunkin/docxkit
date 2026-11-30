@@ -1023,7 +1023,7 @@ def _unmet(accepted: tuple[str, ...], found: list[Loss]) -> list[str]:
 
 #: Characters that end a single-quoted shell string: PowerShell takes the
 #: curly single quotes as quotes too.
-_QUOTE_CHARS = "'‘’‚‛"
+_QUOTE_CHARS = "'\u2018\u2019\u201a\u201b"
 
 
 def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
@@ -1031,9 +1031,9 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
 
     A prefix is enough, so it stops before the first quote character:
     "footnote:A pupil" + U+2019 + "s …" printed whole ends a PowerShell
-    string at the curly apostrophe (Month_of_birth R41). The shortened prefix is used
-    only while it names `loss` alone among `among`; otherwise the full
-    key is printed as before, and the reader quotes it.
+    string at the curly apostrophe (Month_of_birth R41). The shortened
+    prefix is used only while it names `loss` alone among `among`;
+    otherwise the full key is printed as before, and the reader quotes it.
     """
     key = loss.key[:60]
     cut = next((i for i, c in enumerate(key) if c in _QUOTE_CHARS), len(key))
