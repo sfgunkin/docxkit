@@ -14,6 +14,102 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 `compare` names the wrong paragraph DELETED, with false LOST FIELDS, when a deletion sits next to an edited paragraph~~ — FIXED 30.11, `8b5dd3c`
+
+<!-- status: fixed -->
+
+Found 2026-11-29 on Month_of_birth (R38 build gate).
+
+**Measured.** Two copies of the same truth (`revision/build/prev.docx`). Copy 1 deletes ONE paragraph ("The outcome
+throughout is the overall mark…", no links, no bookmarks). `docxkit compare prev copy1` is right: `[DELETE] The outcome
+throughout…`, 1 location. Copy 2 makes the same deletion and also changes one word in the NEXT paragraph ("0.174
+marks" → "0.174 points"). `docxkit compare prev copy2` reports `[DELETE] Children born just after 1 January receive
+higher marks…  LOST FIELDS: {'anchors': ['Table2', …]}`. That is the paragraph that was KEPT and changed by one word.
+The TEXT layer then shows "The outcome throughout…" rewritten into it. The deleted paragraph is never named, and
+link targets that are all still present (the build's own count gate: unchanged) are reported as lost. On the real R38
+edit (one deletion inside a run of edited paragraphs in Section 7) the same thing named "The change is similar across
+cutoffs…" as DELETED, with Figure1 and Table3 LOST.
+
+**Diagnosis.** `_compare_diff.py` `replaced()` pairs a replace block positionally: old ¶k goes against new ¶k, and the
+old paragraph left over at the end becomes the DELETE. Its `lost_fields` are computed for that paragraph alone,
+although the docstring's own rule is that a field's survival is a property of the BLOCK.
+
+**Suggested fix.** Inside a replace block of unequal length, pair by similarity (the `SequenceMatcher` ratio that
+`_compare_read` already uses at :1032), not by position. Report as DELETE the old paragraph that has no counterpart,
+and take LOST FIELDS from the block. Pin it with the two copies above, built synthetically: one deletion plus a
+one-word edit to its neighbour must report the deleted paragraph and no lost field.
+
+**Workaround in use.** None is needed for the redline, which Word's Compare builds. R38's build script counts
+bookmarks and link targets itself, and the false DELETE is set aside in `notes/r38_consistency.md`.
+
+**Fixed 2026-11-30, `8b5dd3c`.** `_compare_diff._pair_block`: an unequal replace block still makes min(n, m) pairs and
+leaves the same number over, but WHICH paragraphs are left over is now chosen by the order-keeping pairing with the largest
+total word-level `SequenceMatcher` ratio. Equal-length blocks, and blocks over 2,500 candidate pairs, stay positional. The
+count is held deliberately: a first version free to leave any paragraph unpaired turned rewrites into DELETE+INSERT in 21 of
+40 sampled version pairs. Held, `tools/pair_oracle.py --base HEAD` over the same 40 pairs gives text +161/-161 and
+structure +98/-102, i.e. the same entries re-attributed. Read by eye: the blog pair now names the new caption and sources lines
+as the INSERTs, where positional pairing had named rewritten paragraphs. LOST FIELDS needed no change: once the right
+paragraph is the DELETE, its own links are the right answer. Pinned by
+`test_a_DELETE_beside_an_EDITED_neighbour_names_the_deleted_one` (the R38 shape), which fails without the fix.
+
+### ~~S4 `citations` reports a structural bookmark after the reference list as REF WITHOUT CITE, so no link gate can pass~~ — FIXED 30.11, `ecd3dad`
+
+<!-- status: fixed -->
+
+Found 2026-11-29 on Month_of_birth (R37 link pass). It has stood in every audit of that paper since R24.
+
+**Measured.** The reference list ends with a page-break paragraph. After it, at body level, stand
+`<w:bookmarkStart w:name="Figure1"/>` and `<w:bookmarkStart w:name="appendix"/>`. The second is the target of the
+paper's internal links to the appendix, and it is not a reference. `docxkit citations PAPER --later-mentions` still
+reports "REF WITHOUT CITE: 'appendix' (body) in references and nothing points at it — no in-text hyperlink and no
+'appendixtxt' marker", and exits 1. The paper's `link_citations.py` gates `--write` on that exit code, so it can never
+write. R37 had to use its own pass with an allow-list (`revision/scripts/applied/r37_links.py`).
+
+**Suggested fix.** End the reference region at the page break, or at the first bookmark that is not followed by a
+reference-shaped paragraph. Or count a bookmark as a reference only if the paragraph it opens parses as an entry
+(`parse_reference`).
+
+**Fixed 2026-11-30, `ecd3dad`.** `_outside_the_list` sliced the reference region up to the stop paragraph's start, so the
+body-level gap BELOW the last entry counted as part of the list. A hoisted marker lands in the gap ABOVE its own paragraph,
+so that gap belongs to whatever follows. The slice now ends at the last entry paragraph's end. On a copy of `mb6.docx`:
+`citations --later-mentions` went from "REF WITHOUT CITE: 'appendix'" (exit 1) to ALL CHECKS PASSED (exit 0), and the
+body-level `Figure1` stopped counting as an entry as well (71 → 69 reference bookmarks). Corpus, `tools/sweep.py --findings`
+over 1,983 manuscripts, 5d87812 → ecd3dad: **174 gone, 0 new**, every one an exhibit-shaped name (108 REF WITHOUT CITE
+`appendix`, 35 REF WITHOUT BACKLINK `Fig8`, 17 ORPHAN REF `Figure1`, 14 NO BACK-LINK `Figure1txt`). Pinned by
+`test_a_body_level_anchor_BELOW_the_last_entry_is_not_in_the_list`, which fails without the fix. An author-year name in that
+gap is still judged, as before. The paper's `revision/scripts/applied/r37_links.py` is an applied record and stays; its
+`link_citations.py` gate can now pass.
+
+### ~~S2 `refstyle --fix` rewrites a year range inside a quoted TITLE as if it were a page range~~ — FIXED 30.11, `985596d`
+
+<!-- status: fixed -->
+
+Found 2026-11-29 on Month_of_birth (R37, the reference list put into house style).
+
+**Measured.** The entry was "Meitern, R., Valge, M., Lauringson, V., and P. Hõrak. (2026). “Reverse Relative Age
+Effects in Growth and Educational Attainment in Estonian Children Born in 1937–62.” Working Paper, SSRN. https://…".
+`docxkit refstyle PAPER --fix` reported `¶144: en-dash` and wrote "Born in 1937–1962.”". That changes the article's
+published title. `refstyle.py:435` runs the range check (`_RANGE_RE` → `_expanded`) over every token after the year,
+and the title, which sits between the curly quotes, is among those tokens. The audit (without `--fix`) reports the same
+token as an `en-dash` finding, so the audit is wrong here too.
+
+**Suggested fix.** Skip the quoted title (“…” or "…") when scanning for ranges, and perhaps the italic title of a book
+or report as well. Page ranges sit in the locator after the outlet. Pin it with a test entry whose title holds "1937–62"
+and whose pages hold "12-9": only the pages should change.
+
+**Workaround in use.** `Month_of_birth_and_school_outcomes/revision/scripts/r37_references.py` puts the title back
+after `--fix` and asserts that it was the only such change.
+
+**Fixed 2026-11-30, `985596d`.** `convert_entry` now knows which tokens sit inside a quoted title (“…” or "…"). There a
+range keeps its digits and only its dash is fixed: "1937-62" becomes "1937–62", never "1937–1962". The existing rule that a
+title's hyphen takes the en-dash (`test_convert_leaves_a_DOI_and_a_YEAR_RANGE_alone`, "1875-1912") is kept. Each en-dash
+fix's `old` is widened left until it occurs once, and the invariant replays the fixes on the TEXT, not on the letters-and-
+digits form, so the same digits in title and pages ("12-9 Weeks" … ": 12-9") each get their own fix. Pinned by
+`test_a_year_range_in_a_quoted_TITLE_keeps_its_digits` (both quote forms) and
+`test_the_SAME_digits_in_title_and_pages_each_get_their_own_fix`; all three fail without the fix. The audit side
+(`check_entry`) was not changed: it flags hyphens only, so it never reported "1937–62", and the entry's claim that it did
+was about the `--fix` report line. The paper's `revision/scripts/applied/r37_references.py` is an applied record and stays.
+
 ### ~~S4 Five smaller findings from the review of `ec8534e`~~ — FIXED 28.11, `b55e4f6`
 
 <!-- status: fixed -->

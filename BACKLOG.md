@@ -985,68 +985,6 @@ XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed pa
 `RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
 paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
 
-### S2 `refstyle --fix` rewrites a year range inside a quoted TITLE as if it were a page range
-<!-- status: open -->
-
-Found 2026-11-29 on Month_of_birth (R37, the reference list put into house style).
-
-**Measured.** The entry was "Meitern, R., Valge, M., Lauringson, V., and P. Hõrak. (2026). “Reverse Relative Age
-Effects in Growth and Educational Attainment in Estonian Children Born in 1937–62.” Working Paper, SSRN. https://…".
-`docxkit refstyle PAPER --fix` reported `¶144: en-dash` and wrote "Born in 1937–1962.”". That changes the article's
-published title. `refstyle.py:435` runs the range check (`_RANGE_RE` → `_expanded`) over every token after the year,
-and the title, which sits between the curly quotes, is among those tokens. The audit (without `--fix`) reports the same
-token as an `en-dash` finding, so the audit is wrong here too.
-
-**Suggested fix.** Skip the quoted title (“…” or "…") when scanning for ranges, and perhaps the italic title of a book
-or report as well. Page ranges sit in the locator after the outlet. Pin it with a test entry whose title holds "1937–62"
-and whose pages hold "12-9": only the pages should change.
-
-**Workaround in use.** `Month_of_birth_and_school_outcomes/revision/scripts/r37_references.py` puts the title back
-after `--fix` and asserts that it was the only such change.
-
-### S4 `citations` reports a structural bookmark after the reference list as REF WITHOUT CITE, so no link gate can pass
-<!-- status: open -->
-
-Found 2026-11-29 on Month_of_birth (R37 link pass). It has stood in every audit of that paper since R24.
-
-**Measured.** The reference list ends with a page-break paragraph. After it, at body level, stand
-`<w:bookmarkStart w:name="Figure1"/>` and `<w:bookmarkStart w:name="appendix"/>`. The second is the target of the
-paper's internal links to the appendix, and it is not a reference. `docxkit citations PAPER --later-mentions` still
-reports "REF WITHOUT CITE: 'appendix' (body) in references and nothing points at it — no in-text hyperlink and no
-'appendixtxt' marker", and exits 1. The paper's `link_citations.py` gates `--write` on that exit code, so it can never
-write. R37 had to use its own pass with an allow-list (`revision/scripts/applied/r37_links.py`).
-
-**Suggested fix.** End the reference region at the page break, or at the first bookmark that is not followed by a
-reference-shaped paragraph. Or count a bookmark as a reference only if the paragraph it opens parses as an entry
-(`parse_reference`).
-
-### S2 `compare` names the wrong paragraph DELETED, with false LOST FIELDS, when a deletion sits next to an edited paragraph
-<!-- status: open -->
-
-Found 2026-11-29 on Month_of_birth (R38 build gate).
-
-**Measured.** Two copies of the same truth (`revision/build/prev.docx`). Copy 1 deletes ONE paragraph ("The outcome
-throughout is the overall mark…", no links, no bookmarks). `docxkit compare prev copy1` is right: `[DELETE] The outcome
-throughout…`, 1 location. Copy 2 makes the same deletion and also changes one word in the NEXT paragraph ("0.174
-marks" → "0.174 points"). `docxkit compare prev copy2` reports `[DELETE] Children born just after 1 January receive
-higher marks…  LOST FIELDS: {'anchors': ['Table2', …]}`. That is the paragraph that was KEPT and changed by one word.
-The TEXT layer then shows "The outcome throughout…" rewritten into it. The deleted paragraph is never named, and
-link targets that are all still present (the build's own count gate: unchanged) are reported as lost. On the real R38
-edit (one deletion inside a run of edited paragraphs in Section 7) the same thing named "The change is similar across
-cutoffs…" as DELETED, with Figure1 and Table3 LOST.
-
-**Diagnosis.** `_compare_diff.py` `replaced()` pairs a replace block positionally: old ¶k goes against new ¶k, and the
-old paragraph left over at the end becomes the DELETE. Its `lost_fields` are computed for that paragraph alone,
-although the docstring's own rule is that a field's survival is a property of the BLOCK.
-
-**Suggested fix.** Inside a replace block of unequal length, pair by similarity (the `SequenceMatcher` ratio that
-`_compare_read` already uses at :1032), not by position. Report as DELETE the old paragraph that has no counterpart,
-and take LOST FIELDS from the block. Pin it with the two copies above, built synthetically: one deletion plus a
-one-word edit to its neighbour must report the deleted paragraph and no lost field.
-
-**Workaround in use.** None is needed for the redline, which Word's Compare builds. R38's build script counts
-bookmarks and link targets itself, and the false DELETE is set aside in `notes/r38_consistency.md`.
-
 ### S4 `revision baseline` calls a footnote the promoted batch DELETED a loss, and `--accept-loss` splits a note text on its comma
 <!-- status: open -->
 
@@ -1066,6 +1004,22 @@ Naming the six took three tries:
 **Suggested fix.** In ingest and baseline, put a footnote whose deletion is in the promoted batch's own `w:del` under
 "deleted by the batch", and do not refuse on it once the batch is accepted. Suggest `--accept-loss` values without
 commas or curly quotes (the prefix up to the first one), or accept the flag once per value without splitting it.
+
+**Partly addressed, `a26ac6f` (2026-11-30).** Reproduced on R41's own three files (truth
+`build/rescue/mb5_rescue_20261129-221617-806529.docx`, batch `build/redlines/mb5_redline_20261129-221617-816906.docx`,
+hand-back `build/rescue/mb5_keep_20261129_author_R41accepted.docx`). Two causes, not one:
+1. One KEPT note's equation came back with U+2212 as a hyphen, so the accepted view and the hand-back differed and
+   `batch_deletions` excused no note at all. Notes are now compared through `MATH_DOWNGRADES`; the glyph stays its own
+   `glyph` loss. Fixed.
+2. Four of the six cuts (notes 10, 13, 16, 18) are MARK-ONLY: the reference run is deleted and no word beside it changes,
+   so the accepted and rejected readings are one string. `batch_deletions` never excuses that shape by design
+   (`test_a_cut_of_the_note_MARK_alone_is_not_proven_accepted`, reviews of 2026-10-14/24): a rejected mark-only cut
+   whose note Word then ate reads the same. Since a kind is excused only when every cut of it is shown, R41 still
+   refuses on all six. **Not changed: this is the author's call.** Lifting it would mean trusting a mark-only cut
+   when the whole kind is otherwise proven (`built_on` and `equal` both hold, as they now do on R41).
+3. `--accept-loss` no longer splits at a comma followed by a space or between digits (`"Of these, 771 …, and 2,504"` is
+   one token; `A,B` still splits), and the suggested value stops before a curly or straight single quote when that
+   prefix names the loss alone. Fixed.
 
 ### S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers
 <!-- status: open -->
