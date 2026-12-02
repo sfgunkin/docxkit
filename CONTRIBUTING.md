@@ -27,6 +27,14 @@ put a paper's vocabulary into docxkit, it is on the wrong side of the seam.
   `CompareDocuments` (`docxkit.tracked`). Hand-authored markup is fine as
   an *edit vehicle* for small in-place changes — that is what DSI does —
   but not to build a redline.
+  **Lifted by the author on 2026-12-02 for the cases Compare cannot do,
+  and only behind Word's own reading:** a round LAYERED on a co-author's
+  pending revisions (`docxkit.layer`, which Compare would flatten), and
+  the shapes `revision ship` could not carry. Each such writer has a
+  `word`-marked test that opens its output in Word and counts the
+  revisions per author, and checks itself by rejecting its own marks
+  back to the input. A new hand-authored writer without both is still
+  forbidden.
 - **Anchor on visible text, never on raw XML.** Word fragments runs at
   rsid boundaries: "Figure 6" is often stored as `Figur` + `e` + ` 6`.
 - **Assert every anchor.** A replace that silently matches nothing is how
