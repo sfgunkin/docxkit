@@ -891,33 +891,6 @@ around it wraps names in backticks — so an entry written in the file's
 own style would have been refused with a message about drift. The
 backtick is optional now.
 
-### S4 No API for a tracked round on top of pending revisions; the paper had to hand-roll one
-<!-- status: open -->
-
-Found 2026-11-08 on LFP_Inflows (Decision C round, `_2` with 7 pending revisions by another author string).
-
-**Measured.** `tracked.build` goes through Word Compare, which treats the revisions already in the original as accepted.
-The protocol therefore forbade it ("Compare flattens the 29 existing revisions"). The skill says "Never hand-author
-w:ins/w:del", and docxkit offers nothing in between. The paper wrote its own `code/50_export/docx_tracked.py`: replace
-inside a unique context in plain runs, insert after an anchor, mark a cloned paragraph as inserted, ids continuing from
-the package maximum.
-
-**Result in Word.** 96 marks were written. Word opened the file and counted 46 insertions and 43 deletions for the new
-author; the 7 earlier revisions were intact; `revisions.reject(where=by_author(...))` reproduced the pre-round text.
-The hand-authored form opened here, but nothing in docxkit vouches for it.
-
-**Suggested fix.** `docxkit.tracked.layer(parts, author, date)` with `replace(para, context, old, new)`,
-`insert_after(para, anchor, text)` and `insert_paragraphs(after, [p...])`. It should refuse a match that touches an
-existing `w:ins`/`w:del`/hyperlink, and gate on: Word opens it, the per-author count, and reject-by-author reproducing
-the input.
-
-**Workaround in use.** `LFP_Inflows/code/50_export/docx_tracked.py` (+ `revision_count.py` for the intact check).
-
-**Deferred by the author, 2026-11-09**: it would hand-author `w:ins`/`w:del` for a deliverable, which CONTRIBUTING's
-non-negotiables forbid; `moves.tracked_move` (fce83cc) covers the MOVE half through Word instead. One finding from that
-work bears on this one: Word's `Range.Delete()` over another author's pending deletion takes it over (measured
-2026-11-09), so a layered round has to step over existing deletions, as `moves._delete_live` does.
-
 ### S2 No route ships a round that relocates bookmarked exhibits: moves mis-stitch, `--no-moves` loses the bookmarks on reject
 <!-- status: open -->
 
@@ -985,42 +958,6 @@ XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed pa
 `RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
 paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
 
-### S4 `revision baseline` calls a footnote the promoted batch DELETED a loss, and `--accept-loss` splits a note text on its comma
-<!-- status: open -->
-
-Found 2026-11-29 on Month_of_birth (R41, footnotes 21 -> 15 by tracked changes, accepted in full in Word).
-
-**Measured.** The batch deleted six footnotes and rebuilt three. `revision validate` passed, and so did the protocol's
-`final` gate (15 footnotes as built, every link and bookmark kept). `revision ingest` and `revision baseline` still
-list six footnotes as LOST (each old text, as `footnote '…'`) and refuse until each is named with `--accept-loss`.
-For a link the same batch path prints "deleted by the batch: link …" (R39, `Lokshin2012`), but it still has to be named.
-The batch is stamped on the paper, so the tool can tell a deletion the author accepted from one Word made.
-Naming the six took three tries:
-- the suggested `--accept-loss 'footnote:A pupil’s …'` breaks in PowerShell, because the curly apostrophe ends a
-  single-quoted string;
-- a note text that holds a comma ("Of these, 771 …") is split as a comma-separated list, and the baseline then refuses
-  "771 are observed in Syrdarya", which was never lost.
-
-**Suggested fix.** In ingest and baseline, put a footnote whose deletion is in the promoted batch's own `w:del` under
-"deleted by the batch", and do not refuse on it once the batch is accepted. Suggest `--accept-loss` values without
-commas or curly quotes (the prefix up to the first one), or accept the flag once per value without splitting it.
-
-**Partly addressed, `a26ac6f` (2026-11-30).** Reproduced on R41's own three files (truth
-`build/rescue/mb5_rescue_20261129-221617-806529.docx`, batch `build/redlines/mb5_redline_20261129-221617-816906.docx`,
-hand-back `build/rescue/mb5_keep_20261129_author_R41accepted.docx`). Two causes, not one:
-1. One KEPT note's equation came back with U+2212 as a hyphen, so the accepted view and the hand-back differed and
-   `batch_deletions` excused no note at all. Notes are now compared through `MATH_DOWNGRADES`; the glyph stays its own
-   `glyph` loss. Fixed.
-2. Four of the six cuts (notes 10, 13, 16, 18) are MARK-ONLY: the reference run is deleted and no word beside it changes,
-   so the accepted and rejected readings are one string. `batch_deletions` never excuses that shape by design
-   (`test_a_cut_of_the_note_MARK_alone_is_not_proven_accepted`, reviews of 2026-10-14/24): a rejected mark-only cut
-   whose note Word then ate reads the same. Since a kind is excused only when every cut of it is shown, R41 still
-   refuses on all six. **Not changed: this is the author's call.** Lifting it would mean trusting a mark-only cut
-   when the whole kind is otherwise proven (`built_on` and `equal` both hold, as they now do on R41).
-3. `--accept-loss` no longer splits at a comma followed by a space or between digits (`"Of these, 771 …, and 2,504"` is
-   one token; `A,B` still splits), and the suggested value stops before a curly or straight single quote when that
-   prefix names the loss alone. Fixed.
-
 ### S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers
 <!-- status: open -->
 
@@ -1040,11 +977,6 @@ has neither copy. The paper had to fall back to adopting the clean edit, with a 
 **Suggested fix.** In `tracked.build`, carry a renumbered caption's label the way the math glyphs are restored: pair
 captions by their bookmark, not by text. And when a `<key>txt` marker exists only on inserted text, re-set it on the
 deleted copy for the rejected view, as is already done for Cavallo2026txt-style "deleted and inserted again".
-
-### S4 No helper for a tracked edit INSIDE an inline equation that Compare mangles
-<!-- status: open -->
-
-Found 2026-11-22 on Aging_Well R143 (filed as a bullet at the foot of this file; moved here 2026-12-02). Word Compare split `∂f_k/∂c_im` → `∂f_j/∂c_ij′` (two adjacent m:sSub changed, the `/∂` run between them re-tracked) into TWO m:oMath; `build`'s accept check refused correctly (253 vs 252). Worked around in the paper script (`r143_notation.py --inject`): build without the edit, write Word's own form into batch.docx (each changed m:sSub deleted whole — ctrlPr's w:rPr and every m:r's content in w:del — then a w:ins copy), `revision restamp`, validate. Candidate: `tracked.inject_math_edit(batch, before_text, subs)` doing exactly that, with the accept/reject check on the object. Also: the build refusal message could name WHICH object split (the accept-vs-clean Counter diff found it in one step).
 
 ## Where the fixed entries are
 
