@@ -240,8 +240,19 @@ def accepted_math(revised: Parts,
     """
     was, now = _math_texts(revised), _math_texts(accepted)
     if len(was) != len(now):
+        # WHICH object: Compare splits one equation into two (Aging_Well
+        # R143, 2026-11-22: 253 vs 252), and the count alone sent the
+        # author through 252 equations for the one a Counter names.
+        gone = sorted((Counter(was) - Counter(now)).elements())
+        came = sorted((Counter(now) - Counter(was)).elements())
         return [(f"the clean copy has {len(was)} equation(s) and "
-                 f"accepting the redline gives {len(now)}")]
+                 f"accepting the redline gives {len(now)}"
+                 + (f"; only in the clean copy: "
+                    f"{', '.join(repr(g[:_EQ_QUOTE]) for g in gone)}"
+                    if gone else "")
+                 + (f"; only accepted: "
+                    f"{', '.join(repr(c[:_EQ_QUOTE]) for c in came)}"
+                    if came else ""))]
     return [f"equation {i}: {w[:_EQ_QUOTE]!r} in the clean copy, "
             f"{n[:_EQ_QUOTE]!r} accepted{_first_difference(w, n)}"
             for i, (w, n) in enumerate(zip(was, now, strict=True), 1)

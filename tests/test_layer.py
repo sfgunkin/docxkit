@@ -176,6 +176,139 @@ def test_the_check_refuses_a_round_whose_marks_do_not_add_up():
         layer.finish()
 
 
+# --- inside an equation: Aging_Well R143, T1.3c ---------------------------
+
+
+def _mr(text: str) -> str:
+    return f"<m:r><w:rPr/><m:t>{text}</m:t></m:r>"
+
+
+def _ssub(base: str, sub: str) -> str:
+    return (f"<m:sSub><m:e>{_mr(base)}</m:e><m:sub>{_mr(sub)}</m:sub>"
+            "</m:sSub>")
+
+
+#: ∂f_k/∂c_im, as the paper held it: two subscripts and the `/∂` between.
+A5C = (f"<m:oMath>{_mr('∂')}{_ssub('f', 'k')}{_mr('/∂')}"
+       f"{_ssub('c', 'im')}</m:oMath>")
+
+
+def _batch() -> dict[str, bytes]:
+    """The equation, beside a paragraph the SAME author already changed
+    through Compare: `revision build`'s batch, which R143 injected into."""
+    mine = (f'<w:ins w:id="40" w:author="{ME}" w:date="{DATE}">'
+            "<w:r><w:t>new </w:t></w:r></w:ins>")
+    return make_parts(para(run("Assume "), A5C, run(" holds."))
+                      + para(run("A "), mine, run("sentence.")))
+
+
+def test_an_equation_edit_is_tracked_INSIDE_the_object_and_stays_ONE():
+    layer = Layer(_batch(), ME, date=DATE)
+    layer.math("∂fk/∂cim", [("k", "j"), ("im", "ij′")], "∂fj/∂cij′")
+
+    out = _body(layer.finish())
+
+    accepted = revisions.accept(out)
+    assert accepted.count("<m:oMath>") == 1, "Compare made it two"
+    assert "∂fj/∂cij′" in _accepted_texts(layer.parts)[0]
+    assert visible_text(revisions.reject(out)).startswith("Assume ∂fk/∂cim")
+    assert layer.counts() == {"del": 2, "ins": 3}, "theirs: the one ins"
+    # Word's form: the m:t stays an m:t inside the w:del
+    assert (f'<m:r><w:del w:id="41" w:author="{ME}" w:date="{DATE}">'
+            "<w:rPr/><m:t>k</m:t></w:del></m:r>") in out
+
+
+def test_an_equation_edit_leaves_the_STRUCTURE_and_the_rest_alone():
+    layer = Layer(_batch(), ME, date=DATE)
+    layer.math("∂fk/∂cim", [("k", "j")], "∂fj/∂cim")
+
+    out = _body(layer.finish())
+
+    assert out.count("<m:sSub>") == 2 and out.count("<m:oMath>") == 1
+    assert out.count(_mr("/∂")) == 1 and out.count(_mr("im")) == 1
+    before = _body(_batch())
+    assert out[out.index("</m:oMath>"):] == before[before.index("</m:oMath>"):]
+
+
+@pytest.mark.parametrize(("before", "subs", "after", "said"), [
+    ("∂fk/∂cin", [("k", "j")], "∂fj/∂cin", "0 equation"),
+    ("∂fk/∂cim", [("x", "y")], "∂fk/∂cim", "no maths run reads 'x'"),
+    ("∂fk/∂cim", [("k", "j")], "∂fj/∂cij′", "not '∂fj/∂cij′'"),
+    ("∂fk/∂cim", [("k", "k")], "∂fk/∂cim", "no change"),
+])
+def test_an_equation_edit_that_does_not_read_as_said_is_REFUSED(
+        before, subs, after, said):
+    layer = Layer(_batch(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match=said):
+        layer.math(before, subs, after)
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def test_an_equation_that_already_carries_a_revision_is_left_to_Word():
+    parts = make_parts(para(
+        "<m:oMath><m:r>"
+        f'<w:ins w:id="3" w:author="{THEM}" w:date="{DATE}">'
+        "<w:rPr/><m:t>x</m:t></w:ins></m:r></m:oMath>"))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="already carries"):
+        layer.math("x", [("x", "y")], "y")
+
+
+def test_the_check_refuses_a_round_that_SPLITS_an_equation():
+    """The other half of R143: the count, held by the round's own check
+    whatever wrote the extra object."""
+    layer = Layer(_batch(), ME, date=DATE)
+    xml = _body(layer.parts).replace(
+        "</m:oMath>",
+        f'</m:oMath><w:ins w:id="90" w:author="{ME}" w:date="{DATE}">'
+        f"<m:oMath>{_mr('z')}</m:oMath></w:ins>", 1)
+    layer.parts["word/document.xml"] = xml.encode("utf-8")
+    layer.marks = 1
+
+    with pytest.raises(LayerError, match="how many equations"):
+        layer.finish()
+
+
+@pytest.mark.word
+def test_WORD_reads_the_equation_edit_as_ONE_object_both_ways(tmp_path):
+    """Word opens the equation edit, Accept All leaves one equation that
+    reads the new text, and Reject All the old one."""
+    import pathlib
+    import unicodedata
+
+    from conftest import write
+
+    from docxkit import package, word
+
+    shell = next((p for p in pathlib.Path(r"F:\OneDrive\__Documents")
+                  .glob("*.docx") if not p.name.startswith("~$")), None)
+    if shell is None:
+        pytest.skip("no real .docx to use as a shell")
+    parts = package.read_parts(shell)
+    parts["word/document.xml"] = _batch()["word/document.xml"]
+    layer = Layer(parts, ME, date=DATE)
+    layer.math("∂fk/∂cim", [("k", "j"), ("im", "ij′")], "∂fj/∂cij′")
+    path = write(tmp_path / "math.docx", layer.finish())
+
+    read: dict[str, tuple[int, str]] = {}
+    for verdict in ("accept", "reject"):
+        with word.session() as app, word.open_doc(app, path) as doc:
+            if verdict == "accept":
+                doc.Revisions.AcceptAll()
+            else:
+                doc.Revisions.RejectAll()
+            # Word reads its maths in math-italic glyphs, with a CR
+            # between arguments: NFKC folds the one, the other goes
+            text = unicodedata.normalize("NFKC", doc.OMaths(1).Range.Text)
+            read[verdict] = (doc.OMaths.Count, text.replace("\r", ""))
+
+    assert read["accept"][0] == read["reject"][0] == 1
+    assert read["accept"][1] == "∂fj/∂cij′"
+    assert read["reject"][1] == "∂fk/∂cim"
+
+
 @pytest.mark.word
 def test_WORD_counts_the_layered_marks_and_keeps_THEIRS(tmp_path):
     """The gate CONTRIBUTING asks of hand-authored markup: Word opens it,

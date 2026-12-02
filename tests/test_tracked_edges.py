@@ -76,6 +76,20 @@ def test_an_equation_is_quoted_at_SIXTY_characters_either_side_first():
         "U+2212 (MINUS SIGN)"]
 
 
+def test_an_equation_Compare_SPLIT_in_two_is_named_in_the_refusal():
+    """Aging_Well R143: Compare put `f_j/∂c_ij′` in an m:oMath of its own,
+    and the refusal said only 253 against 252. The objects that differ
+    are named, so the one to look at is found in one step."""
+    clean = _equations("a", "∂fj/∂cij′", "b", "c")
+    accepted = _equations("a", "∂", "fj/∂cij′", "b", "c")
+
+    (said,) = accepted_math(clean, accepted)
+
+    assert said == ("the clean copy has 4 equation(s) and accepting the "
+                    "redline gives 5; only in the clean copy: '∂fj/∂cij′'; "
+                    "only accepted: 'fj/∂cij′', '∂'")
+
+
 def test_257_equations_that_all_agree_are_no_finding():
     """Past 256 two equal counts are two objects, so only equality can say
     the clean copy and the accepted view hold as many equations."""

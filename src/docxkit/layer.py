@@ -55,8 +55,9 @@ from ._xml import (
     split_run,
     visible_text,
 )
+from .equations import OMATH_RE
 from .errors import AnchorError
-from .revisions import by_author, reject, revision_elements
+from .revisions import accept, by_author, reject, revision_elements
 
 __all__ = ["Layer", "LayerError"]
 
@@ -84,6 +85,10 @@ _AUTHOR_ATTR_RE = re.compile(r'\bw:author="([^"]*)"')
 _MARK_PROPS_RE = re.compile(
     r"<w:rPr\b[^>]*(?<!/)>.*?</w:rPr>|<w:rPr\b[^>]*/>", re.DOTALL)
 _T_OPEN_RE = re.compile(r"<w:t(?=[\s>/])")
+#: A maths run and its content; a maths run holds no other `m:r`.
+_MATH_RUN_RE = re.compile(r"(<m:r\b[^>]*(?<!/)>)(.*?)</m:r>", re.DOTALL)
+#: A maths run's text, either spelling of its opening tag.
+_MATH_T_RE = re.compile(r"<m:t(?:\s[^>]*)?>([^<]*)</m:t>")
 #: A tab or break standing last in a deleted piece: `split_run` puts a mark
 #: AT the cut on the left, so it would be deleted with the words.
 _EDGE_MARK_RE = re.compile(r"<w:(?:tab|br|cr)\b[^>]*/>\s*</w:r>\s*$")
@@ -269,29 +274,94 @@ class Layer:
                       + "</w:ins></w:p>")
         self._put(pm.end(), pm.end(), built)
 
+    def math(self, before: str, subs: Sequence[tuple[str, str]],
+             after: str) -> None:
+        """Track a change of characters INSIDE one equation.
+
+        `before` is the equation's whole text as it reads now and must
+        name exactly one ``m:oMath``; each ``(old, new)`` swaps every math
+        run whose text is exactly `old`; `after` is what the equation must
+        read once accepted, and anything else refuses.
+
+        Compare cannot do this. It does not hold an inline equation as a
+        unit, and on Aging_Well R143 (2026-11-22) it put ``f_j/∂c_ij``
+        (primed) in an ``m:oMath`` of its own, one object too many on
+        accept. Written
+        here in WORD's own form, measured by editing an equation in Word
+        with Track Changes on (LFP_Inflows, 2026-11-14): the old run's
+        whole content inside ``w:del`` — its ``m:t`` stays an ``m:t`` —
+        and a copy with the new text inside ``w:ins`` beside it. The
+        structure around the runs is not touched.
+        """
+        xml = self._xml()
+        hits = [m for m in OMATH_RE.finditer(xml)
+                if visible_text(m.group(0)) == before]
+        if len(hits) != 1:
+            raise LayerError(f"{len(hits)} equation(s) read {before!r}; a "
+                             f"layered maths edit needs exactly one")
+        (om,) = hits
+        obj = om.group(0)
+        if _CONTAINER_RE.search(obj):
+            raise LayerError(f"{before!r}: the equation already carries a "
+                             f"revision; edit it in Word")
+        marks = self.marks
+        for old, new in subs:
+            if not old or old == new:
+                raise LayerError(f"{old!r} -> {new!r} is no change")
+            runs = [m for m in _MATH_RUN_RE.finditer(obj)
+                    if _MATH_T_RE.findall(m.group(2)) == [
+                        html.escape(old, quote=False)]]
+            if not runs:
+                self.marks = marks
+                raise LayerError(f"{before!r}: no maths run reads {old!r}")
+            for m in reversed(runs):
+                tag, inner = m.group(1), m.group(2)
+                t = _MATH_T_RE.search(inner)
+                assert t is not None            # the filter above found one
+                came = (inner[:t.start(1)] + html.escape(new, quote=False)
+                        + inner[t.end(1):])
+                pair = (f"{tag}{self._mark('del')}{inner}</w:del></m:r>"
+                        f"{tag}{self._mark('ins')}{came}</w:ins></m:r>")
+                obj = obj[:m.start()] + pair + obj[m.end():]
+        got = visible_text(accept(obj))
+        if got != after or visible_text(reject(obj)) != before:
+            self.marks = marks
+            raise LayerError(f"{before!r}: accepting the edit reads "
+                             f"{got!r}, not {after!r}")
+        self._put(om.start(), om.end(), obj)
+
     # ------------------------------------------------------------- gates
     def counts(self) -> Counter[str]:
         """``ins``/``del`` marks by this author, across the text parts."""
         return _by(self.parts, self.author)
 
     def check(self) -> None:
-        """Reject this author's marks and get the input's text back, and
-        count exactly the marks written. Raises :class:`LayerError`."""
+        """Count exactly the marks written; reject this author's marks and
+        get the input back, reading as it did with them rejected too (the
+        input may be a Compare batch by the same author, R143's case); and
+        hold as many equations accepted as before. Raises
+        :class:`LayerError`."""
         had = _by(self.before, self.author)
         written = sum(self.counts().values()) - sum(had.values())
         if written != self.marks:
             raise LayerError(f"wrote {self.marks} mark(s), the parts hold "
                              f"{written} more by {self.author!r}")
+        mine = by_author(self.author)
         for name in TEXT_PARTS:
             if name not in self.parts:
                 continue
-            back = reject(self.parts[name].decode("utf-8"),
-                          where=by_author(self.author))
+            now = self.parts[name].decode("utf-8")
             was = self.before[name].decode("utf-8")
-            if _texts(back) != _texts(was):
+            if _texts(reject(now, where=mine)) != _texts(
+                    reject(was, where=mine)):
                 raise LayerError(
                     f"{name}: rejecting {self.author!r} does not give the "
                     f"input back")
+            if len(OMATH_RE.findall(accept(now))) != len(
+                    OMATH_RE.findall(accept(was))):
+                raise LayerError(
+                    f"{name}: accepting the round changes how many "
+                    f"equations there are")
 
     def finish(self) -> Parts:
         """The parts, after :meth:`check`."""

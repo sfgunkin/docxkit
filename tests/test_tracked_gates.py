@@ -1726,7 +1726,7 @@ def test_an_equation_the_accept_LOSES_is_reported_as_a_count():
     (found,) = accepted_math(revised, accepted)
 
     assert found == ("the clean copy has 2 equation(s) and accepting the "
-                     "redline gives 1")
+                     "redline gives 1; only in the clean copy: 'y'")
 
 
 def test_the_gap_counts_the_grouped_revisions_by_SUBTRACTION():
