@@ -14,6 +14,89 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S3 A co-author's two-word surname is read as its last word: refstyle reports a correct citation missing and its entry uncited~~ — FIXED 02.12, `13fb297`
+
+<!-- status: fixed -->
+
+Found 2026-12-02 on LFP_Inflows_ECA, KGZ note (filed as a bullet at the foot of this file; moved here the same day). "Ajwad and Berger Gonzalez (2018)" (World Bank; the second author's surname is "Berger Gonzalez") is read as citing "Gonzalez (2018)": refstyle reports missing-ref + uncited-ref, and `link` leaves the mention unlinked (33 of 34). `_cite_grammar._SURNAME` only spans tokens via `_PREFIX`/`_LEAD`/`_PARTICLE`. Candidate: take the multi-token surnames from the REFERENCE LIST (the entry's "Surname, I." segments) and let `find_citations` match those literally before the generic pattern. Left as reported in the note (correct citation, audit finding stands).
+
+**Fixed 2026-12-02.** `known_surnames(entries)` returns each entry's lead surname plus every co-author surname of two or more capitalised words, read from the entry head as "initials then name" (`_CO_AUTHOR_RE`). The builder (`_surnames`), `audit_links` and — new — `refstyle.audit` all pass it to `find_citations`, whose existing `names` route then reads "Ajwad and Berger Gonzalez (2018)" whole; refstyle had passed no names at all. Tests: `test_refstyle_edges.py::test_a_TWO_WORD_co_author_surname_is_read_whole` (fails without the refstyle wiring: cited `gonzalez_2018`), `::test_known_surnames_takes_ONLY_multi_word_co_authors`, `test_citations.py::test_link_all_links_a_citation_whose_CO_AUTHOR_has_a_two_word_surname` (fails without the builder wiring). On the real KGZ note: refstyle now "clean", and `link` dry-run would link 1 more mention. Not written to the paper; the note's next pass picks it up.
+
+### ~~S4 `crossrefs.link_more` styles a rebuilt link from the run it splits, not from the paper's links of that kind~~ — FIXED 02.12, `251a1b8`
+
+<!-- status: fixed -->
+
+Found 2026-11-30 on Month_of_birth (R44 T0). The author's Word save retyped the "Table 7 summarizes …" paragraph,
+dropping its run colour (`w:color 000000`) and the Table 7 link. `relink_exhibits.py` (→ `crossrefs.link` +
+`link_more`) rebuilt the link as `<w:rStyle w:val="Hyperlink"/>` with no colour, so it renders in the style's blue
+(0563C1). That paper's exhibit links are black by practice: 34 of 37 in the truth carry `w:color 000000` (citation
+links are the other way, 110 of 158 style-blue), and the lost link itself was black. `docxkit compare` showed it as
+FORMAT `'Table 7': ['size 24'] -> ['colour 0563C1', 'size 24']`; no audit names it.
+
+**Suggested fix.** When building a link, take the link-run rPr from the majority of existing links of the same kind
+(exhibit vs citation) in the part, falling back to the split run's rPr; or report the colour/style it chose so the
+caller can gate on it.
+
+**Workaround.** Set the colour on the rebuilt run by hand (`Month_of_birth .../scripts/applied/r44_t0_link_colour.py`).
+
+**Fixed 2026-12-02.** `link` and `link_more` finish with `_dress_new_links`: the links to caption bookmarks that the call CREATED (by Counter difference on the link blocks, anchor attribute ignored so a retargeted link is not "new") take the colour the part's existing exhibit links are set in — `house_link_colour`, a strict majority over both link forms (element and `HYPERLINK \l` field), `""` meaning the style's own colour, `None` (no links or no majority) meaning leave the split run's properties as before. Citation links are another kind and do not vote. A link the author already had keeps its bytes. `w:color` is placed in schema order. Measured on Month_of_birth `mb6.docx`: 20 captions, house colour `000000`. Tests in `test_crossrefs.py` (black house, style-coloured house removing an explicit colour, no majority, author link untouched, field-form vote); three fail without the fix. `link_notes` is not dressed (notes were not part of the report). The R44 script is in `scripts/applied/`, a past round's record, not a live workaround.
+
+### ~~S4 `citations` on a PROPOSAL reads a tracked-deleted citation and entry as live (fails where the accepted view passes)~~ — FIXED 02.12, `f15cf48`
+
+<!-- status: fixed -->
+
+Found 2026-12-01 on Aging_Well R153 (T5.1/T5.2: a sentence citing Nakajima and Telyukova (2020) cut, and the entry
+dropped, both tracked). On the promoted redline `docxkit citations` exits 1 with `NO BACK-LINK` / `MISSING REF` /
+`CITE WITHOUT REF` for `Nakajima2020txt` (¶50, the DELETED sentence) and `REF WITHOUT BACKLINK` for the NEXT entry
+(`NationalAcademiesofSciences2020`, whose paragraph the deleted entry's paragraph mark runs into). On the accepted view
+of the same file (`tracked.accepted_view`) it prints ALL CHECKS PASSED. Bookmarks cannot be tracked, so the
+`<key>txt` pair around a deleted link stays live in the XML; the gate pairs it with the deleted field (`w:delInstrText`)
+and with the deleted entry, so a correct proposal fails a gate the paper runs "on the proposal". (A stale ENTRY
+bookmark Compare restores — `revision build` already warns — was removed after the promote, R34 precedent.)
+
+**Suggested fix.** Run the audit on `accepted_view(parts)` when the file holds `w:ins`/`w:del` (and say so in the
+header), or skip `w:del` content and bookmark pairs that enclose only deleted runs. Test: a redline whose only change
+is a tracked deletion of a cited sentence plus its entry must pass.
+
+**Workaround.** Gate `citations` on the accepted view of the proposal (Aging_Well R153 log).
+
+**Fixed 2026-12-02.** `docxkit citations` audits a file whose body or notes hold a revision (`revisions.spans` or `_xml.MARK_REVISION_RE`) on `tracked.accepted_view`, and prints "Read with every tracked change ACCEPTED" under the header. The choice is in `cli.cmd_citations`, not `check_citations`: `citations` sits below `tracked` in the layering, so the library entry only gained `accepted=` to print the line, and `audit_links` is unchanged — callers that pass a view keep choosing it. Test: `test_citations.py::test_a_PROPOSAL_that_cuts_a_cited_sentence_and_its_entry_passes`, through the CLI (without the fix: STALE BOOKMARK + NO BACK-LINK on the deleted pair). Commits 34149b7, e2710ad, f15cf48. The Aging_Well workaround was a manual step (gate on the accepted view), no script.
+
+### ~~S2 `compare` cannot see an author's alignment change on a FIGURE paragraph (no text, so never text-matched)~~ — FIXED 02.12, `e532826`
+
+<!-- status: fixed -->
+
+Found 2026-12-01 on LFP_Inflows_ECA (TJK note). The author centred Figure 1 in Word (`<w:jc w:val="center"/>`
+added to the drawing paragraph, which inherited Normal's `both`); that was the ONLY edit of the save. `docxkit compare
+BUILT AUTHOR` printed `PARAGRAPH (none)` and listed only Word's save litter (a removed unused footer, five unreferenced
+media parts), so the edit read as "the author changed nothing". Found only by a raw XML diff of `document.xml`
+(rsids stripped), which showed the one `jc` among Word's re-serialisation.
+
+**Diagnosis.** The PARAGRAPH layer runs on "text-matched paragraphs"; a paragraph holding only a `w:drawing` has no
+text, so it is never paired and its `pPr` is never read. MEDIA compares the pictures by digest and extent, not the
+paragraph they sit in. A figure's alignment, indent, spacing and keepNext are therefore invisible to every layer.
+
+**Suggested fix.** Pair drawing paragraphs by their picture (the MEDIA layer already pairs drawings by digest/part)
+and run the PARAGRAPH comparison over the pair; report as `'<Figure: image3.png>': ['jc both'] -> ['jc center']`.
+Test: a fixture whose only difference is `jc` on a picture paragraph must fail `--expect-clean`.
+
+**Workaround.** Raw-XML diff of `word/document.xml` with rsid/paraId attributes stripped, read by eye
+(scratch `xmlnorm.py`); the paper side now gates figure alignment itself (`test_notes.py::test_figures_are_centred`).
+
+**Fixed 2026-12-02.** `Part.figures` keeps every paragraph holding a drawing (`w:drawing`/`w:pict`/`w:object`) and no text, keyed by its caption (`figure_key`, the nearest text paragraph — the key MEDIA already pairs drawings by), with a counter so two panel paragraphs over one caption stay two. `compare_figures` runs the PARAGRAPH and style comparison over each pair and reports `'<picture above: Figure 2. …>': ['align left'] -> ['align center']`, gated like any PARAGRAPH entry. A picture inside prose stays with the text layers; a figure whose caption is new, gone or edited is left unpaired (MEDIA and STRUCTURE speak for it). Tests in `test_compare_paragraph.py`: the centred figure fails `--expect-clean` (fails without the fix), three figures reordered with their captions are no change, an inline picture is reported once. `figure_key`/`compare_figures` re-exported from `docxkit.compare` (251a1b8). The paper-side `test_notes.py::test_figures_are_centred` is a house-style gate in its own right and stays.
+
+### ~~S4 `pages --keep-pdf DIR` dies with an internal error instead of a usage message~~ — FIXED 02.12, `c94e173`
+
+<!-- status: fixed -->
+
+Found 2026-12-01 on Aging_Well R153. `docxkit pages X.docx --check --expect-sheets 38 --keep-pdf <a directory>` exits
+70 with `docxkit: internal error — FileDataError: '<dir>' is no file … This is a bug in docxkit`. The flag wants a
+FILE path; given a folder it should either write `<dir>/<stem>.pdf` or refuse with exit 2 and say "a file path".
+
+**Workaround.** Pass a file path (`--keep-pdf <dir>/name.pdf`).
+
+**Fixed 2026-12-02.** `pages._rendered` treats an existing folder as "keep it in here" and writes `<dir>/<document stem>.pdf`, so the library and the CLI both take a folder; `--keep-pdf` help says so. Test: `test_pages.py::test_a_FOLDER_given_as_keep_pdf_gets_the_render_named_after_the_document` (fails without the fix: the fake render writes to the folder path). No paper workaround to delete — the Aging_Well log only says "pass a file path".
+
 ### ~~S2 `compare` names the wrong paragraph DELETED, with false LOST FIELDS, when a deletion sits next to an edited paragraph~~ — FIXED 30.11, `8b5dd3c`
 
 <!-- status: fixed -->

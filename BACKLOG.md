@@ -1041,68 +1041,10 @@ has neither copy. The paper had to fall back to adopting the clean edit, with a 
 captions by their bookmark, not by text. And when a `<key>txt` marker exists only on inserted text, re-set it on the
 deleted copy for the rejected view, as is already done for Cavallo2026txt-style "deleted and inserted again".
 
-### S4 `crossrefs.link_more` styles a rebuilt link from the run it splits, not from the paper's links of that kind
+### S4 No helper for a tracked edit INSIDE an inline equation that Compare mangles
 <!-- status: open -->
 
-Found 2026-11-30 on Month_of_birth (R44 T0). The author's Word save retyped the "Table 7 summarizes …" paragraph,
-dropping its run colour (`w:color 000000`) and the Table 7 link. `relink_exhibits.py` (→ `crossrefs.link` +
-`link_more`) rebuilt the link as `<w:rStyle w:val="Hyperlink"/>` with no colour, so it renders in the style's blue
-(0563C1). That paper's exhibit links are black by practice: 34 of 37 in the truth carry `w:color 000000` (citation
-links are the other way, 110 of 158 style-blue), and the lost link itself was black. `docxkit compare` showed it as
-FORMAT `'Table 7': ['size 24'] -> ['colour 0563C1', 'size 24']`; no audit names it.
-
-**Suggested fix.** When building a link, take the link-run rPr from the majority of existing links of the same kind
-(exhibit vs citation) in the part, falling back to the split run's rPr; or report the colour/style it chose so the
-caller can gate on it.
-
-**Workaround.** Set the colour on the rebuilt run by hand (`Month_of_birth .../scripts/applied/r44_t0_link_colour.py`).
-
-### S2 `compare` cannot see an author's alignment change on a FIGURE paragraph (no text, so never text-matched)
-<!-- status: open -->
-
-Found 2026-12-01 on LFP_Inflows_ECA (TJK note). The author centred Figure 1 in Word (`<w:jc w:val="center"/>`
-added to the drawing paragraph, which inherited Normal's `both`); that was the ONLY edit of the save. `docxkit compare
-BUILT AUTHOR` printed `PARAGRAPH (none)` and listed only Word's save litter (a removed unused footer, five unreferenced
-media parts), so the edit read as "the author changed nothing". Found only by a raw XML diff of `document.xml`
-(rsids stripped), which showed the one `jc` among Word's re-serialisation.
-
-**Diagnosis.** The PARAGRAPH layer runs on "text-matched paragraphs"; a paragraph holding only a `w:drawing` has no
-text, so it is never paired and its `pPr` is never read. MEDIA compares the pictures by digest and extent, not the
-paragraph they sit in. A figure's alignment, indent, spacing and keepNext are therefore invisible to every layer.
-
-**Suggested fix.** Pair drawing paragraphs by their picture (the MEDIA layer already pairs drawings by digest/part)
-and run the PARAGRAPH comparison over the pair; report as `'<Figure: image3.png>': ['jc both'] -> ['jc center']`.
-Test: a fixture whose only difference is `jc` on a picture paragraph must fail `--expect-clean`.
-
-**Workaround.** Raw-XML diff of `word/document.xml` with rsid/paraId attributes stripped, read by eye
-(scratch `xmlnorm.py`); the paper side now gates figure alignment itself (`test_notes.py::test_figures_are_centred`).
-
-### S4 `citations` on a PROPOSAL reads a tracked-deleted citation and entry as live (fails where the accepted view passes)
-<!-- status: open -->
-
-Found 2026-12-01 on Aging_Well R153 (T5.1/T5.2: a sentence citing Nakajima and Telyukova (2020) cut, and the entry
-dropped, both tracked). On the promoted redline `docxkit citations` exits 1 with `NO BACK-LINK` / `MISSING REF` /
-`CITE WITHOUT REF` for `Nakajima2020txt` (¶50, the DELETED sentence) and `REF WITHOUT BACKLINK` for the NEXT entry
-(`NationalAcademiesofSciences2020`, whose paragraph the deleted entry's paragraph mark runs into). On the accepted view
-of the same file (`tracked.accepted_view`) it prints ALL CHECKS PASSED. Bookmarks cannot be tracked, so the
-`<key>txt` pair around a deleted link stays live in the XML; the gate pairs it with the deleted field (`w:delInstrText`)
-and with the deleted entry, so a correct proposal fails a gate the paper runs "on the proposal". (A stale ENTRY
-bookmark Compare restores — `revision build` already warns — was removed after the promote, R34 precedent.)
-
-**Suggested fix.** Run the audit on `accepted_view(parts)` when the file holds `w:ins`/`w:del` (and say so in the
-header), or skip `w:del` content and bookmark pairs that enclose only deleted runs. Test: a redline whose only change
-is a tracked deletion of a cited sentence plus its entry must pass.
-
-**Workaround.** Gate `citations` on the accepted view of the proposal (Aging_Well R153 log).
-
-### S4 `pages --keep-pdf DIR` dies with an internal error instead of a usage message
-<!-- status: open -->
-
-Found 2026-12-01 on Aging_Well R153. `docxkit pages X.docx --check --expect-sheets 38 --keep-pdf <a directory>` exits
-70 with `docxkit: internal error — FileDataError: '<dir>' is no file … This is a bug in docxkit`. The flag wants a
-FILE path; given a folder it should either write `<dir>/<stem>.pdf` or refuse with exit 2 and say "a file path".
-
-**Workaround.** Pass a file path (`--keep-pdf <dir>/name.pdf`).
+Found 2026-11-22 on Aging_Well R143 (filed as a bullet at the foot of this file; moved here 2026-12-02). Word Compare split `∂f_k/∂c_im` → `∂f_j/∂c_ij′` (two adjacent m:sSub changed, the `/∂` run between them re-tracked) into TWO m:oMath; `build`'s accept check refused correctly (253 vs 252). Worked around in the paper script (`r143_notation.py --inject`): build without the edit, write Word's own form into batch.docx (each changed m:sSub deleted whole — ctrlPr's w:rPr and every m:r's content in w:del — then a w:ins copy), `revision restamp`, validate. Candidate: `tracked.inject_math_edit(batch, before_text, subs)` doing exactly that, with the accept/reject check on the object. Also: the build refusal message could name WHICH object split (the accept-vs-clean Counter diff found it in one step).
 
 ## Where the fixed entries are
 
@@ -1123,7 +1065,3 @@ called `## Fixed`.
 
 `tools/backlog_refs.py` reads the pair too: a `Refs BACKLOG.md` commit
 counts as recorded once a later commit closes an entry in EITHER file.
-
-- **2026-11-22 (Aging_Well R143) — no helper for a tracked edit INSIDE an inline equation that Compare mangles.** Word Compare split `∂f_k/∂c_im` → `∂f_j/∂c_ij′` (two adjacent m:sSub changed, the `/∂` run between them re-tracked) into TWO m:oMath; `build`'s accept check refused correctly (253 vs 252). Worked around in the paper script (`r143_notation.py --inject`): build without the edit, write Word's own form into batch.docx (each changed m:sSub deleted whole — ctrlPr's w:rPr and every m:r's content in w:del — then a w:ins copy), `revision restamp`, validate. Candidate: `tracked.inject_math_edit(batch, before_text, subs)` doing exactly that, with the accept/reject check on the object. Also: the build refusal message could name WHICH object split (the accept-vs-clean Counter diff found it in one step).
-
-- **2026-12-02 (LFP_Inflows_ECA, KGZ note) — a two-word surname without a particle or hyphen is not a surname to the citation grammar.** "Ajwad and Berger Gonzalez (2018)" (World Bank; the second author's surname is "Berger Gonzalez") is read as citing "Gonzalez (2018)": refstyle reports missing-ref + uncited-ref, and `link` leaves the mention unlinked (33 of 34). `_cite_grammar._SURNAME` only spans tokens via `_PREFIX`/`_LEAD`/`_PARTICLE`. Candidate: take the multi-token surnames from the REFERENCE LIST (the entry's "Surname, I." segments) and let `find_citations` match those literally before the generic pattern. Left as reported in the note (correct citation, audit finding stands).
