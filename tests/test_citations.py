@@ -5731,3 +5731,62 @@ def test_RE_LABELLED_says_when_a_re_label_left_the_span_unbalanced():
 
     assert damage.unbalanced == ")"
     assert not ordinary.unbalanced
+
+
+# ------------------------------------------------ a redline is ACCEPTED ---
+
+def _tracked_delete(inner: str, rid: int) -> str:
+    """`inner`'s runs as Word writes a tracked deletion of them: each run
+    in a `w:del`, its text as `w:delText` and its field code as
+    `w:delInstrText`. Bookmarks stay outside — they cannot be tracked."""
+    def one(m: re.Match[str]) -> str:
+        run = (m.group(0).replace("<w:t>", "<w:delText>")
+               .replace("</w:t>", "</w:delText>")
+               .replace("<w:t ", "<w:delText ")
+               .replace("<w:instrText", "<w:delInstrText")
+               .replace("</w:instrText>", "</w:delInstrText>"))
+        return (f'<w:del w:id="{rid}" w:author="Reviser" '
+                f'w:date="2026-12-01T00:00:00Z">{run}</w:del>')
+    return re.sub(r"<w:r>.*?</w:r>", one, inner)
+
+
+def _deleted_para(inner: str, rid: int) -> str:
+    """A paragraph deleted whole: its runs AND its paragraph mark."""
+    return (f'<w:p><w:pPr><w:rPr><w:del w:id="{rid + 500}" '
+            f'w:author="Reviser" w:date="2026-12-01T00:00:00Z"/></w:rPr>'
+            f"</w:pPr>{_tracked_delete(inner, rid)}</w:p>")
+
+
+def test_a_PROPOSAL_that_cuts_a_cited_sentence_and_its_entry_passes(
+        tmp_path, capsys):
+    """Aging_Well R153 (2026-12-01): a sentence citing Nakajima and
+    Telyukova (2020) cut, and the entry dropped, both tracked. The audit
+    read the deleted field and the deleted entry as live, paired them with
+    the `<key>txt` bookmark Word cannot track, and failed the proposal
+    four ways — NO BACK-LINK, MISSING REF, CITE WITHOUT REF, and REF
+    WITHOUT BACKLINK on the NEXT entry — while its accepted view passed."""
+    from conftest import write
+    parts = make_doc(
+        P(R("Kept: ") + bookmark("Card1999txt", 11, hfield("Card1999",
+                                                           "Card 1999"))
+          + R(".")),
+        P(R("Also kept: ") + bookmark("Autor2003txt", 12,
+                                      hfield("Autor2003", "Autor 2003"))
+          + R(".")),
+        _deleted_para(R("Cut: ") + bookmark(
+            "Nakajima2020txt", 13, hfield("Nakajima2020", "Nakajima 2020"))
+            + R("."), 900),
+        P(R("References")),
+        P(bookmark("Autor2003", 21, hfield("Autor2003txt",
+                                           "Autor, D. (2003). Skills."))),
+        P(bookmark("Card1999", 22, hfield("Card1999txt",
+                                          "Card, D. (1999). Education."))),
+        _deleted_para(bookmark("Nakajima2020", 23, hfield(
+            "Nakajima2020txt", "Nakajima, M. (2020). Housing.")), 950))
+    path = write(tmp_path / "proposal.docx", parts)
+
+    n = check_citations(path)
+    out = capsys.readouterr().out
+
+    assert n == 0, out
+    assert "ACCEPTED" in out, "the header must say which view it read"

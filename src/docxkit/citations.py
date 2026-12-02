@@ -23,6 +23,8 @@ run, and a split that moved a name would be a split that broke a build.
 """
 from __future__ import annotations
 
+import re
+
 from pathlib import Path
 
 # re-exported from _cite_audit: `as` form marks it deliberate
@@ -320,6 +322,14 @@ def repair_plan(parts: Parts) -> str:
     return "\n".join(lines).rstrip()
 
 
+#: A tracked insertion, deletion or move: what makes a file a redline.
+#: `\b` keeps `w:delText` and `w:delInstrText` out (they only occur inside
+#: a `w:del` anyway).
+_TRACKED_RE = re.compile(r"<w:(?:ins|del|moveFrom|moveTo)\b")
+_NOTE_AND_BODY = ("word/document.xml", "word/footnotes.xml",
+                  "word/endnotes.xml")
+
+
 def check_citations(docx_path: str | Path, *,
                     parts: Parts | None = None,
                     later_mentions: bool = False,
@@ -346,9 +356,23 @@ def check_citations(docx_path: str | Path, *,
     """
     if parts is None:
         parts = read_parts(docx_path)
+    # A REDLINE is audited as its reader will have it: every revision
+    # accepted. Bookmarks cannot be tracked, so the `<key>txt` pair round a
+    # deleted citation stays live in the XML, and the audit paired it with
+    # the deleted field and the deleted entry — a correct proposal failed
+    # four ways where its accepted view printed ALL CHECKS PASSED
+    # (Aging_Well R153, 2026-12-01, backlog S4).
+    tracked = any(_TRACKED_RE.search(parts[name].decode("utf-8", "replace"))
+                  for name in _NOTE_AND_BODY if name in parts)
+    if tracked:
+        from ._tracked_gates import accepted_view
+        parts = accepted_view(parts)
     issues, stats = audit_links(parts, ignore=ignore,
                                 later_mentions=later_mentions)
     print(f"Document: {docx_path}")
+    if tracked:
+        print("Read with every tracked change ACCEPTED (the file holds "
+              "revisions)")
     print(f"Paragraphs: {stats['paragraphs']}")
     print(f"Bookmarks: {stats['bookmarks']} ({stats['cite_bookmarks']} "
           f"in-text, {stats['ref_bookmarks']} reference, "
