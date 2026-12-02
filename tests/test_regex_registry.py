@@ -1056,6 +1056,12 @@ def test_the_gate_says_what_it_CANNOT_decide():
 #: its `w:rPr`, and it is a revision like any other — which is what most
 #: of the name readers below count.
 NOT_EXERCISED: dict[tuple[str, str], str] = {
+    ("layer.py", r"<w:(?!(?:r|rPr|t|tab|br|cr|noBreakHyphen|softHyphen|sym|"
+                 r"lastRenderedPageBreak)\b)[A-Za-z]+\b"): (
+        "allow-list refusal: `Layer._editable` asks whether a run holds ANY "
+        "element other than these, and refuses to cut it if so; it pairs "
+        "nothing and reads no content, and an unknown element is exactly "
+        "what it must refuse; pinned by test_layer's note-reference case"),
     ("equations.py", r"<w:rPr\b"): (
         "presence test: `inline` asks whether an `m:r` already carries a "
         "`w:rPr`, in any spelling, and then leaves the run alone; it pairs "

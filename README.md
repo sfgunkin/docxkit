@@ -70,6 +70,7 @@ from docxkit.errors import DocxKitError          # everything catchable
 | `authors` | who is credited with the changes: read them, or restamp every revision, comment, people entry and document property to one name |
 | `tracked` | build a tracked-changes deliverable end to end |
 | `moves` | move a block as a tracked change done by WORD, on top of a co-author's pending revisions (which Compare would flatten); author name, properties and the three views gated |
+| `layer` | write one author's tracked round (replace, insert, new paragraphs) BY HAND on top of a co-author's pending revisions; refuses anything inside a revision, link, field or note mark, and is checked by rejecting the round back to the input |
 | `_tracked_gates` / `_tracked_report` | internal: what a redline must reproduce (the XML gates — reject-all, accept-all, collateral, counts; no Word) and what a build did (the report and the refusals that read it). `tracked` is the facade and keeps the Word pipeline |
 | `_tracked_replant` | internal: a bookmark Compare left only on text it deleted and inserted again (a kept first-mention label in a trim), set over both copies so reject-all keeps it; run by `tracked.build` before its gates |
 | `guard` | stop a rebuild discarding a review someone made in Word; `restamp` records a repair the TOOL made, which is not a review; `carry` moves a stamp with the bytes it describes, as `promote` does onto the manuscript |
