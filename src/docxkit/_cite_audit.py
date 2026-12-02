@@ -20,6 +20,7 @@ from ._cite_grammar import (
     Reference,
     citation_shape,
     find_citations,
+    known_surnames,
     masked_visible_text,
     reference_bounds,
     references,
@@ -1045,7 +1046,7 @@ def _mention_findings(parts: Parts, texts: list[str],
     # builder writes. Without them the audit counts a clipped mention as
     # a linked one — "82 of 82, 0 broken" over a link covering half a
     # name.
-    surnames = tuple({r.surname for r in entries})
+    surnames = known_surnames(entries)
     issues: list[_Finding] = []
     unlinked = later = mentions = 0
     for i, text, para_xml in _mention_scan(parts, texts, paras, head_idx):

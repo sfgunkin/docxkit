@@ -13,7 +13,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -263,6 +263,36 @@ class Reference:
     @property
     def key(self) -> str:
         return key_for(self.surname, self.year)
+
+
+#: A co-author as these entries write one — initials, then the surname:
+#: "Ajwad, M. I., and J. Berger Gonzalez. 2018." — kept only when the
+#: surname is two capitalised words or more; one word the grammar reads
+#: on its own. The name class has no period, so the stop after the name
+#: is not taken into it.
+_PLAIN_NAME = rf"[A-ZÀ-ÿĀ-ſ{_CYRILLIC_UPPER}][\w'’\-]*"
+_CO_AUTHOR_RE = re.compile(
+    rf"(?:,|&|\band\b)\s*(?:[A-Z]\.(?:\s*-?[A-Z]\.)*\s+)+"
+    rf"({_PLAIN_NAME}(?:\s+{_PLAIN_NAME})+)(?=\s*(?:[,.(&]|\band\b|$))")
+
+
+def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
+    """Every surname the reference list spells, for :func:`find_citations`.
+
+    Each entry's lead surname, and each CO-author's surname of two
+    capitalised words. The second half is what the scanner cannot infer:
+    it refuses free capitalised adjacency, so "Ajwad and Berger Gonzalez
+    (2018)" read as a citation of "Gonzalez (2018)" — refstyle reported
+    a missing and an uncited reference for one correct citation, and
+    `link` left the mention plain (LFP_Inflows_ECA, KGZ note,
+    2026-12-02)."""
+    lead: set[str] = set()
+    co: set[str] = set()
+    for ref in entries:
+        lead.add(ref.surname)
+        head = reference_head(ref.text) or ""
+        co.update(m.group(1) for m in _CO_AUTHOR_RE.finditer(head))
+    return tuple(sorted(n for n in lead | co if n))
 
 
 def key_for(surname: str, year: str) -> str:

@@ -5790,3 +5790,19 @@ def test_a_PROPOSAL_that_cuts_a_cited_sentence_and_its_entry_passes(
 
     assert n == 0, out
     assert "ACCEPTED" in out, "the header must say which view it read"
+
+
+def test_link_all_links_a_citation_whose_CO_AUTHOR_has_a_two_word_surname():
+    """`link` left "Ajwad and Berger Gonzalez (2018)" plain — 33 of 34
+    linked (LFP_Inflows_ECA, KGZ note, 2026-12-02): the scanner read
+    "Gonzalez (2018)" and no entry answers to that."""
+    from docxkit.citations import link_all
+    parts = make_doc(
+        P(R("As Ajwad and Berger Gonzalez (2018) show.")),
+        P(R("References")),
+        P(R("Ajwad, M. I., and J. Berger Gonzalez. 2018. Jobs. "
+            "Washington, DC: World Bank.")))
+
+    link_all(parts)
+
+    assert "Ajwad and Berger Gonzalez (2018)" in _links(parts)

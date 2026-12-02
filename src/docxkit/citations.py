@@ -68,6 +68,7 @@ from ._cite_grammar import extend_to_name as extend_to_name
 from ._cite_grammar import find_citations as find_citations
 from ._cite_grammar import hyperlink_field as hyperlink_field
 from ._cite_grammar import key_for as key_for
+from ._cite_grammar import known_surnames as known_surnames
 from ._cite_grammar import lead_surname as lead_surname
 from ._cite_grammar import link_in_para as link_in_para
 from ._cite_grammar import masked_visible_text as masked_visible_text
@@ -95,6 +96,7 @@ from ._xml import (
     ENDNOTES,
     FOOTNOTES,
     PARA_RE,
+    TEXT_PARTS,
     Parts,
     internal_links,
     visible_text,
@@ -123,6 +125,7 @@ __all__ = [
     "find_citations",
     "hyperlink_field",
     "key_for",
+    "known_surnames",
     "link_all",
     "link_in_para",
     "link_rest",
@@ -325,8 +328,6 @@ def repair_plan(parts: Parts) -> str:
 #: `\b` keeps `w:delText` and `w:delInstrText` out (they only occur inside
 #: a `w:del` anyway).
 _TRACKED_RE = re.compile(r"<w:(?:ins|del|moveFrom|moveTo)\b")
-_NOTE_AND_BODY = ("word/document.xml", "word/footnotes.xml",
-                  "word/endnotes.xml")
 
 
 def check_citations(docx_path: str | Path, *,
@@ -362,7 +363,7 @@ def check_citations(docx_path: str | Path, *,
     # four ways where its accepted view printed ALL CHECKS PASSED
     # (Aging_Well R153, 2026-12-01, backlog S4).
     tracked = any(_TRACKED_RE.search(parts[name].decode("utf-8", "replace"))
-                  for name in _NOTE_AND_BODY if name in parts)
+                  for name in TEXT_PARTS if name in parts)
     if tracked:
         from ._tracked_gates import accepted_view
         parts = accepted_view(parts)

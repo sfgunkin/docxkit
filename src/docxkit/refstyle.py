@@ -60,6 +60,7 @@ from .citations import (
     _entry_keys,
     find_citations,
     key_for,
+    known_surnames,
     references,
 )
 from .citations import (
@@ -1586,6 +1587,8 @@ def audit(parts: Parts, style: Style = HOUSE, *,
     cited: dict[str, tuple[str, str]] = {}    # key -> (where, snippet)
 
     entry_anchors = _entry_anchors(doc, matches, entries)
+    # what the list spells, so a two-word co-author is read whole
+    surnames = known_surnames(entries)
     entry_keys = [(key_for(r.surname, r.year), frozenset(ks))
                   for r, ks in zip(entries, answers_to, strict=True)]
     linked: list[tuple[int, str, str]] = []
@@ -1593,7 +1596,7 @@ def audit(parts: Parts, style: Style = HOUSE, *,
     def prose(text: str, where: str, xml: str, *,
               in_header: bool = False) -> None:
         cites = _trust_the_links(
-            text, find_citations(text),
+            text, find_citations(text, surnames),
             _credit_links(xml, entry_anchors, where, linked))
         for issue in _check_prose(text, style, cites, listed,
                                   ignore=ignored):

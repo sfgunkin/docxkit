@@ -389,3 +389,37 @@ def test_a_NON_bookmark_above_an_ODD_index_entry_is_numbered_right():
     report = refile(parts)
 
     assert report.refused.startswith("¶6 has "), report.refused
+
+
+def test_a_TWO_WORD_co_author_surname_is_read_whole():
+    """LFP_Inflows_ECA, KGZ note (2026-12-02): "Ajwad and Berger Gonzalez
+    (2018)" — the second author's surname is "Berger Gonzalez" — read as a
+    citation of "Gonzalez (2018)": `missing-ref` for it and `uncited-ref`
+    for the Ajwad entry, on a correct citation. The scanner refuses free
+    capitalised adjacency, and was told only the entries' LEAD surnames."""
+    body = (para(run("Earnings fell (Ajwad and Berger Gonzalez 2018), and "
+                     "Ajwad and Berger Gonzalez (2018) explain why."))
+            + para(run("References"))
+            + para(run("Ajwad, M. I., and J. Berger Gonzalez. 2018. "),
+                   irun("Jobs in the Kyrgyz Republic"),
+                   run(". Washington, DC: World Bank.")))
+
+    report = audit(make_parts(body), page_layout=None)
+
+    assert list(report.cited) == ["ajwad_2018"], report.cited
+    assert not {i.code for i in report.issues} & {"missing-ref",
+                                                   "uncited-ref"}, [
+        (i.code, i.snippet) for i in report.issues]
+
+
+def test_known_surnames_takes_ONLY_multi_word_co_authors():
+    from docxkit.citations import Reference, known_surnames
+    refs = [Reference("Ajwad, M. I., and J. Berger Gonzalez. 2018. Jobs.",
+                      "Ajwad", "2018", 3),
+            Reference("Card, D., A. Krueger, and J. Van Der Klaauw. 1999. "
+                      "Work.", "Card", "1999", 4),
+            Reference("de São José, J., and R. Ruiz. (2019). Care.",
+                      "de São José", "2019", 5)]
+
+    assert known_surnames(refs) == ("Ajwad", "Berger Gonzalez", "Card",
+                                    "Van Der Klaauw", "de São José")

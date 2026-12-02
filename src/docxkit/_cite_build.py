@@ -26,6 +26,7 @@ from ._cite_grammar import (
     extend_to_name,
     find_citations,
     key_for,
+    known_surnames,
     link_in_para,
     masked_visible_text,
     reference_head,
@@ -704,8 +705,8 @@ class _Mentions:
         values decided before the scan, and a tenth that is a view of
         one of the others would be a second place for the same fact.
         """
-        return tuple({ref.surname
-                      for refs in self.by_key.values() for ref in refs})
+        return known_surnames(ref for refs in self.by_key.values()
+                              for ref in refs)
 
     def scan(self, matches: list[re.Match[str]],
              into: dict[int, list[tuple[str, str]]],
