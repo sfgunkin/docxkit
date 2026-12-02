@@ -381,12 +381,11 @@ def _set_colour(run: str, colour: str) -> str:
         at = _AFTER_COLOR_RE.search(live)
         cut = at.start() if at else len(live)
         live = live[:cut] + colour + live[cut:]
-    rpr = run[start:end]
-    open_end = rpr.index(">") + 1
-    if rpr.endswith("/>"):
+    old = run[start:end]
+    if old.endswith("/>"):
         new = f"<w:rPr>{live}{rest}</w:rPr>" if live or rest else ""
     else:
-        new = rpr[:open_end] + live + rest + "</w:rPr>"
+        new = old[:old.index(">") + 1] + live + rest + "</w:rPr>"
     return run[:start] + new + run[end:]
 
 
