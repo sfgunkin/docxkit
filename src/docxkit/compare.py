@@ -112,6 +112,7 @@ from ._compare_read import Media as Media
 from ._compare_read import Para as Para
 from ._compare_read import Part as Part
 from ._compare_read import drawn_media as drawn_media
+from ._compare_read import figure_key as figure_key
 from ._compare_read import load as load
 from ._compare_read import load_parts as load_parts
 from ._compare_read import mask_volatile_fields as mask_volatile_fields
@@ -142,6 +143,7 @@ __all__ = [
     "compare_paras",
     "drawn_media",
     "edge_diff",
+    "figure_key",
     "fmt_diff",
     "fmt_diff_edited",
     "formula_diff",

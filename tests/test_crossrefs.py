@@ -3472,3 +3472,100 @@ def test_link_over_a_caption_marked_in_EITHER_place_adds_no_second_mark(
     assert linked.count('w:name="Table2"') == 1
     assert '<w:hyperlink w:anchor="Table2txt">' in linked
     assert crossrefs.audit(linked)["linked"] == ["Table2"]
+
+
+# --- a rebuilt link wears the colour of the part's links of its kind ----
+
+_BLACK = '<w:color w:val="000000"/>'
+
+
+def _ex_link(n: int, colour: str = _BLACK) -> str:
+    return (f'<w:hyperlink w:anchor="Table{n}"><w:r><w:rPr>'
+            f'<w:rStyle w:val="Hyperlink"/>{colour}</w:rPr>'
+            f"<w:t>Table {n}</w:t></w:r></w:hyperlink>")
+
+
+def _cite_link() -> str:
+    return ('<w:hyperlink w:anchor="Card1999"><w:r><w:rPr>'
+            '<w:rStyle w:val="Hyperlink"/></w:rPr>'
+            "<w:t>Card (1999)</w:t></w:r></w:hyperlink>")
+
+
+def _ex_caption(n: int) -> str:
+    return para(f'<w:bookmarkStart w:id="{n}" w:name="Table{n}"/>'
+                + run(f"Table {n}. Panel {n}")
+                + f'<w:bookmarkEnd w:id="{n}"/>')
+
+
+def _house_doc(*colours: str, mention: str = run("Table 2 summarizes.")
+               ) -> str:
+    return doc(para(run("Results ") + "".join(
+                   _ex_link(k % 3 + 1, c) for k, c in enumerate(colours))),
+               para(run("See ") + _cite_link() + _cite_link()
+                    + _cite_link() + _cite_link() + _cite_link()),
+               para(mention),
+               *(_ex_caption(n) for n in (1, 2, 3)))
+
+
+def test_a_rebuilt_exhibit_link_is_set_like_the_papers_other_exhibit_links():
+    """Month_of_birth R44 (2026-11-30): Word dropped a paragraph's run
+    colour, the rebuilt Table 7 link took the split run's properties and
+    rendered in the style's blue among 34 black exhibit links. Citation
+    links are another kind and do not vote: five style-blue ones here
+    against three black exhibit links."""
+    xml, counts = crossrefs.link_more(_house_doc(_BLACK, _BLACK, _BLACK))
+
+    assert counts["Table2"] == 1
+    rebuilt = paragraph_holding(xml, "summarizes")
+    assert _BLACK in rebuilt, "the new link must be black like the others"
+    assert rebuilt.index('<w:rStyle w:val="Hyperlink"/>') < rebuilt.index(
+        _BLACK), "w:color follows w:rStyle in the schema"
+
+
+def test_a_house_of_STYLE_COLOURED_links_takes_an_explicit_colour_OFF():
+    """The other direction: the prose run states black, the paper's
+    exhibit links state nothing, so the new link must state nothing."""
+    black_prose = (f"<w:r><w:rPr>{_BLACK}</w:rPr>"
+                   "<w:t>Table 2 summarizes.</w:t></w:r>")
+
+    xml, _ = crossrefs.link_more(_house_doc("", "", "", mention=black_prose))
+
+    rebuilt = paragraph_holding(xml, "summarizes")
+    link = rebuilt[rebuilt.index("<w:hyperlink"):
+                   rebuilt.index("</w:hyperlink>")]
+    assert _BLACK not in link
+    assert rebuilt.count(_BLACK) == 1, "the prose after it keeps it"
+
+
+def test_with_NO_majority_a_rebuilt_link_keeps_the_split_runs_properties():
+    red = '<w:color w:val="FF0000"/>'
+    src = _house_doc(_BLACK, red, "", _BLACK, red)
+
+    xml, _ = crossrefs.link_more(src)
+
+    rebuilt = paragraph_holding(xml, "summarizes")
+    assert "<w:color" not in rebuilt
+
+
+def test_an_author_link_already_there_keeps_its_bytes():
+    """Only NEW links are dressed: the odd red one stays red."""
+    red = '<w:color w:val="FF0000"/>'
+    src = _house_doc(_BLACK, _BLACK, _BLACK, _BLACK, red)
+
+    xml, _ = crossrefs.link_more(src)
+
+    assert paragraph_holding(xml, "Results") == paragraph_holding(src,
+                                                                  "Results")
+    assert _BLACK in paragraph_holding(xml, "summarizes")
+
+
+def test_the_house_colour_reads_FIELD_links_too():
+    field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             '<w:r><w:instrText xml:space="preserve"> HYPERLINK \\l "Table1" '
+             "</w:instrText></w:r>"
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+             f"<w:r><w:rPr>{_BLACK}</w:rPr><w:t>Table 1</w:t></w:r>"
+             '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    xml = doc(para(field), para(field), para(field + _ex_link(2, "")))
+
+    assert crossrefs.house_link_colour(xml, {"Table1", "Table2"}) == _BLACK

@@ -44,7 +44,7 @@ from __future__ import annotations
 import html
 import re
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -60,6 +60,7 @@ from ._xml import (
     T_RE,
     WT_RE,
     field_anchors,
+    field_spans,
     hoist_links_out_of_tracked,
     live_properties,
     own_properties,
@@ -101,6 +102,7 @@ __all__ = [
     "field_targets",
     "fieldless",
     "find_captions",
+    "house_link_colour",
     "link",
     "link_more",
     "link_notes",
@@ -308,6 +310,120 @@ def _with_hyperlink_style(rpr: str) -> str:
     else:
         inner = _HYPERLINK_STYLE + inner       # w:rStyle opens EG_RPrBase
     return rpr[:open_end] + inner + rpr[close_at:]
+
+
+_COLOR_RE = re.compile(r"<w:color\b[^>]*/>")
+_ANCHOR_ATTR_RE = re.compile(r'\s*w:anchor="([^"]*)"')
+_FIELD_ANCHOR_RE = re.compile(r'HYPERLINK\s+\\l\s+"([^"]+)"')
+_SEPARATE_RE = re.compile(r'w:fldCharType="separate"')
+#: what follows `w:color` in EG_RPrBase: a colour goes before the first
+#: of these a run states, or last
+_AFTER_COLOR = ("spacing", "w", "kern", "position", "sz", "szCs",
+                "highlight", "u", "effect", "bdr", "shd", "fitText",
+                "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout",
+                "specVanish", "oMath", "rPrChange")
+_AFTER_COLOR_RE = re.compile(
+    r"<w:(?:" + "|".join(_AFTER_COLOR) + r")\b")
+
+
+def _run_colour(run: str) -> str:
+    """The `w:color` element a run states in its live properties, or ""."""
+    own = own_properties(run, "rPr")
+    if own is None:
+        return ""
+    m = _COLOR_RE.search(live_properties(own[2]))
+    return m.group(0) if m else ""
+
+
+def _first_text_run(xml: str) -> str | None:
+    return next((r.group(0) for r in RUN_RE.finditer(xml)
+                 if WT_RE.search(r.group(0))), None)
+
+
+def house_link_colour(xml: str, names: Iterable[str]) -> str | None:
+    """The colour the part's links to `names` are set in, by majority.
+
+    ``"<w:color …/>"`` when more than half of them state that colour,
+    ``""`` when more than half state none (the Hyperlink style's own),
+    ``None`` when there are no such links or no majority. Both link forms
+    are read, the element and the ``HYPERLINK \\l`` field."""
+    wanted = set(names)
+    seen: list[str] = []
+    for hm in _HYPERLINK_RE.finditer(xml):
+        anchor = _ANCHOR_ATTR_RE.search(hm.group(0)[:hm.group(0).find(">")])
+        run = _first_text_run(hm.group(0))
+        if anchor and anchor.group(1) in wanted and run is not None:
+            seen.append(_run_colour(run))
+    for _start, _end, body in field_spans(xml):
+        target = _FIELD_ANCHOR_RE.search(" ".join(INSTR_RE.findall(body)))
+        sep = _SEPARATE_RE.search(body)
+        if target is None or sep is None or target.group(1) not in wanted:
+            continue
+        run = _first_text_run(body[sep.end():])
+        if run is not None:
+            seen.append(_run_colour(run))
+    if not seen:
+        return None
+    colour, n = Counter(seen).most_common(1)[0]
+    return colour if 2 * n > len(seen) else None
+
+
+def _set_colour(run: str, colour: str) -> str:
+    """`run` with its live colour replaced by `colour` ("" removes it)."""
+    own = own_properties(run, "rPr")
+    if own is None:
+        return (run if not colour else
+                run.replace(">", f"><w:rPr>{colour}</w:rPr>", 1))
+    start, end, inner = own
+    live = live_properties(inner)
+    rest = inner[len(live):]
+    live = _COLOR_RE.sub("", live)
+    if colour:
+        at = _AFTER_COLOR_RE.search(live)
+        cut = at.start() if at else len(live)
+        live = live[:cut] + colour + live[cut:]
+    rpr = run[start:end]
+    open_end = rpr.index(">") + 1
+    if rpr.endswith("/>"):
+        new = f"<w:rPr>{live}{rest}</w:rPr>" if live or rest else ""
+    else:
+        new = rpr[:open_end] + live + rest + "</w:rPr>"
+    return run[:start] + new + run[end:]
+
+
+def _dress_new_links(before: str, after: str, names: Iterable[str]) -> str:
+    """Set each link to `names` that `after` has and `before` did not in
+    the colour the part's existing links to them are set in.
+
+    A rebuilt link took its run properties from the run it split, so a
+    paragraph whose colour Word had dropped gave a link in the style's
+    blue among 34 black ones (Month_of_birth R44, 2026-11-30, backlog
+    S4). Only NEW links are touched — a link the author already had keeps
+    its bytes — and with no majority to follow nothing is."""
+    wanted = set(names)
+    colour = house_link_colour(before, wanted)
+    if colour is None:
+        return after
+
+    def key(block: str) -> str:
+        return _ANCHOR_ATTR_RE.sub("", block, count=1)
+
+    new = (Counter(key(m.group(0)) for m in _HYPERLINK_RE.finditer(after))
+           - Counter(key(m.group(0)) for m in _HYPERLINK_RE.finditer(before)))
+    if not new:
+        return after
+    for hm in reversed(list(_HYPERLINK_RE.finditer(after))):
+        block = hm.group(0)
+        anchor = _ANCHOR_ATTR_RE.search(block[:block.find(">")])
+        if (anchor is None or anchor.group(1) not in wanted
+                or new[key(block)] <= 0):
+            continue
+        new[key(block)] -= 1
+        dressed = RUN_RE.sub(lambda r: (_set_colour(r.group(0), colour)
+                                        if WT_RE.search(r.group(0))
+                                        else r.group(0)), block)
+        after = after[:hm.start()] + dressed + after[hm.end():]
+    return after
 
 
 class _RunParts(NamedTuple):
@@ -894,6 +1010,7 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
     already in use there; ids are unique document-wide, not part-wide.
     """
     report = LinkReport()
+    before = xml
     captions = find_captions(xml, labels=labels)
     seen: set[str] = set()
     fielded = field_targets(xml)
@@ -1035,7 +1152,7 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
     # a mention in tracked text was linked where it stood, inside the
     # `w:ins`; turn each such link inside out (backlog S2, 2026-11-15)
     xml, _hoisted = hoist_links_out_of_tracked(xml, other_parts)
-    return xml, report
+    return _dress_new_links(before, xml, named), report
 
 
 #: A caption numbers ITSELF with `SEQ Table \* ARABIC` in a field
@@ -1304,6 +1421,7 @@ def link_more(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
     """
     from .citations import masked_visible_text, wrap_visible_span
 
+    before = xml
     captions = find_captions(xml, labels=labels)
     counts: dict[str, int] = {}
     caption_spans = {(c.start, c.end) for c in captions}
@@ -1339,6 +1457,7 @@ def link_more(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
     # before the re-homing: a marker is rebuilt around the first link,
     # and around a link still inside a `w:ins` it would be inside it too
     xml, _hoisted = hoist_links_out_of_tracked(xml, other_parts)
+    xml = _dress_new_links(before, xml, {c.name for c in captions})
     return (_rehome_markers(xml, captions, other_parts, counts,
                             move=rehome), counts)
 
