@@ -24,7 +24,6 @@ run, and a split that moved a name would be a split that broke a build.
 from __future__ import annotations
 
 import re
-
 from pathlib import Path
 
 # re-exported from _cite_audit: `as` form marks it deliberate
