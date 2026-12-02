@@ -2956,7 +2956,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "the RENDER; the house rule is a right-aligned "
                         'footer. "any" turns the check off')
     p.add_argument("--keep-pdf", metavar="PATH",
-                   help="keep the render instead of using a temp file")
+                   help="keep the render instead of using a temp file; "
+                        "a folder gets <document name>.pdf")
     p.set_defaults(fn=cmd_pages)
 
     p = sub.add_parser(

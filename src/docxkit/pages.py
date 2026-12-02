@@ -245,7 +245,14 @@ def _rendered(docx: str | Path,
     from .word import export_pdf
 
     if keep_pdf is not None:
-        yield export_pdf(docx, keep_pdf)
+        # A folder means "keep it in here": the render is named after the
+        # document. Passed straight through, Word wrote nothing and the
+        # reader died on the folder as an INTERNAL error, exit 70
+        # (Aging_Well R153, 2026-12-01).
+        target = Path(keep_pdf)
+        if target.is_dir():
+            target = target / (Path(docx).stem + ".pdf")
+        yield export_pdf(docx, target)
         return
     staging = Path(tempfile.mkdtemp(prefix="docxkit_pages_"))
     try:

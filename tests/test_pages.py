@@ -327,6 +327,22 @@ def test_a_named_pdf_is_written_where_it_was_asked_for_and_KEPT(tmp_path,
     assert wanted.exists(), "a kept PDF is the whole point of the argument"
 
 
+def test_a_FOLDER_given_as_keep_pdf_gets_the_render_named_after_the_document(
+        tmp_path, monkeypatch):
+    """`pages --keep-pdf <dir>` died with an internal error (exit 70):
+    the folder went to Word and to the reader as if it were the PDF
+    (Aging_Well R153, 2026-12-01)."""
+    seen: dict[str, Any] = {}
+    _fake_render(monkeypatch, seen)
+    folder = tmp_path / "renders"
+    folder.mkdir()
+
+    assert sheets(tmp_path / "paper.docx", keep_pdf=folder) == []
+
+    assert seen["asked"] == folder / "paper.pdf"
+    assert (folder / "paper.pdf").exists()
+
+
 def test_an_unnamed_render_goes_to_a_staging_file_that_is_REMOVED(
         tmp_path, monkeypatch):
     """The other branch: a temporary directory, a file inside it called
