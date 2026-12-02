@@ -43,7 +43,8 @@ Layers reported
   PARAGRAPH  indent, spacing, alignment, keep-with-next — resolved through
              the style cascade. Nothing read w:pPr until 2026-08-31, so a
              reference list that lost its hanging indent passed
-             --expect-clean in silence
+             --expect-clean in silence. A picture paragraph has no text
+             to match on, and pairs by its caption (since 2026-12-02)
   INTEGRITY  bookmark start/end balance, dangling hyperlink anchors, cite_/ref_
              pairing, and citation/footnote fields STRIPPED by Word's edit
              (a paragraph that had a field in A but is plain text in B)
@@ -85,6 +86,7 @@ from ._compare_diff import FormulaChange as FormulaChange
 from ._compare_diff import Report as Report
 from ._compare_diff import bookmark_names as bookmark_names
 from ._compare_diff import compare_comments as compare_comments
+from ._compare_diff import compare_figures as compare_figures
 from ._compare_diff import compare_furniture as compare_furniture
 from ._compare_diff import compare_media as compare_media
 from ._compare_diff import compare_paras as compare_paras
@@ -134,6 +136,7 @@ __all__ = [
     "compare",
     "compare_comments",
     "compare_docs",
+    "compare_figures",
     "compare_furniture",
     "compare_media",
     "compare_paras",
@@ -185,6 +188,7 @@ def compare_docs(a: Doc, b: Doc) -> Report:
         if pa is not None and pb is not None:
             compare_paras(pa.paras, pb.paras, report, pa.label,
                           surviving=surviving)
+            compare_figures(pa, pb, report)
         elif pa is not None and pa.paras:
             report["structure"].append({"type": "PART REMOVED",
                                         "part": pa.label,

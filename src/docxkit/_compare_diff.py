@@ -19,6 +19,7 @@ from ._compare_read import (
     WT_RE,
     Doc,
     Para,
+    Part,
     _fields,
     _media_of,
     drawn_media,
@@ -856,6 +857,39 @@ def compare_paras(a: list[Para], b: list[Para], report: Report,
 
     align.structure()
     return report
+
+
+def compare_figures(a: Part, b: Part, report: Report) -> None:
+    """PARAGRAPH and style, for the picture paragraphs of one pair of
+    parts, paired by caption (:attr:`Part.figures`).
+
+    Every other paragraph layer pairs by text, and a paragraph holding
+    only a drawing has none, so its alignment, indent, spacing and
+    keep-with-next were invisible: an author centred Figure 1, the one
+    edit of the save, and ``--expect-clean`` passed (LFP_Inflows_ECA,
+    2026-12-01, backlog S2). A figure whose caption is new or gone is
+    left unpaired — MEDIA and STRUCTURE already speak for it.
+    """
+    for key, pa in a.figures.items():
+        pb = b.figures.get(key)
+        if pb is None:
+            continue
+        restyled = pa.pstyle != pb.pstyle
+        if pa.ppr == pb.ppr and not restyled:
+            continue
+        styles = ([f"style {pa.pstyle or '∅'}"],
+                  [f"style {pb.pstyle or '∅'}"]) if restyled else ([], [])
+        caption = key.split("\x00")[0]
+        entry: dict[str, Any] = {
+            "context": f"<picture above: {caption[:44]}>" if caption
+            else "<picture>",
+            "from": styles[0] + sorted(pa.ppr - pb.ppr),
+            "to": styles[1] + sorted(pb.ppr - pa.ppr)}
+        if a.label != "body":
+            entry["part"] = a.label
+        if pa.at:
+            entry["at"] = pa.at
+        report["paragraph"].append(entry)
 
 
 def compare_furniture(a: Doc, b: Doc, report: Report) -> None:

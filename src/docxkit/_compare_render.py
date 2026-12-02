@@ -97,7 +97,7 @@ def _format(report: Report) -> int:
 
 def _paragraph(report: Report) -> int:
     _head("PARAGRAPH  (indent, spacing, alignment, keep-with-next — "
-          "text-matched paras)")
+          "text-matched paras; a picture by its caption)")
     print("  Resolved through the style cascade, so a value stated "
           "directly on one side and inherited on the other is not a "
           "difference. Read a deliberate typesetting pass here and "

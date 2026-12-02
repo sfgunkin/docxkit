@@ -483,3 +483,69 @@ def test_an_indent_in_the_NEW_attribute_names_is_the_SAME_property(tmp_path):
     report = compare(*_pair(tmp_path, old, new))
 
     assert report["paragraph"] == [], report["paragraph"]
+
+
+# --------------------------------------------- a picture has no text ------
+
+_DRAWING = ('<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxml'
+            'formats.org/drawingml/2006/wordprocessingDrawing"/>'
+            '</w:drawing></w:r>')
+
+
+def _figure(ppr: str = "") -> str:
+    props = f"<w:pPr>{ppr}</w:pPr>" if ppr else ""
+    return f"<w:p>{props}{_DRAWING}</w:p>"
+
+
+def _exhibits(*aligns: str, order: tuple[int, ...] = (0, 1, 2)) -> str:
+    """Three figures, each over its own caption, in `order`."""
+    out = []
+    for k in order:
+        jc = f'<w:jc w:val="{aligns[k]}"/>' if aligns[k] else ""
+        out.append(_figure(jc)
+                   + _para(text=f"Figure {k + 1}. Panel number {k + 1}"))
+    return _para(text="Results are shown below.") + "".join(out)
+
+
+def test_a_figure_the_author_CENTRED_fails_the_gate(tmp_path):
+    """The only edit of an author's save (LFP_Inflows_ECA, 2026-12-01):
+    Figure 2's drawing paragraph went from the inherited `both` to
+    `center`. A paragraph holding only a drawing has no text, so the
+    text-matched PARAGRAPH layer never paired it, and the report said
+    `PARAGRAPH (none)`."""
+    report = compare(*_pair(tmp_path, _exhibits("", "", ""),
+                            _exhibits("", "center", "")))
+
+    (entry,) = report["paragraph"]
+    assert entry["from"] == ["align left"] and entry["to"] == ["align center"]
+    assert "Figure 2" in entry["context"], "it must say WHICH figure"
+    assert report["text"] == [] and report["structure"] == []
+
+    code, out = _rendered(report)
+    assert code == 1, "--expect-clean must FAIL on it"
+    assert "align center" in out
+
+
+def test_figures_REORDERED_with_their_captions_are_not_a_change(tmp_path):
+    """Paired by caption, not by position: three figures that travel
+    with their captions, alignment untouched, are no PARAGRAPH change,
+    even where each lands beside a figure set differently."""
+    aligns = ("center", "", "right")
+
+    report = compare(*_pair(tmp_path, _exhibits(*aligns),
+                            _exhibits(*aligns, order=(2, 0, 1))))
+
+    assert report["paragraph"] == [], report["paragraph"]
+
+
+def test_a_picture_inline_IN_PROSE_is_left_to_the_text_layers(tmp_path):
+    """A paragraph with words and a drawing is text-matched already;
+    pairing it again by caption would report its alignment twice."""
+    prose = ("<w:p><w:pPr>{}</w:pPr><w:r><w:t>Seen here</w:t></w:r>"
+             + _DRAWING + "</w:p>")
+
+    report = compare(*_pair(tmp_path,
+                            prose.format('<w:jc w:val="left"/>'),
+                            prose.format('<w:jc w:val="center"/>')))
+
+    assert len(report["paragraph"]) == 1

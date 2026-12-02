@@ -18,6 +18,7 @@ import html
 import posixpath
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Iterator
 from difflib import SequenceMatcher
 from typing import TypedDict
@@ -884,13 +885,19 @@ def _media_of(raw: Parts) -> dict[str, Media]:
 class Part:
     """One text-bearing part, with its paragraphs already extracted."""
 
-    __slots__ = ("blob", "label", "name", "paras", "xml")
+    __slots__ = ("blob", "figures", "label", "name", "paras", "xml")
 
     name: str
     label: str
     xml: str
     paras: list[Para]
     blob: str
+    figures: dict[str, Para]
+    """The paragraphs that hold a picture and no text, by caption key
+    (:func:`figure_key`). Every other layer pairs paragraphs by their
+    text, so these were never paired at all: an author who centred
+    Figure 1 — the only edit of the save — got ``PARAGRAPH (none)``
+    (LFP_Inflows_ECA, 2026-12-01, backlog S2)."""
 
     def __init__(self, name: str, xml: str,
                  cascade: Cascade | None = None) -> None:
@@ -901,11 +908,38 @@ class Part:
         self.label = "body" if stem == "document" else stem
         self.xml = mask_volatile_fields(xml)
         at = _addresses(self.xml)
+        found = list(P_RE.finditer(self.xml))
         self.paras = [p for p in (Para(m.group(0), at.get(m.start(), ""),
                                        cascade)
-                                  for m in P_RE.finditer(self.xml))
+                                  for m in found)
                       if p.text]
         self.blob = " ".join(p.text for p in self.paras)
+        raw = [m.group(0) for m in found]
+        self.figures = {}
+        # two panels in two paragraphs over one caption stay two
+        under: Counter[str] = Counter()
+        for i, m in enumerate(found):
+            if not _DRAWS_RE.search(raw[i]):
+                continue
+            para = Para(raw[i], at.get(m.start(), ""), cascade)
+            if para.text:           # a picture inline in prose: TEXT's
+                continue
+            key = figure_key(raw, i)
+            self.figures[f"{key}\x00{under[key]}"] = para
+            under[key] += 1
+
+
+#: What makes a paragraph a picture: a DrawingML drawing, a VML picture,
+#: or an embedded object.
+_DRAWS_RE = re.compile(r"<w:(?:drawing|pict|object)\b")
+
+
+def figure_key(paras: list[str], i: int) -> str:
+    """What pairs a picture paragraph across two versions: its caption,
+    the nearest paragraph with text (:func:`_caption`) — the key the
+    MEDIA layer pairs drawings by, so the two layers agree on which
+    figure is which through a reorder."""
+    return _caption(paras, i)[:200]
 
 
 class Doc:
