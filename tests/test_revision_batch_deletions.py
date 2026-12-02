@@ -280,26 +280,57 @@ def test_ONE_of_two_cuts_rejected_excuses_neither(tmp_path):
     assert "lost 2 thing(s)" in str(caught.value)
 
 
-def test_a_cut_of_the_note_MARK_alone_is_not_proven_accepted(tmp_path):
-    """The batch deletes only the reference, no words. Accepted, or
-    rejected and eaten by Word, the page reads the same, so nothing
-    proves which: it stays a loss, and `--accept-loss` is the way on."""
-    paper = _round(tmp_path, deleted=frozenset(), promote=False)
+def _mark_only_round(tmp_path, *, also_worded: bool = False):
+    """A round whose batch cuts note 2's REFERENCE alone, no words —
+    and, with `also_worded`, note 4 with its sentence as well."""
+    paper = _round(tmp_path, deleted=frozenset({4}) if also_worded
+                   else frozenset(), promote=False)
     batch = package.read_parts(paper.batch)
     doc = batch["word/document.xml"].decode().replace(
         para(run("Claim 2."), _ref(2)),
         para(run("Claim 2."), _del(_ref(2), 402)))
-    notes = _footnotes(NOTES, frozenset({2}))
+    gone = frozenset({2, 4}) if also_worded else frozenset({2})
     write(paper.batch, {**batch, "word/document.xml": doc.encode(),
-                        "word/footnotes.xml": notes.encode()})
+                        "word/footnotes.xml":
+                        _footnotes(NOTES, gone).encode()})
     guard.stamp(paper.batch, base_sha256=guard.sha256(paper.prev))
     revision.promote(paper)
+    return paper
+
+
+def test_a_cut_of_the_note_MARK_alone_is_TRUSTED_once_the_kind_is_proven(
+        tmp_path):
+    """The batch deletes only the reference, no words. Accepted, or
+    rejected and eaten by Word, the page reads the same, so the place
+    proves nothing. It was a loss until 2026-12-02, and Month_of_birth
+    R41 named four such notes by hand with `--accept-loss`; trusting it
+    when the notes are built on the truth and the accepted view IS the
+    hand-back is the author's call."""
+    paper = _mark_only_round(tmp_path)
     _accept_all(paper)
 
     report = revision.ingest(paper.working, paper.prev, paper=paper)
 
+    assert [x.kind for x in report.deleted] == ["footnote"]
+    assert report.lost == []
+
+
+def test_a_mark_only_cut_beside_a_REJECTED_worded_cut_excuses_neither(
+        tmp_path):
+    """Trusting the mark-only cut must not trust the kind: note 4's cut
+    has words, the author rejects it and Word eats the note anyway, and
+    the words show the rejection — both notes stay losses."""
+    paper = _mark_only_round(tmp_path, also_worded=True)
+    accepted = _accept_all(paper)
+    doc = accepted["word/document.xml"].decode().replace(
+        para(run("Claim 3."), _ref(3)),
+        para(run("Claim 3."), _ref(3)) + para(run("Claim 4.")))
+    write(paper.working, {**accepted, "word/document.xml": doc.encode()})
+
+    report = revision.ingest(paper.working, paper.prev, paper=paper)
+
     assert report.deleted == []
-    assert [x.kind for x in report.lost] == ["footnote"]
+    assert sorted(x.kind for x in report.lost) == ["footnote", "footnote"]
 
 
 def test_the_excused_note_is_NAMED_by_its_own_words(tmp_path):

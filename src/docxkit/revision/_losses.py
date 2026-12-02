@@ -744,7 +744,7 @@ def _reading(texts: Sequence[tuple[str, int]], drop: int) -> str:
 
 
 def _accepted_here(texts: Sequence[tuple[str, int]], at: int,
-                   handback: str, proposed: str) -> bool:
+                   handback: str, proposed: str) -> bool | None:
     """Does the hand-back read the proposal ACCEPTED at `at`, and not
     rejected?
 
@@ -757,6 +757,11 @@ def _accepted_here(texts: Sequence[tuple[str, int]], at: int,
     twice in the hand-back, or twice in the proposal accepted
     (`proposed`), as a context repeated by duplicated table rows is
     (review of 2026-10-24).
+
+    `None` for the cut with no words: both readings are one, so the place
+    is no evidence either way. Not False, which is evidence AGAINST —
+    :func:`batch_deletions` trusts a mark-only cut on the author's call
+    (2026-12-02) and must still refuse a cut the words show rejected.
     """
     def changed(i: int) -> bool:
         text, state = texts[i]
@@ -784,7 +789,9 @@ def _accepted_here(texts: Sequence[tuple[str, int]], at: int,
     window = texts[lo:hi]
     accepted = head + _norm("".join(t for t, s in window if s != _DEL)) + tail
     rejected = head + _norm("".join(t for t, s in window if s != _INS)) + tail
-    return (accepted != rejected and _once(accepted, handback)
+    if accepted == rejected:
+        return None
+    return (_once(accepted, handback)
             and _once(accepted, proposed) and rejected not in handback)
 
 
@@ -794,7 +801,7 @@ _Read = tuple[list[tuple[str, int]], list[_Mark], str, str]
 def _places(proposal: Parts, working: Parts,
             wanted: Callable[[_Mark], bool],
             read: dict[str, _Read] | None = None,
-            ) -> list[tuple[_Mark, bool]]:
+            ) -> list[tuple[_Mark, bool | None]]:
     """Every `wanted` mark in the proposal's text parts, each with
     whether the hand-back shows its place ACCEPTED (:func:`_accepted_here`).
 
@@ -810,7 +817,7 @@ def _places(proposal: Parts, working: Parts,
     from ..tracked import _root
 
     read = {} if read is None else read
-    out: list[tuple[_Mark, bool]] = []
+    out: list[tuple[_Mark, bool | None]] = []
     for name in TEXT_PARTS:
         if name not in read:
             texts, marks = _stream(_root(proposal, name))
@@ -824,8 +831,8 @@ def _places(proposal: Parts, working: Parts,
         seen = Counter((m.kind, m.key) for m in marks)
         for mark in chosen:
             unique = mark.kind == "link" or seen[(mark.kind, mark.key)] == 1
-            out.append((mark, unique and _accepted_here(
-                texts, mark.at, handback, proposed)))
+            out.append((mark, _accepted_here(texts, mark.at, handback,
+                                             proposed) if unique else False))
     return out
 
 
@@ -872,8 +879,13 @@ def batch_deletions(gone: Sequence[Loss], working: Parts, prev: Parts,
     unequal and every bookmark the batch cut LOST (review of
     2026-10-24). A cut with no words in it — the reference mark alone,
     HPPA's footnote 8 — reads the same accepted, or rejected with its
-    note eaten by Word, and is never shown: it stays a loss, and
-    ``--accept-loss`` is the way past it.
+    note eaten by Word, and so cannot be shown. It was kept a loss until
+    2026-12-02; it is now TRUSTED when the kind is built on the truth
+    and its accepted view equals the hand-back, which is the author's
+    call after Month_of_birth R41 had to name six notes by hand, four of
+    them mark-only. The residue — rejected, and the note then eaten by
+    Word — is the accepted risk. A cut whose words show it rejected still
+    refuses the whole kind.
 
     A link was excused on the equality and "its words are gone" alone
     until 2026-10-24, the one kind the place was never asked of: the
@@ -912,7 +924,13 @@ def batch_deletions(gone: Sequence[Loss], working: Parts, prev: Parts,
     read: dict[str, _Read] = {}
     for kind in sorted(equal & {"footnote", "endnote"}):
         cut = _places(proposal, working, _cut_of(kind), read)
-        if cut and all(ok for _m, ok in cut):
+        # A cut with no words (`None`) is trusted here and nowhere else:
+        # the kind is built on the truth and its accepted view IS the
+        # hand-back, and the residue — a mark-only cut rejected whose note
+        # Word then ate — is the author's accepted risk (2026-12-02, after
+        # Month_of_birth R41 named six notes by hand, four of them
+        # mark-only). One cut the words show REJECTED still refuses all.
+        if cut and all(ok is not False for _m, ok in cut):
             shown[kind] = _cut_named(kind, {m.key for m, _ok in cut},
                                      rejected, gone)
     links = "link" in equal and _links_shown(proposal, working, accepted,
