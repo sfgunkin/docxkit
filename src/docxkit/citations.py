@@ -23,7 +23,6 @@ run, and a split that moved a name would be a split that broke a build.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 # re-exported from _cite_audit: `as` form marks it deliberate
@@ -96,7 +95,6 @@ from ._xml import (
     ENDNOTES,
     FOOTNOTES,
     PARA_RE,
-    TEXT_PARTS,
     Parts,
     internal_links,
     visible_text,
@@ -324,16 +322,11 @@ def repair_plan(parts: Parts) -> str:
     return "\n".join(lines).rstrip()
 
 
-#: A tracked insertion, deletion or move: what makes a file a redline.
-#: `\b` keeps `w:delText` and `w:delInstrText` out (they only occur inside
-#: a `w:del` anyway).
-_TRACKED_RE = re.compile(r"<w:(?:ins|del|moveFrom|moveTo)\b")
-
-
 def check_citations(docx_path: str | Path, *,
                     parts: Parts | None = None,
                     later_mentions: bool = False,
-                    ignore: frozenset[str] | set[str] = IGNORED_LEADS) -> int:
+                    ignore: frozenset[str] | set[str] = IGNORED_LEADS,
+                    accepted: bool = False) -> int:
     """Print the link audit for a manuscript; the count of issues found.
 
     The CLI entry (``docxkit citations``) and the drop-in replacement for
@@ -353,24 +346,17 @@ def check_citations(docx_path: str | Path, *,
     round — while printing the snapshot banner that promises a result.
     `docx_path` is still what the report NAMES, so the header line says
     the manuscript rather than a temporary copy of it.
+
+    ``accepted=True`` says, under the header, that `parts` is a redline's
+    accepted view — what ``docxkit citations`` audits a redline as. The
+    choice is the CLI's: this module sits below `tracked`.
     """
     if parts is None:
         parts = read_parts(docx_path)
-    # A REDLINE is audited as its reader will have it: every revision
-    # accepted. Bookmarks cannot be tracked, so the `<key>txt` pair round a
-    # deleted citation stays live in the XML, and the audit paired it with
-    # the deleted field and the deleted entry — a correct proposal failed
-    # four ways where its accepted view printed ALL CHECKS PASSED
-    # (Aging_Well R153, 2026-12-01, backlog S4).
-    tracked = any(_TRACKED_RE.search(parts[name].decode("utf-8", "replace"))
-                  for name in TEXT_PARTS if name in parts)
-    if tracked:
-        from ._tracked_gates import accepted_view
-        parts = accepted_view(parts)
     issues, stats = audit_links(parts, ignore=ignore,
                                 later_mentions=later_mentions)
     print(f"Document: {docx_path}")
-    if tracked:
+    if accepted:
         print("Read with every tracked change ACCEPTED (the file holds "
               "revisions)")
     print(f"Paragraphs: {stats['paragraphs']}")

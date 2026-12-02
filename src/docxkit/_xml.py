@@ -1635,6 +1635,11 @@ PARA_OPEN_RE = re.compile(r"<w:p\b[^>]*?(/?)>")
 #: new text drops them, since new text is nobody's pending change.
 MARK_REVISION_RE = re.compile(r"<w:(?:ins|del|moveFrom|moveTo)\b[^>]*/>")
 
+#: A picture, in any of the three forms Word writes one: a DrawingML
+#: drawing, a VML picture, an embedded object. One pattern for every
+#: reader that asks whether a paragraph draws (house, compare).
+PICTURE_RE = re.compile(r"<w:(?:drawing|pict|object)\b")
+
 
 def _own_children(inner: str) -> Iterator[tuple[str, int, int]]:
     """``(tag, start, end)`` of each DIRECT child of a properties element.

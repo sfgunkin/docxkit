@@ -5757,8 +5757,16 @@ def _deleted_para(inner: str, rid: int) -> str:
             f"</w:pPr>{_tracked_delete(inner, rid)}</w:p>")
 
 
+def _cli_citations(monkeypatch, path) -> int:
+    from docxkit.cli import main
+    monkeypatch.setattr("sys.argv", ["docxkit", "citations", str(path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    return 0 if exc.value.code is None else int(exc.value.code)
+
+
 def test_a_PROPOSAL_that_cuts_a_cited_sentence_and_its_entry_passes(
-        tmp_path, capsys):
+        tmp_path, capsys, monkeypatch):
     """Aging_Well R153 (2026-12-01): a sentence citing Nakajima and
     Telyukova (2020) cut, and the entry dropped, both tracked. The audit
     read the deleted field and the deleted entry as live, paired them with
@@ -5785,11 +5793,16 @@ def test_a_PROPOSAL_that_cuts_a_cited_sentence_and_its_entry_passes(
             "Nakajima2020txt", "Nakajima, M. (2020). Housing.")), 950))
     path = write(tmp_path / "proposal.docx", parts)
 
-    n = check_citations(path)
+    code = _cli_citations(monkeypatch, path)
     out = capsys.readouterr().out
 
-    assert n == 0, out
+    assert code == 0, out
     assert "ACCEPTED" in out, "the header must say which view it read"
+
+    # and a file with no revision is read as it stands, and says nothing
+    plain = write(tmp_path / "plain.docx", make_doc(P(R("No citations."))))
+    assert _cli_citations(monkeypatch, plain) == 0
+    assert "ACCEPTED" not in capsys.readouterr().out
 
 
 def test_link_all_links_a_citation_whose_CO_AUTHOR_has_a_two_word_surname():

@@ -149,9 +149,22 @@ def cmd_citations(args: argparse.Namespace) -> int:
     # second read was of the live path and refused the moment Word held
     # it — under the snapshot banner the first read had already printed.
     parts = _package(args.docx, read_only=True)
-    found = check_citations(args.docx, parts=parts,
+    # A REDLINE is audited as its reader will have it: every revision
+    # accepted. Bookmarks cannot be tracked, so the `<key>txt` pair round a
+    # deleted citation stays live in the XML, and the audit paired it with
+    # the deleted field and the deleted entry — a correct proposal failed
+    # four ways where its accepted view printed ALL CHECKS PASSED
+    # (Aging_Well R153, 2026-12-01, backlog S4).
+    from ._xml import MARK_REVISION_RE, TEXT_PARTS
+    from .revisions import spans
+    from .tracked import accepted_view
+    texts = [parts[n].decode("utf-8", "replace")
+             for n in TEXT_PARTS if n in parts]
+    redline = any(spans(t) or MARK_REVISION_RE.search(t) for t in texts)
+    found = check_citations(args.docx,
+                            parts=accepted_view(parts) if redline else parts,
                             later_mentions=args.later_mentions,
-                            ignore=_ignore(args))
+                            ignore=_ignore(args), accepted=redline)
     return 1 if found > 0 else 0
 
 

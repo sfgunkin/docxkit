@@ -30,6 +30,7 @@ from ._xml import (
     MT_RE,
     OMML_STRUCT_RE,
     PARA_RE,
+    PICTURE_RE,
     T_PARTS_RE,
     WT_RE,
     Parts,
@@ -929,9 +930,8 @@ class Part:
             under[key] += 1
 
 
-#: What makes a paragraph a picture: a DrawingML drawing, a VML picture,
-#: or an embedded object.
-_DRAWS_RE = re.compile(r"<w:(?:drawing|pict|object)\b")
+#: What makes a paragraph a picture (:data:`_xml.PICTURE_RE`).
+_DRAWS_RE = PICTURE_RE
 
 
 def figure_key(paras: list[str], i: int) -> str:

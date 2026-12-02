@@ -322,8 +322,7 @@ _AFTER_COLOR = ("spacing", "w", "kern", "position", "sz", "szCs",
                 "highlight", "u", "effect", "bdr", "shd", "fitText",
                 "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout",
                 "specVanish", "oMath", "rPrChange")
-_AFTER_COLOR_RE = re.compile(
-    r"<w:(?:" + "|".join(_AFTER_COLOR) + r")\b")
+_AFTER_COLOR_RE = re.compile(rf"<w:(?:{'|'.join(_AFTER_COLOR)})\b")
 
 
 def _run_colour(run: str) -> str:

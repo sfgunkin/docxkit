@@ -74,6 +74,7 @@ from ._xml import (
     MARK_REVISION_RE,
     PARA_OPEN_RE,
     PARA_RE,
+    PICTURE_RE,
     RUN_RE,
     Parts,
     _own_children,
@@ -197,7 +198,7 @@ _ABSTRACT_RE = re.compile(r"^\s*(Abstract)\b\s*[:.\u2014\u2013-]?\s*",
 _SINGLE = "240"
 #: A picture, in any of the three forms Word writes one, as `exhibits`
 #: reads it.
-_PICTURE_RE = re.compile(r"<w:(?:drawing|pict|object)\b")
+_PICTURE_RE = PICTURE_RE
 
 
 @dataclass(frozen=True)
