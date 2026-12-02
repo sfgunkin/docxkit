@@ -958,6 +958,27 @@ XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed pa
 `RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
 paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
 
+**(b) measured and ruled out, 2026-12-02 — a Word limit, not a docxkit defect.** The author lifted the
+hand-authored-markup rule for this case, so (b) was measured before building it: a four-paragraph document,
+a bookmarked caption relocated past a paragraph that links to it, opened in Word and Accept All / Reject All
+applied, the bookmark then looked up by name (`Bookmarks.Exists`):
+
+| markup | Reject All | Accept All |
+|---|---|---|
+| bookmark inside `moveTo` (route (b)) | LOST | at the new place |
+| the same name in BOTH move ranges | LOST | at the new place |
+| `w:del` + `w:ins`, bookmark on the inserted copy (`--no-moves`) | LOST | at the new place |
+| WORD'S OWN move (cut + paste, Track Changes on): bookmark left in `moveFrom`, none on `moveTo` | at the old place | LOST |
+
+So no markup Word reads carries ONE bookmark name across a relocation in both views; Word itself trades
+one view for the other. A bookmark spanning from the old place to the new survives both, but its start, where
+a link lands, is wrong in one of them. With (a) ruled out on 2026-11-20 and (b) here, no route ships such a
+round with every gate green. What is left is a ruling, not a fix: (1) keep refusing, and the paper adopts the
+clean edit as R17 and R42 did; or (2) a `revision ship` mode that passes a reject-side bookmark loss when EVERY
+lost bookmark is a relocation (its name on inserted text only, its text present in the rejected view), listed
+by name in the report. The CLI has no override on purpose, so (2) is the author's call. S3's bookmark half is
+the same limit (its first-mention markers relocate).
+
 ### S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers
 <!-- status: open -->
 
@@ -977,6 +998,12 @@ has neither copy. The paper had to fall back to adopting the clean edit, with a 
 **Suggested fix.** In `tracked.build`, carry a renumbered caption's label the way the math glyphs are restored: pair
 captions by their bookmark, not by text. And when a `<key>txt` marker exists only on inserted text, re-set it on the
 deleted copy for the rejected view, as is already done for Cavallo2026txt-style "deleted and inserted again".
+
+**Measured 2026-12-02: the bookmark half cannot be fixed in markup** (see the S2 entry's table): re-setting
+the marker on the deleted copy is a second bookmark of the same name, and Word keeps only the later one, so
+Reject All still loses it. "Deleted and inserted again" (Cavallo2026txt) worked because the two copies sat in
+one place. The label half is a moves-route problem only: `--no-moves` carried the labels, and it is the
+bookmarks that stop it. Both halves now wait on the same ruling as S2.
 
 ## Where the fixed entries are
 
