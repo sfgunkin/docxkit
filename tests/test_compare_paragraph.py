@@ -549,3 +549,41 @@ def test_a_picture_inline_IN_PROSE_is_left_to_the_text_layers(tmp_path):
                             prose.format('<w:jc w:val="center"/>')))
 
     assert len(report["paragraph"]) == 1
+
+
+def test_a_figure_in_a_TABLE_CELL_says_which_cell_and_its_new_style(
+        tmp_path):
+    """Exhibit grids put each panel in a cell; the entry must say which
+    cell, and a figure moved to another paragraph style says so first."""
+    def grid(figure: str) -> str:
+        cells = [figure, _para(text="Figure 1. Panel A"),
+                 _para(text="Notes: three panels.")]
+        return ("<w:tbl>" + "".join(f"<w:tr><w:tc>{c}</w:tc></w:tr>"
+                                    for c in cells) + "</w:tbl>")
+
+    report = compare(*_pair(tmp_path, grid(_figure()),
+                            grid(_figure('<w:pStyle w:val="Reference"/>'))))
+
+    (entry,) = report["paragraph"]
+    assert entry["from"][0] == "style Normal"
+    assert entry["to"][0] == "style Reference"
+    assert entry["at"].startswith("table 1 r1"), entry
+
+
+def test_a_figure_in_a_HEADER_names_its_part(tmp_path):
+    from conftest import NS
+    def header(ppr: str) -> str:
+        return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f"<w:hdr {NS}>{_figure(ppr)}{_para(text='Working paper')}"
+                f"{_para(text='Draft of 2 December')}</w:hdr>")
+    body = _para(text="Body text.")
+    a = write(tmp_path / "a.docx", make_parts(body, extra={
+        "word/styles.xml": STYLES,
+        "word/header1.xml": header('<w:jc w:val="left"/>')}))
+    b = write(tmp_path / "b.docx", make_parts(body, extra={
+        "word/styles.xml": STYLES,
+        "word/header1.xml": header('<w:jc w:val="right"/>')}))
+
+    (entry,) = compare(a, b)["paragraph"]
+    assert entry["part"] == "header1"
+    assert entry["context"] == "<picture above: Working paper>"
