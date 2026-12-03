@@ -14,6 +14,126 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers~~ — 2026-12-03, `90b2f03`
+
+<!-- status: not-a-defect -->
+
+Found 2026-11-29 on Month_of_birth (R42, an outside review: §2 condensed, Table 7 moved to the appendix as Table A4,
+Table A4/A5 -> A5/A6, Table 8 -> 7; clean edit gated, audits clean).
+
+**Measured.** Ship with moves: refused. Compare dropped the label text of two renumbered captions, so reject-all and
+accept-all could not reproduce either side:
+- an element-less caption "Table A4. Validity …" became "Validity …" in the rejected view;
+- the field-form caption label "Table 8" (a HYPERLINK field to Table8txt, renamed 7 by `renumber.remap_parts`) became
+  bare text in the accepted view.
+
+Ship with `--no-moves`: 831 revisions, and reject-all lost 12 first-mention bookmarks (Bassok2013txt, …, Table7txt).
+Their paragraphs were deleted and `citations.link_all` rebuilt them at the new first mentions, and the rejected view
+has neither copy. The paper had to fall back to adopting the clean edit, with a gate-less reading redline.
+
+**Suggested fix.** In `tracked.build`, carry a renumbered caption's label the way the math glyphs are restored: pair
+captions by their bookmark, not by text. And when a `<key>txt` marker exists only on inserted text, re-set it on the
+deleted copy for the rejected view, as is already done for Cavallo2026txt-style "deleted and inserted again".
+
+**Measured 2026-12-02: the bookmark half cannot be fixed in markup** (see the S2 entry's table): re-setting
+the marker on the deleted copy is a second bookmark of the same name, and Word keeps only the later one, so
+Reject All still loses it. "Deleted and inserted again" (Cavallo2026txt) worked because the two copies sat in
+one place. The label half is a moves-route problem only: `--no-moves` carried the labels, and it is the
+bookmarks that stop it. Both halves now wait on the same ruling as S2.
+
+**Ruled 2026-12-03, not a defect: keep refusing** (with S2, the same Word limit). Renumbered exhibits whose bookmarks or `<key>txt` markers relocate are refused by `revision ship`; the paper adopts the clean edit. The label half needs no fix on its own: `--no-moves` carries the labels, and it is the bookmarks that refuse. Measured in commit 90b2f03.
+
+### ~~S2 No route ships a round that relocates bookmarked exhibits: moves mis-stitch, `--no-moves` loses the bookmarks on reject~~ — 2026-12-03, `90b2f03`
+
+<!-- status: not-a-defect -->
+
+Found 2026-11-19 on Month_of_birth R17 (exhibits to the appendix; clean edit `revision/build/edited_r17.docx`,
+baseline `prev.docx`; the paper's checker `notes/exhibits_check.py post` PASSES on the clean edit). 26 of 40
+exhibit spans (hoisted body-level `bookmarkStart`, caption, body, note) are re-ordered; 34 caption labels change
+inside their `HYPERLINK \l "<X>txt"` field; the body's LAST paragraph changes (Table A3's note was last, now Table 24's).
+
+**Measured, three builds of the same pair** (each ~15 s, `revision ship` / `revision build`):
+
+| route | accept | reject-all |
+|---|---|---|
+| moves (default) | 4 captions lose their label: `'Table 1. Descriptive statistics'` accepts as `' Descriptive statistics'`; `link LOST on accept: -> Table4txt` (and 9, 17, 20) | ¶2877 (the old last paragraph) UNREJECTABLE: baseline `'Note: Each pupil…'`, batch `''` |
+| `--no-moves` | exact (XML accept == Word accept; oMath 6) | paragraphs, glyphs, footnotes, links True; **STRUCTURE False**: bookmarkStart lost for all 25 relocated exhibits (`Figure4`, `Table1`, …) |
+| moves, reorder only (no label change) | exact | ¶2877 UNREJECTABLE as above |
+
+In the moves redline Word splits the caption across two places: at the NEW position `<w:ins>` "Table 4." followed by a
+`moveFromRangeStart`; at the OLD position `<w:del>` "Table 17." and the title " Covariate balance at the cutoff:
+sharp design" left as plain text. The four affected captions are exactly the ones with a near-twin elsewhere in the
+block ("Covariate balance at the cutoff: sharp/fuzzy design", "Descriptive statistics" / "…of the main sample",
+the two "The jump in the overall mark…" / "The effect of being a year older…" captions). With `--no-moves` Word drops
+the bookmarks of the DELETED copy (bookmarks are not tracked), so rejecting a relocation leaves its links dangling.
+
+**Why it matters.** Every gate is right to refuse, and the CLI deliberately has no override, so a reorder of bookmarked
+exhibits — what an "exhibits to the appendix" round is — cannot be shipped at all. R13 (same paper) passed only
+because its moves had no near-twin captions and the last paragraph stayed last.
+
+**Suggested fix (to measure).** (a) In a `--no-moves` build, re-plant each body-level bookmark of a relocated span on
+its DELETED copy and let the accept side take the inserted one — impossible with one name, so instead (b) have
+`tracked.build` carry relocation bookmarks as the move route does, by building the moves themselves: compare with
+moves OFF, then pair each deleted span with its inserted twin (identical text after the label map) and rewrite the
+pair as `moveFrom`/`moveTo` ranges with the bookmark inside `moveTo` — the one hand-authored markup that would need a
+Word round-trip test, since hand-authored `w:ins`/`w:del` has failed to open before. (c) For the last-paragraph case,
+the build could refuse up front with a named cause ("the body's final paragraph changes; Word cannot track the
+final paragraph mark") rather than the generic UNREJECTABLE.
+
+**Workaround in use.** None yet: R17 stopped at T2.2 and was reported to the author (manuscript untouched).
+Later the same day the author chose to adopt the clean edit whole (`mb3.docx`), outside the ship ladder.
+
+**Partly addressed, `e810cc7` + `7909330` (2026-11-19): the refusals now NAME both causes; the route is still
+open.** (`7909330` reads the final paragraph off the rejected view, so a round with more than eight mismatches
+is still diagnosed.)
+(c) is done for both failures. `final_paragraph_cause` adds to an UNREJECTABLE refusal that the body's final
+paragraph changed, and what was measured (moves on left it empty, moves off rejected it). `inserted_only_bookmarks`
+adds to a lost-bookmark refusal that Compare left the bookmark only on inserted text. `revision validate` prints
+both as CAUSE lines. Not done: (a)/(b). (b) means hand-authoring `moveFrom`/`moveTo` ranges for a deliverable,
+which CONTRIBUTING's non-negotiables forbid unless the author lifts that for this case, and it needs a Word
+round-trip test first. Severity unchanged: such a round still cannot be shipped.
+
+**(a) measured and ruled out, 2026-11-20** (on R27's redline, where the same question came up for a citation
+marker): a bookmark planted a second time under the SAME name on the deleted copy is not a bookmark to Word. Word
+keeps one per name (the inserted copy's), writes the other back on save as dead XML, and Reject All drops the marker
+exactly as before. The neighbour route that fixed R27 (`_tracked_replant`, "carried AWAY") does not reach this shape
+either: it works on bookmark tags INSIDE a `w:ins`, and an exhibit's anchor is a body-level `bookmarkStart` before an
+inserted caption paragraph. What remains is (b), still waiting on the author's call on the non-negotiable.
+
+**Measured again, 2026-11-27, Month_of_birth R35** (Sections 5 and 6 rebuilt: 32 paragraphs → 36, three moved whole,
+14 composed from stretches of the old ones, ten first-mention markers travelling; clean edit
+`revision/build/edited_r35.docx` passes the protocol's `post`). Not exhibits this time but citation markers, and both
+routes fail. Moves on (after `109b73b` hoisted the one link Compare left inside a `w:moveTo`): Compare wraps text the
+batch KEEPS in a `w:moveFrom` (#167, "The equation has no school-year fixed effects…") holding a nested move, a
+`w:del` and a `w:ins`, so accept-all drops that text (UNACCEPTED, the paragraph "The coefficient τ is the change…")
+and reject-all empties "We set the bandwidth…" (UNREJECTABLE). Moves off (`--no-moves`): lint clean, accept exact,
+XML accept == Word accept, but reject-all loses `Lee2010txt` (into a composed paragraph) and
+`RepublicofUzbekistan1997txt` (with its whole paragraph): the marker is only on the inserted copy. Records in the
+paper: `revision/build/r35_ship_2_nested_moves.txt`, `r35_ship.txt`.
+
+**(b) measured and ruled out, 2026-12-02 — a Word limit, not a docxkit defect.** The author lifted the
+hand-authored-markup rule for this case, so (b) was measured before building it: a four-paragraph document,
+a bookmarked caption relocated past a paragraph that links to it, opened in Word and Accept All / Reject All
+applied, the bookmark then looked up by name (`Bookmarks.Exists`):
+
+| markup | Reject All | Accept All |
+|---|---|---|
+| bookmark inside `moveTo` (route (b)) | LOST | at the new place |
+| the same name in BOTH move ranges | LOST | at the new place |
+| `w:del` + `w:ins`, bookmark on the inserted copy (`--no-moves`) | LOST | at the new place |
+| WORD'S OWN move (cut + paste, Track Changes on): bookmark left in `moveFrom`, none on `moveTo` | at the old place | LOST |
+
+So no markup Word reads carries ONE bookmark name across a relocation in both views; Word itself trades
+one view for the other. A bookmark spanning from the old place to the new survives both, but its start, where
+a link lands, is wrong in one of them. With (a) ruled out on 2026-11-20 and (b) here, no route ships such a
+round with every gate green. What is left is a ruling, not a fix: (1) keep refusing, and the paper adopts the
+clean edit as R17 and R42 did; or (2) a `revision ship` mode that passes a reject-side bookmark loss when EVERY
+lost bookmark is a relocation (its name on inserted text only, its text present in the rejected view), listed
+by name in the report. The CLI has no override on purpose, so (2) is the author's call. S3's bookmark half is
+the same limit (its first-mention markers relocate).
+
+**Ruled 2026-12-03, not a defect: keep refusing.** The author, on the measurement above ("keep refusing"). No markup Word reads carries one bookmark name across a relocation in both views, so a round that relocates bookmarked exhibits or first-mention markers cannot pass both the accept and reject gates, and `revision ship` refuses it, naming the cause (`final_paragraph_cause`, `inserted_only_bookmarks`). That refusal is the intended behaviour: no ship mode that excuses reject-side bookmark losses. Such a round goes the way R17 and R42 went: the author adopts the clean edit, with a reading redline. Measured in commit 90b2f03.
+
 ### ~~S4 `revision baseline` calls a footnote the promoted batch DELETED a loss, and `--accept-loss` splits a note text on its comma~~ — FIXED 02.12, `8b06d1e`
 
 <!-- status: fixed -->
