@@ -21,7 +21,8 @@ for paragraph, and the marks written must be the marks counted. The
     layer = Layer(parts, author="Michael Lokshin")
     layer.replace("rose by 3 percent", "3", "4")
     layer.insert_after("as Table 2 shows", ", for men only")
-    layer.insert_paragraphs("The data come from", ["A new paragraph."])
+    layer.rewrite("needs about 300,000", "must create 350,000")
+    layer.insert_paragraphs(["A new paragraph."], after="The data come from")
     out = layer.finish()            # checks, then returns the parts
 
 What is refused, never guessed at: a context that is not in exactly one
@@ -36,10 +37,10 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from itertools import pairwise
 
 from ._xml import (
-    DOCUMENT,
     HYPERLINK_ANY_RE,
     PARA_RE,
     RUN_RE,
@@ -85,6 +86,13 @@ _AUTHOR_ATTR_RE = re.compile(r'\bw:author="([^"]*)"')
 _MARK_PROPS_RE = re.compile(
     r"<w:rPr\b[^>]*(?<!/)>.*?</w:rPr>|<w:rPr\b[^>]*/>", re.DOTALL)
 _T_OPEN_RE = re.compile(r"<w:t(?=[\s>/])")
+#: What a word-level rewrite counts as one token: a word, a run of space,
+#: or any single other mark.
+_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]")
+_WORD_RE = re.compile(r"\w")
+#: One run property, by name: every child of a `w:rPr` but the change
+#: record is an empty element.
+_PROPERTY_RE = re.compile(r"<w:(\w+)(?:\s[^>]*)?/>")
 #: A maths run and its content; a maths run holds no other `m:r`.
 _MATH_RUN_RE = re.compile(r"(<m:r\b[^>]*(?<!/)>)(.*?)</m:r>", re.DOTALL)
 #: A maths run's text, either spelling of its opening tag.
@@ -107,14 +115,18 @@ class Layer:
     """One author's tracked round, on top of whatever the parts carry."""
 
     def __init__(self, parts: Parts, author: str, *,
-                 date: str | None = None, part: str = DOCUMENT) -> None:
+                 date: str | None = None,
+                 strip: Sequence[str] = ()) -> None:
+        """`strip` names run properties an inserted run does NOT copy from
+        the text it is set like: ``("highlight",)`` where the author marks
+        passages in yellow (LFP_Inflows), so new words are not marked."""
         if not author:
             raise LayerError("a tracked round needs an author")
         self.before = dict(parts)
         self.parts = dict(parts)
         self.author = author
         self.date = date or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.part = part
+        self._strip = frozenset(strip)
         # Above every id the package uses, so this round's marks never
         # collide with a pending revision, a bookmark or a comment.
         self._next = max((int(i) for name in TEXT_PARTS if name in parts
@@ -123,8 +135,8 @@ class Layer:
         self.marks = 0
 
     # ------------------------------------------------------------ helpers
-    def _xml(self) -> str:
-        return self.parts[self.part].decode("utf-8")
+    def _xml(self, name: str) -> str:
+        return self.parts[name].decode("utf-8")
 
     def _mark(self, kind: str) -> str:
         self._next += 1
@@ -133,18 +145,24 @@ class Layer:
                 f'w:author="{html.escape(self.author)}" '
                 f'w:date="{self.date}">')
 
-    def _paragraph(self, context: str) -> tuple[re.Match[str], int]:
-        """The one paragraph whose visible text holds `context` once, and
-        where in it."""
-        xml = self._xml()
-        hits = [(m, visible_text(m.group(0))) for m in PARA_RE.finditer(xml)]
-        found = [(m, t) for m, t in hits if context in t]
-        total = sum(t.count(context) for _m, t in found)
+    def _find(self, context: str) -> tuple[str, int, int]:
+        """``(part, paragraph start, offset)`` of the one paragraph, in the
+        body or the notes, whose visible text holds `context` once."""
+        found = [(name, m.start(), text.index(context), text.count(context))
+                 for name in TEXT_PARTS if name in self.parts
+                 for m in PARA_RE.finditer(self._xml(name))
+                 if context in (text := visible_text(m.group(0)))]
+        total = sum(n for *_rest, n in found)
         if total != 1:
             raise LayerError(f"{context!r} is in the text {total} times; "
                              f"a layered edit needs it exactly once")
-        m, text = found[0]
-        return m, text.index(context)
+        name, start, at, _n = found[0]
+        return name, start, at
+
+    def _para(self, name: str, start: int) -> re.Match[str]:
+        m = PARA_RE.match(self._xml(name), start)
+        assert m is not None                # `start` came from `_find`
+        return m
 
     def _editable(self, para: str, at: int, end: int
                   ) -> list[tuple[re.Match[str], int, int]]:
@@ -169,7 +187,7 @@ class Layer:
                 raise LayerError(
                     f"{visible_text(para)[max(0, at - 10):end + 10]!r}: the "
                     f"edit touches a pending revision, a link or a field")
-            if _CUTTABLE_RE.search(r.group(0)):
+            if _CUTTABLE_RE.search(_content(r.group(0))):
                 raise LayerError(
                     f"{visible_text(r.group(0))!r}: the run holds a note "
                     f"reference, a field or an object, and is not cut")
@@ -183,9 +201,13 @@ class Layer:
         return covered
 
     def _run(self, source: str, text: str) -> str:
-        """A run of `text` set like `source` (its live properties)."""
+        """A run of `text` set like `source`: its live properties, less
+        what the layer was told to strip."""
         own = own_properties(source, "rPr")
         rpr = live_properties(own[2]) if own else ""
+        if self._strip:
+            rpr = _PROPERTY_RE.sub(
+                lambda m: "" if m.group(1) in self._strip else m.group(0), rpr)
         props = f"<w:rPr>{rpr}</w:rPr>" if rpr else ""
         return (f'<w:r>{props}<w:t xml:space="preserve">'
                 f"{html.escape(text, quote=False)}</w:t></w:r>")
@@ -196,31 +218,39 @@ class Layer:
             "</w:t>", "</w:delText>")
         return f"{self._mark('del')}{body}</w:del>"
 
-    def _put(self, start: int, end: int, new: str) -> None:
-        xml = self._xml()
-        self.parts[self.part] = (xml[:start] + new + xml[end:]).encode(
-            "utf-8")
+    def _put(self, name: str, start: int, end: int, new: str) -> None:
+        xml = self._xml(name)
+        self.parts[name] = (xml[:start] + new + xml[end:]).encode("utf-8")
 
-    # ------------------------------------------------------------- edits
-    def replace(self, context: str, old: str, new: str) -> None:
-        """Track the deletion of `old` (once inside `context`) and the
-        insertion of `new` after it. `new` may be empty: a deletion."""
-        if context.count(old) != 1 or not old:
-            raise LayerError(f"{old!r} is not exactly once in {context!r}")
-        pm, at = self._paragraph(context)
-        at += context.index(old)
-        end = at + len(old)
+    def _edit(self, name: str, start: int, at: int, end: int,
+              new: str) -> None:
+        """Visible ``[at, end)`` of the paragraph at `start` deleted, and
+        `new` inserted in its place: a replacement, a deletion (`new`
+        empty) or an insertion (``at == end``). Every edit is this one."""
+        pm = self._para(name, start)
         para = pm.group(0)
         covered = self._editable(para, at, end)
         first, last = covered[0][0], covered[-1][0]
+        if at == end:
+            if not new:
+                raise LayerError("nothing to insert")
+            r, s, _e = covered[0]
+            before, after = split_run(r.group(0), at - s)
+            out = ((before if run_holds_content(before) else "")
+                   + self._mark("ins") + self._run(r.group(0), new)
+                   + "</w:ins>" + after)
+            self._put(name, pm.start(), pm.end(),
+                      para[:r.start()] + out + para[r.end():])
+            return
         segments: list[str] = []
         for k, (r, s, e) in enumerate(covered):
             before, rest = split_run(r.group(0), max(at, s) - s)
             mid, after = split_run(rest, min(end, e) - max(at, s))
             if _EDGE_MARK_RE.search(mid):
                 raise LayerError(
-                    f"{old!r}: a tab or a break ends the deleted span, and "
-                    f"would go with it; end the edit before it")
+                    f"{visible_text(para)[at:end]!r}: a tab or a break ends "
+                    f"the deleted span, and would go with it; end the edit "
+                    f"before it")
             seg = before if run_holds_content(before) else ""
             seg += self._deleted(mid)
             if k == len(covered) - 1:
@@ -235,36 +265,81 @@ class Layer:
                    in pairwise(covered)]
         out = segments[0] + "".join(
             gap + seg for gap, seg in zip(between, segments[1:], strict=True))
-        new_para = para[:first.start()] + out + para[last.end():]
-        self._put(pm.start(), pm.end(), new_para)
+        self._put(name, pm.start(), pm.end(),
+                  para[:first.start()] + out + para[last.end():])
+
+    # ------------------------------------------------------------- edits
+    def replace(self, context: str, old: str, new: str) -> None:
+        """Track the deletion of `old` (once inside `context`) and the
+        insertion of `new` after it. `new` may be empty: a deletion."""
+        if context.count(old) != 1 or not old:
+            raise LayerError(f"{old!r} is not exactly once in {context!r}")
+        name, start, at = self._find(context)
+        at += context.index(old)
+        self._edit(name, start, at, at + len(old), new)
 
     def insert_after(self, anchor: str, new: str) -> None:
         """Track the insertion of `new` right after `anchor`."""
         if not new:
             raise LayerError("nothing to insert")
-        pm, at = self._paragraph(anchor)
-        at += len(anchor)
-        para = pm.group(0)
-        ((r, s, _e),) = self._editable(para, at, at)[:1]
-        before, after = split_run(r.group(0), at - s)
-        ins = self._mark("ins") + self._run(r.group(0), new) + "</w:ins>"
-        keep_before = before if run_holds_content(before) else ""
-        out = keep_before + ins + after
-        self._put(pm.start(), pm.end(),
-                  para[:r.start()] + out + para[r.end():])
+        name, start, at = self._find(anchor)
+        self._edit(name, start, at + len(anchor), at + len(anchor), new)
 
-    def insert_paragraphs(self, after: str, texts: Sequence[str]) -> None:
+    def rewrite(self, old: str, new: str) -> None:
+        """Rewrite the visible text `old` (once, in the body or a note)
+        into `new` as WORD-LEVEL tracked changes.
+
+        The word diff a reader can follow, not one deletion of the whole
+        sentence: tokens are words, runs of space and single marks, and
+        an unchanged stretch holding at most one word between two changes
+        is folded into them, so the redline reads in phrases. Applied
+        right to left, so each offset still holds when its turn comes.
+        LFP_Inflows' `Reviser.diff_edit`, which carried every prose round
+        of that paper from 2026-11-12, on this layer's checks.
+        """
+        if old == new:
+            raise LayerError(f"{old!r} is unchanged")
+        name, start, base = self._find(old)
+        a, b = _TOKEN_RE.findall(old), _TOKEN_RE.findall(new)
+        off = [0]
+        for tok in a:
+            off.append(off[-1] + len(tok))
+        marks = self.marks
+        before = dict(self.parts)
+        try:
+            for i1, i2, j1, j2 in reversed(_phrases(a, b)):
+                self._edit(name, start, base + off[i1], base + off[i2],
+                           "".join(b[j1:j2]))
+        except LayerError:
+            self.parts, self.marks = before, marks
+            raise
+
+    def insert_paragraphs(self, texts: Sequence[str], *,
+                          after: str | None = None,
+                          before: str | None = None,
+                          like: str | None = None) -> None:
         """Track new paragraphs, one per text, after the paragraph holding
-        `after`, set like it: its paragraph properties (never its section
-        break or its revision history) and its first run's look."""
+        `after` or before the one holding `before`, set like the paragraph
+        holding `like` (the anchor, by default): its paragraph properties
+        (never its section break or its revision history) and its first
+        run's look. A heading goes above another heading `before` it,
+        `like` it."""
         if not texts:
             raise LayerError("no paragraphs to insert")
-        pm, _at = self._paragraph(after)
-        para = pm.group(0)
-        own = own_properties(para, "pPr")
+        if (after is None) == (before is None):
+            raise LayerError("say where: after= or before=, one of them")
+        anchor = after if after is not None else before
+        assert anchor is not None
+        name, start, _at = self._find(anchor)
+        pm = self._para(name, start)
+        source_para = pm.group(0)
+        if like is not None:
+            lname, lstart, _lat = self._find(like)
+            source_para = self._para(lname, lstart).group(0)
+        own = own_properties(source_para, "pPr")
         ppr = live_properties(own[2]) if own else ""
         ppr = _MARK_PROPS_RE.sub("", SECTPR_RE.sub("", ppr))
-        source = next((r.group(0) for r in RUN_RE.finditer(para)
+        source = next((r.group(0) for r in RUN_RE.finditer(source_para)
                        if visible_text(r.group(0))), "<w:r></w:r>")
         built = ""
         for text in texts:
@@ -272,7 +347,8 @@ class Layer:
             built += (f"<w:p><w:pPr>{ppr}<w:rPr>{mark}</w:rPr></w:pPr>"
                       + self._mark("ins") + self._run(source, text)
                       + "</w:ins></w:p>")
-        self._put(pm.end(), pm.end(), built)
+        at = pm.end() if after is not None else pm.start()
+        self._put(name, at, at, built)
 
     def math(self, before: str, subs: Sequence[tuple[str, str]],
              after: str) -> None:
@@ -293,13 +369,13 @@ class Layer:
         and a copy with the new text inside ``w:ins`` beside it. The
         structure around the runs is not touched.
         """
-        xml = self._xml()
-        hits = [m for m in OMATH_RE.finditer(xml)
+        hits = [(name, m) for name in TEXT_PARTS if name in self.parts
+                for m in OMATH_RE.finditer(self._xml(name))
                 if visible_text(m.group(0)) == before]
         if len(hits) != 1:
             raise LayerError(f"{len(hits)} equation(s) read {before!r}; a "
                              f"layered maths edit needs exactly one")
-        (om,) = hits
+        ((name, om),) = hits
         obj = om.group(0)
         if _CONTAINER_RE.search(obj):
             raise LayerError(f"{before!r}: the equation already carries a "
@@ -328,7 +404,7 @@ class Layer:
             self.marks = marks
             raise LayerError(f"{before!r}: accepting the edit reads "
                              f"{got!r}, not {after!r}")
-        self._put(om.start(), om.end(), obj)
+        self._put(name, om.start(), om.end(), obj)
 
     # ------------------------------------------------------------- gates
     def counts(self) -> Counter[str]:
@@ -367,6 +443,41 @@ class Layer:
         """The parts, after :meth:`check`."""
         self.check()
         return dict(self.parts)
+
+
+def _content(run: str) -> str:
+    """`run` without its own ``w:rPr``: what it HOLDS, which is what may
+    stop a cut. Its properties are `w:b`, `w:rFonts`, `w:highlight` …,
+    and read as content they made every formatted run uncuttable."""
+    own = own_properties(run, "rPr")
+    return run if own is None else run[:own[0]] + run[own[1]:]
+
+
+def _phrases(a: list[str], b: list[str]
+             ) -> list[tuple[int, int, int, int]]:
+    """The changed stretches of token lists `a` -> `b`, ``(i1, i2, j1,
+    j2)``, adjacent changes merged and an unchanged stretch of at most one
+    word between two changes folded in, so a redline reads in phrases."""
+    merged: list[list[int | str]] = []
+    for op in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        tag, i1, i2, j1, j2 = op
+        if tag == "equal":
+            merged.append([tag, i1, i2, j1, j2])
+            continue
+        if (len(merged) >= 2 and merged[-1][0] == "equal"
+                and merged[-2][0] != "equal"
+                and sum(1 for tok in a[int(merged[-1][1]):int(merged[-1][2])]
+                        if _WORD_RE.match(tok)) <= 1):
+            merged.pop()
+            prev = merged.pop()
+            merged.append(["replace", prev[1], i2, prev[3], j2])
+        elif merged and merged[-1][0] != "equal":
+            prev = merged.pop()
+            merged.append(["replace", prev[1], i2, prev[3], j2])
+        else:
+            merged.append([tag, i1, i2, j1, j2])
+    return [(int(i1), int(i2), int(j1), int(j2))
+            for tag, i1, i2, j1, j2 in merged if tag != "equal"]
 
 
 def _by(parts: Parts, author: str) -> Counter[str]:

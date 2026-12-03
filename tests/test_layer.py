@@ -8,6 +8,8 @@ author's marks and get the input back.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import make_parts, para, run
 
@@ -111,7 +113,8 @@ def test_new_paragraphs_take_the_anchor_s_look_and_NOT_its_section_break():
         + run("Ends the section.") + "</w:p>"
         + para(run("Next section.")))
     layer = Layer(parts, ME, date=DATE)
-    layer.insert_paragraphs("Ends the section", ["One.", "Two.", "Three."])
+    layer.insert_paragraphs(["One.", "Two.", "Three."],
+                            after="Ends the section")
 
     out = _body(layer.finish())
 
@@ -148,6 +151,18 @@ def test_a_context_found_TWICE_or_not_at_all_is_refused():
         layer.replace("in 2030", "2030", "2031")
 
 
+def test_a_FORMATTED_run_is_cut_like_any_other():
+    """Its properties are not what it holds: `w:b` read as an object made
+    every run of a real manuscript uncuttable."""
+    parts = make_parts(para(
+        '<w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:b/><w:sz '
+        'w:val="24"/></w:rPr><w:t>Bold claim here.</w:t></w:r>'))
+    layer = Layer(parts, ME, date=DATE)
+    layer.replace("Bold claim here.", "claim", "statement")
+
+    assert _accepted_texts(layer.finish()) == ["Bold statement here."]
+
+
 def test_a_run_holding_a_NOTE_REFERENCE_is_not_cut():
     parts = make_parts(para(
         '<w:r><w:t>Claim.</w:t><w:footnoteReference w:id="2"/></w:r>'))
@@ -174,6 +189,135 @@ def test_the_check_refuses_a_round_whose_marks_do_not_add_up():
 
     with pytest.raises(LayerError, match="wrote 3"):
         layer.finish()
+
+
+# --- word-level rewrites: LFP_Inflows' prose rounds ----------------------
+
+
+def _ins_texts(xml: str) -> list[str]:
+    return [visible_text(m.group(0)) for m in re.finditer(
+        r"<w:ins\b[^>]*(?<!/)>.*?</w:ins>", xml, re.DOTALL)]
+
+
+def _del_texts(xml: str) -> list[str]:
+    return [re.sub(r"<[^>]+>", "", m.group(0)) for m in re.finditer(
+        r"<w:del\b[^>]*(?<!/)>.*?</w:del>", xml, re.DOTALL)]
+
+
+def test_a_rewrite_is_tracked_WORD_BY_WORD_and_reads_in_phrases():
+    parts = make_parts(para(run("The economy needs about 300,000 new jobs "
+                                "each year until 2030.")))
+    layer = Layer(parts, ME, date=DATE)
+    layer.rewrite("needs about 300,000 new jobs each year",
+                  "must create roughly 350,000 jobs a year")
+
+    out = _body(layer.finish())
+
+    assert _accepted_texts(layer.parts) == [
+        "The economy must create roughly 350,000 jobs a year until 2030."]
+    # ONE word ("jobs") between two changes is folded into them
+    assert _del_texts(out) == ["needs about 300,000 new jobs each"]
+    assert _ins_texts(out) == ["must create roughly 350,000 jobs a"]
+
+
+def test_TWO_unchanged_words_between_changes_keep_them_apart():
+    parts = make_parts(para(run("Rates rose in most regions last year.")))
+    layer = Layer(parts, ME, date=DATE)
+    layer.rewrite("Rates rose in most regions last year",
+                  "Wages rose in most regions this year")
+
+    out = _body(layer.finish())
+
+    assert _del_texts(out) == ["Rates", "last"]
+    assert _ins_texts(out) == ["Wages", "this"]
+
+
+def test_a_rewrite_reaches_a_FOOTNOTE():
+    parts = make_parts(para(run("Body text.")))
+    parts["word/footnotes.xml"] = (
+        '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/'
+        'wordprocessingml/2006/main"><w:footnote w:id="1">'
+        + para(run("The survey ran in 2020 only."))
+        + "</w:footnote></w:footnotes>").encode("utf-8")
+    layer = Layer(parts, ME, date=DATE)
+    layer.rewrite("ran in 2020 only", "ran in 2020 and 2023")
+
+    out = layer.finish()
+
+    notes = out["word/footnotes.xml"].decode("utf-8")
+    assert visible_text(revisions.accept(notes)) == \
+        "The survey ran in 2020 and 2023."
+    assert out["word/document.xml"] == parts["word/document.xml"]
+
+
+def test_a_rewrite_that_cannot_finish_writes_NOTHING():
+    """Right to left: the last change is written first, so a refusal at
+    an earlier one must take it back."""
+    parts = make_parts(para(
+        run("Read "), '<w:hyperlink w:anchor="Card1999"><w:r><w:t>Card'
+        "</w:t></w:r></w:hyperlink>", run(" for the method and the data.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="touches a pending revision, a link"):
+        layer.rewrite("Read Card for the method and the data",
+                      "Read Lee for the method and the sample")
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def test_an_edit_that_ENDS_at_a_note_reference_leaves_the_mark_where_it_is():
+    note = ('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>'
+            '<w:footnoteReference w:id="2"/></w:r>')
+    parts = make_parts(para(run("Wages rose sharply"), note, run(" in 2020.")))
+    layer = Layer(parts, ME, date=DATE)
+    layer.rewrite("Wages rose sharply", "Wages rose")
+
+    out = _body(layer.finish())
+
+    assert out.index("sharply") < out.index("<w:footnoteReference")
+    assert note in out
+
+
+def test_an_inserted_run_does_not_copy_the_author_s_HIGHLIGHT():
+    parts = make_parts(para(
+        '<w:r><w:rPr><w:b/><w:highlight w:val="yellow"/></w:rPr>'
+        "<w:t>Check this number.</w:t></w:r>"))
+    layer = Layer(parts, ME, date=DATE, strip=("highlight",))
+    layer.replace("Check this number.", "number", "figure")
+
+    out = _body(layer.finish())
+
+    (ins,) = re.findall(r"<w:ins\b.*?</w:ins>", out, re.DOTALL)
+    assert "<w:b/>" in ins and "highlight" not in ins
+    # the old run, split in three (before, deleted, after), keeps it
+    assert out.count('<w:highlight w:val="yellow"/>') == 3
+
+
+def test_paragraphs_go_BEFORE_a_heading_set_LIKE_another_paragraph():
+    parts = make_parts(
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+        + run("5. Results") + "</w:p>"
+        + '<w:p><w:pPr><w:jc w:val="both"/></w:pPr>' + run("Body.") + "</w:p>"
+        + '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+        + run("6. Policy") + "</w:p>")
+    layer = Layer(parts, ME, date=DATE)
+    layer.insert_paragraphs(["New text."], before="6. Policy", like="Body.")
+
+    out = _body(layer.finish())
+
+    assert _accepted_texts(layer.parts) == [
+        "5. Results", "Body.", "New text.", "6. Policy"]
+    new = next(m.group(0) for m in PARA_RE.finditer(out)
+               if "New text." in m.group(0))
+    assert '<w:jc w:val="both"/>' in new and "Heading1" not in new
+
+
+def test_insert_paragraphs_needs_ONE_place():
+    layer = Layer(_doc(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match="after= or before="):
+        layer.insert_paragraphs(["x"])
+    with pytest.raises(LayerError, match="after= or before="):
+        layer.insert_paragraphs(["x"], after="Wages", before="Wages")
 
 
 # --- inside an equation: Aging_Well R143, T1.3c ---------------------------
@@ -328,7 +472,7 @@ def test_WORD_counts_the_layered_marks_and_keeps_THEIRS(tmp_path):
     layer = Layer(parts, ME, date=DATE)
     layer.replace("rose by 3 percent", "3", "4")
     layer.insert_after("every region", ", for men only")
-    layer.insert_paragraphs("the effect is small", ["A new paragraph."])
+    layer.insert_paragraphs(["A new paragraph."], after="the effect is small")
     path = write(tmp_path / "layered.docx", layer.finish())
 
     with word.session() as app, word.open_doc(app, path) as doc:
