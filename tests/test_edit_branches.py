@@ -191,6 +191,44 @@ def test_the_second_occurrence_is_found_even_when_it_overlaps_the_first():
         replace_in_para(p, "aa", "z")
 
 
+CITE = "(Ganieva et al., 2019; Kakhkharov & Ahunov, 2022)"
+
+
+@pytest.mark.parametrize(("occurrence", "said"), [
+    (0, f"Weddings {CITE.replace('2022', '2023')} and debts {CITE}."),
+    (1, f"Weddings {CITE} and debts {CITE.replace('2022', '2023')}."),
+])
+def test_OCCURRENCE_picks_one_of_a_phrase_repeated_in_the_paragraph(
+        occurrence, said):
+    """Weddings, 2026-12-03: one citation twice in an Introduction
+    paragraph, and the call could only refuse."""
+    p = para(run(f"Weddings {CITE} and debts "), run(f"{CITE}."))
+
+    out = replace_in_para(p, "Ahunov, 2022", "Ahunov, 2023",
+                          occurrence=occurrence)
+
+    assert visible_text(out) == said
+
+
+def test_the_refusal_SAYS_occurrence_and_a_bad_one_is_refused():
+    p = para(run("ab and ab and ab"))
+
+    with pytest.raises(AnchorError, match=r"3 times.*pass occurrence="):
+        replace_in_para(p, "ab", "zz")
+    with pytest.raises(AnchorError, match=r"occurrence=3.*3 time"):
+        replace_in_para(p, "ab", "zz", occurrence=3)
+    assert visible_text(replace_in_para(p, "ab", "zz", occurrence=2)) == \
+        "ab and ab and zz"
+
+
+def test_OCCURRENCE_counts_through_normalize_too():
+    p = para(run("say “yes”, then “yes”"))
+
+    out = replace_in_para(p, '"yes"', '"no"', normalize=True, occurrence=1)
+
+    assert visible_text(out) == 'say “yes”, then "no"'
+
+
 # ----------------------------------------- a replacement that ends mid-run
 
 

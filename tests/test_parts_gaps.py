@@ -927,6 +927,56 @@ def test_an_AMBIGUOUS_equation_is_dropped_rather_than_guessed():
     assert "<m:t>- b</m:t>" in built["word/document.xml"].decode("utf-8")
 
 
+def test_an_AMBIGUOUS_equation_left_as_written_is_REPORTED():
+    """Weddings, 2026-12-03: the call returned one repair and left eight
+    glyphs flattened, and nothing in its answer said so. The guard is
+    right; the silence was the defect."""
+    built = _runs("a", "- b", "- c")
+    a = _runs("a", "− b", "- c")
+    b = _runs("a", "- b", "− c")
+    declined: list[str] = []
+
+    assert restore_math_glyphs(built, a, b, declined=declined) == []
+
+    assert declined == [
+        "word/document.xml: equation 'a- b- c' left as written — the "
+        "sources spell it 2 ways: 'a- b− c', 'a− b- c'"]
+
+
+def test_NOTHING_declined_is_reported_as_nothing():
+    """A repaired equation, an equation no source knows, and one the
+    sources agree on: none of them is a decline."""
+    built = _runs("a", "- b")
+    built["word/footnotes.xml"] = (
+        b"<m:oMath><m:r><m:t>new</m:t></m:r></m:oMath>")
+    declined: list[str] = []
+
+    restore_math_glyphs(built, _runs("a", "− b"), declined=declined)
+
+    assert declined == []
+
+
+def test_the_ASTERISK_OPERATOR_comes_back_and_takes_its_minus_with_it():
+    """Weddings, 2026-12-03: Word's save turns U+2217 into `*`. Not in the
+    map, it made the whole equation unmatchable, so its minus stayed
+    flattened too — beside an ASCII `*` the author typed elsewhere,
+    which makes the run key `*` ambiguous and leaves it to the
+    equation."""
+    built = _runs("Y", "=", "β", "D", "*", "P", "-", "γ")
+    built["word/footnotes.xml"] = _runs("T", "*", "P")["word/document.xml"]
+    source = _runs("Y", "=", "β", "D", "∗", "P", "−", "γ")
+    source["word/footnotes.xml"] = _runs("T", "*", "P")["word/document.xml"]
+
+    restored = restore_math_glyphs(built, source)
+
+    doc = built["word/document.xml"].decode("utf-8")
+    assert "<m:t>∗</m:t>" in doc and "<m:t>−</m:t>" in doc
+    assert "<m:t>*</m:t>" in built["word/footnotes.xml"].decode("utf-8")
+    assert restored == [
+        "word/document.xml: '-' -> '−'",
+        "word/document.xml: equation 'Y=βD*P−γ' -> 'Y=βD∗P−γ'"]
+
+
 def test_an_equation_that_ALREADY_agrees_is_not_reported():
     """The fallback runs over every equation, including the ones the run
     map just finished repairing. It has to be a no-op on those or an

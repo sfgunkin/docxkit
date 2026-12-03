@@ -1791,8 +1791,16 @@ def smarten(xml: str) -> tuple[str, SmartenReport]:
 #: dash it was. NBSP, the thin and narrow spaces, the double prime, the
 #: multiplication sign, curly quotes, the ellipsis and the middle dot all
 #: came through unchanged, and are not here for that reason.
+#:
+#: The ASTERISK OPERATOR U+2217, measured on Weddings 2026-12-03: a build
+#: holding four of them (and two ASCII asterisks the author typed) came
+#: back from Word's `SaveAs2` with six ASCII asterisks and no U+2217.
+#: Missing from this map, the glyph made its equations unmatchable — the
+#: source key held U+2217, the saved copy the ASCII one — so every minus
+#: in the same equations stayed flattened too, and the call said nothing
+#: about any of them.
 MATH_DOWNGRADES = {"−": "-", "′": "'", "𝜚": "ϱ", "ℓ": "l",
-                   "–": "-", "—": "-", "‑": "-", "‒": "-"}
+                   "–": "-", "—": "-", "‑": "-", "‒": "-", "∗": "*"}
 
 _MATH_T_RE = re.compile(r"(<m:t[^>]*>)([^<]*)(</m:t>)")
 #: One equation. `[ >]` after the name excludes `m:oMathPara`, which
@@ -1849,8 +1857,8 @@ def _as_utf8(blob: bytes) -> str | None:
         return None
 
 
-def restore_math_glyphs(parts: Parts,
-                        *sources: Parts) -> list[str]:
+def restore_math_glyphs(parts: Parts, *sources: Parts,
+                        declined: list[str] | None = None) -> list[str]:
     """Put back math glyphs a Word round-trip flattened.
 
     `sources` are the documents this one was DERIVED from — for a
@@ -1878,6 +1886,12 @@ def restore_math_glyphs(parts: Parts,
     is free to move.
 
     Mutates `parts`; returns one line per run or equation repaired.
+
+    `declined`, when given, gets one line per equation left AS WRITTEN
+    because its sources disagree: the guards above are right to refuse,
+    but a caller reading "1 repair" could not tell "1 was needed" from
+    "8 were declined" (Weddings, 2026-12-03). Each line names the
+    equation and the spellings the sources hold for it.
     """
     # EVERY source run, not only the ones carrying a glyph: a source
     # that spells this run with a plain hyphen is exactly the evidence
@@ -1901,6 +1915,8 @@ def restore_math_glyphs(parts: Parts,
     wanted = _unambiguous(intent)
     wanted_equations = _unambiguous(equations)
     if not (wanted or wanted_equations):
+        if declined is not None:
+            declined.extend(_declined(parts, equations))
         return []
 
     restored: list[str] = []
@@ -1929,7 +1945,27 @@ def restore_math_glyphs(parts: Parts,
                                    wanted_equations, name, restored)
         if out != text:
             parts[name] = out.encode("utf-8")
+    if declined is not None:
+        declined.extend(_declined(parts, equations))
     return restored
+
+
+def _declined(parts: Parts, equations: dict[str, set[str]]) -> list[str]:
+    """The equations of `parts` the restore had to leave as written: their
+    sources spell them more than one way, and at least one way differs
+    from what the part holds now."""
+    out: list[str] = []
+    for name, blob in parts.items():
+        if not name.endswith(".xml") or (text := _as_utf8(blob)) is None:
+            continue
+        for m in _OMATH_RE.finditer(text):
+            joined = _joined(m.group(0))
+            ways = equations.get(_downgraded(joined), set())
+            if len(ways) > 1 and ways - {joined}:
+                out.append(f"{name}: equation {joined!r} left as written — "
+                           f"the sources spell it {len(ways)} ways: "
+                           + ", ".join(map(repr, sorted(ways))))
+    return out
 
 
 def _restore_by_equation(text: str, wanted: dict[str, str], part: str,

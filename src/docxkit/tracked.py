@@ -1109,10 +1109,13 @@ def _step_glyphs(run: _Round) -> None:
     # SOMETHING moved, and the equation still renders. Put back only
     # what a source really spells that way (see the docstring for
     # what is deliberately not inferred).
+    declined: list[str] = []
     run.report.restored_glyphs = _hygiene.restore_math_glyphs(
-        run.parts, run.revised, run.original)
+        run.parts, run.revised, run.original, declined=declined)
     for note in run.report.restored_glyphs:
         run.say(f"  restored math glyph — {note}")
+    for note in declined:
+        run.say(f"  math glyph NOT restored — {note}")
 
 
 #: The repairs before the gates, in the order they run. Order is part

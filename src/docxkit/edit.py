@@ -461,6 +461,7 @@ def superscript(para_xml: str, text: str, *, normalize: bool = False,
 
 def _locate_anchor(para_xml: str, visible: str, old: str, *,
                    normalize: bool, who: str = "replace_in_para",
+                   occurrence: int | None = None,
                    ) -> tuple[int, int]:
     """Where `old` sits in the paragraph's EDITABLE text.
 
@@ -468,6 +469,10 @@ def _locate_anchor(para_xml: str, visible: str, old: str, *,
     case when it is the reason: the phrase IS in the paragraph as a
     reader (and `docxkit text`, and `para_slice`) sees it, and is not
     addressable by a run walk because it spans an equation.
+
+    `occurrence` (0-based, overlapping hits counted, as
+    :func:`replace_with_math` counts them) picks one of several hits;
+    without it a second hit refuses.
     """
     def missing(reason: str) -> AnchorError:
         if old in visible_text(para_xml):
@@ -480,18 +485,21 @@ def _locate_anchor(para_xml: str, visible: str, old: str, *,
 
     if normalize:
         hits = find_normalized(visible, old)
-        if not hits:
-            raise missing("not in paragraph")
+    else:
+        hits = [(m.start(), m.start() + len(old))
+                for m in re.finditer(f"(?={re.escape(old)})", visible)]
+    if not old or not hits:
+        raise missing("not in paragraph")
+    if occurrence is None:
         if len(hits) > 1:
             raise AnchorError(
-                f"{who}: {old[:60]!r} occurs twice")
+                f"{who}: {old[:60]!r} occurs twice ({len(hits)} times); "
+                f"pass occurrence= to say which")
         return hits[0]
-    at = visible.find(old)
-    if at < 0:
-        raise missing("not in paragraph")
-    if visible.find(old, at + 1) >= 0:
-        raise AnchorError(f"{who}: {old[:60]!r} occurs twice")
-    return at, at + len(old)
+    if not 0 <= occurrence < len(hits):
+        raise AnchorError(f"{who}: occurrence={occurrence}, and "
+                          f"{old[:60]!r} occurs {len(hits)} time(s)")
+    return hits[occurrence]
 
 
 def _label_end(idx: int, runs: list[re.Match[str]],
@@ -615,7 +623,8 @@ def replace_in_para(para_xml: str, old: str, new: str,
                     grow_link_label: bool = False,
                     allow_notes: bool = False,
                     allow_format_boundary: bool = False,
-                    normalize: bool = False) -> str:
+                    normalize: bool = False,
+                    occurrence: int | None = None) -> str:
     """Run-aware text replace inside one paragraph.
 
     Word splits prose across runs, so `old` rarely lives in a single
@@ -712,6 +721,12 @@ def replace_in_para(para_xml: str, old: str, new: str,
     `normalize` matches through Word's typographic substitutions (curly vs
     straight quotes, dash variants) — see :func:`find_normalized`. `new` is
     written verbatim either way.
+
+    `occurrence` (0-based) picks one of several hits of `old`; without it
+    a phrase found twice refuses. A citation repeated in one paragraph
+    ("(Ganieva et al., 2019; Kakhkharov & Ahunov, 2022)" twice in one
+    Weddings Introduction paragraph, 2026-12-03) could otherwise only be
+    edited by widening the anchor until it was unique.
     """
     runs, spans = _run_walk(para_xml)
 
@@ -722,7 +737,8 @@ def replace_in_para(para_xml: str, old: str, new: str,
     # is the worse failure — see the note in `_xml.editable_text`.
     visible = editable_text(para_xml)
 
-    at, end = _locate_anchor(para_xml, visible, old, normalize=normalize)
+    at, end = _locate_anchor(para_xml, visible, old, normalize=normalize,
+                             occurrence=occurrence)
     return _rewrite_span(para_xml, runs, spans, (at, end), new,
                          allow_hyperlink=allow_hyperlink,
                          grow_link_label=grow_link_label,
@@ -1962,7 +1978,8 @@ def replace_with_runs(para_xml: str, old: str,
                       new_runs: Sequence[tuple[str, str | None]], *,
                       allow_hyperlink: bool = False,
                       allow_notes: bool = False,
-                      normalize: bool = False) -> str:
+                      normalize: bool = False,
+                      occurrence: int | None = None) -> str:
     """Replace the visible text `old` with STYLED runs.
 
     `new_runs` is a list of ``(text, rpr)`` pairs. `rpr` is a whole
@@ -1979,7 +1996,8 @@ def replace_with_runs(para_xml: str, old: str,
     (backlog S4, 2026-11-18).
 
     The match, and every refusal, is :func:`replace_in_para`'s: a link
-    it starts in or crosses, a note reference, an equation. The runs go
+    it starts in or crosses, a note reference, an equation; `occurrence`
+    picks one of several hits, as there. The runs go
     in EXACTLY where the match began — the run holding its first
     character is cut there — so they sit inside whatever held that
     character: a link's label when ``allow_hyperlink`` retitles one, a
@@ -1998,7 +2016,8 @@ def replace_with_runs(para_xml: str, old: str,
     marked = replace_in_para(para_xml, old, _HERE,
                              allow_hyperlink=allow_hyperlink,
                              allow_notes=allow_notes,
-                             allow_format_boundary=True, normalize=normalize)
+                             allow_format_boundary=True, normalize=normalize,
+                             occurrence=occurrence)
     before, after = (list(RUN_RE.finditer(x)) for x in (para_xml, marked))
     if len(before) != len(after):
         raise AnchorError(

@@ -169,3 +169,14 @@ def test_no_runs_is_a_deletion_that_leaves_no_shell():
 
     assert text_of(out) == "A  b."
     assert "<w:t></w:t>" not in out and ITALIC not in out
+
+def test_OCCURRENCE_reaches_replace_with_runs():
+    """The second of two equal symbols, styled: the same choice
+    `replace_in_para` now takes, passed through."""
+    p = P(R("x and x again."))
+
+    out = replace_with_runs(p, "x", [("x", ITALIC)], occurrence=1)
+
+    assert _runs(out) == [("x and ", ""), ("x", ITALIC), (" again.", "")]
+    with pytest.raises(AnchorError, match="pass occurrence="):
+        replace_with_runs(p, "x", [("x", ITALIC)])

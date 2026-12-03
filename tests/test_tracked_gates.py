@@ -1241,8 +1241,12 @@ def test_the_build_says_which_math_GLYPH_it_put_back(monkeypatch, sources):
     really spells that way, and what it did is on the progress line,
     because nothing else in the build would ever mention it."""
     said: list[str] = []
-    monkeypatch.setattr(tracked._hygiene, "restore_math_glyphs",
-                        lambda *a: ["equation 3: U+2212 restored"])
+
+    def restore(*_a: object, declined: list[str]) -> list[str]:
+        declined.append("equation 'a-b' left as written — 2 ways")
+        return ["equation 3: U+2212 restored"]
+
+    monkeypatch.setattr(tracked._hygiene, "restore_math_glyphs", restore)
     fake = _FakeWordModule(clean_document())
     monkeypatch.setattr(tracked, "_word", fake)
 
@@ -1251,6 +1255,10 @@ def test_the_build_says_which_math_GLYPH_it_put_back(monkeypatch, sources):
 
     assert report.restored_glyphs == ["equation 3: U+2212 restored"]
     assert any("restored math glyph — equation 3" in line
+               for line in said), said
+    # and what it DECLINED, which the build used to keep to itself
+    # (Weddings, 2026-12-03)
+    assert any("math glyph NOT restored — equation 'a-b'" in line
                for line in said), said
 
 def test_an_unreachable_equation_does_not_end_the_math_pass():
