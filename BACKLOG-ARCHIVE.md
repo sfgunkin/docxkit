@@ -14,6 +14,37 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 `edit.replace_in_para` has no `occurrence=`, so a phrase repeated in one paragraph cannot be edited~~ — FIXED 03.12, `b426ad9`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-03, Weddings.** "(Ganieva et al., 2019; Kakhkharov & Ahunov, 2022)" occurs twice in one
+Introduction paragraph, and `replace_in_para` raises `AnchorError: … occurs twice`. `replace_with_math` already takes
+`occurrence=`, and `citations.wrap_visible_span` exists for exactly this reason on the link side.
+**Suggested fix.** Add `occurrence: int | None` (or `at=` offsets into visible text) to `replace_in_para` and
+`replace_with_runs`.
+**Workaround in use.** Widen each anchor with the word before it ("celebrations (…)" / "expectations (…)").
+
+**Fixed 2026-12-03.** `replace_in_para(..., occurrence=n)` (0-based, overlapping hits counted, as `replace_with_math` counts them) picks one of several hits, with or without `normalize`. Without it a repeated phrase still refuses, now saying how many times and "pass occurrence= to say which", and an out-of-range `occurrence` refuses. `replace_with_runs` passes it through. Tests in `test_edit_branches.py` (the Weddings citation, twice in one paragraph, edited at either occurrence; the refusal text; through `normalize`) and `test_replace_with_runs.py`. The workaround (widened anchors) lives in the Weddings session's own edit script, outside the paper folder, and was left alone. Commit b426ad9.
+
+### ~~S2 `hygiene.restore_math_glyphs` reports what it repaired, never what it declined~~ — FIXED 03.12, `b426ad9`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-03, Weddings `weddings.docx`.** A Word save had flattened 9 glyphs (4 × U+2212, 4 × U+2217,
+1 × U+2032) in three equations and one inline symbol. Run against the verified pre-save build, the call returned
+ONE line (the prime) and left the other 8 flattened, with nothing in its output to say so. **Likely cause**, not
+traced: the docstring's ambiguity guard. The same paper's DID equation legitimately holds an ASCII `*`
+(`Treat_i*Post_t`), so the `*` key is spelled both ways across the source and gets dropped. The guard is right to
+refuse. The silence is the defect: a caller reading "1 repair" cannot tell "1 was needed" from "8 were declined".
+**Suggested fix.** Return, or at least print, the declined keys and the runs they left flattened. A positional
+mode per `m:oMath` would also be sound when the equation count and the normalised texts match one to one.
+**Workaround in use.** `weddings_edit/prep_refs.py` restores by position: equation i against equation i of the
+source, and only where the two differ by exactly −/-, ∗/* or ′/'. Also note that Word's SAVE flattens all three
+glyphs again (measured: build 4/4/1 → after `SaveAs2` 0/0/0), so a restore lasts only until the author's next save.
+
+**Fixed 2026-12-03.** The likely cause in the entry was half of it. U+2217 was not in `MATH_DOWNGRADES` at all, so an equation holding a flattened `∗` could never match its source (the source key held U+2217, the saved copy ASCII `*`), and every U+2212 in the same equations stayed flattened with it. U+2217 → `*` is now in the map, measured on the Weddings pair the entry describes (`work4_rt_src.docx` → `work4_word_roundtrip.docx`: source 4 `∗` + 2 ASCII `*`, after Word's `SaveAs2` 6 `*` and no `∗`). On that pair the call now makes 8 repairs and leaves all 9 glyphs as built (before: 5 repairs, the four `∗` silently left). The ambiguity guard stays. The silence is gone: `restore_math_glyphs(..., declined=list)` gets one line per equation left as written because its sources spell it more than one way, naming the spellings, and `tracked.build` prints them as "math glyph NOT restored". The return value is still the repairs, so the two callers' counts mean what they meant. Tests in `test_parts_gaps.py` (the U+2217 equation beside an author's ASCII `*`, a reported ambiguous equation, nothing declined reported as nothing), all three failing on the old module; `test_tracked_gates.py::test_the_build_says_which_math_GLYPH_it_put_back` now also checks the declined line. A positional mode was not added: with the map complete, the keyed pass restores the Weddings case, and a positional match would rewrite an equation the author changed. The Weddings workaround (`prep_refs.py`, positional) is in another session's scratch folder, not a paper file, and was left alone. Commit b426ad9.
+
 ### ~~S3 `revision ship` cannot carry a round that renumbers exhibits or moves first-mention markers~~ — 2026-12-03, `90b2f03`
 
 <!-- status: not-a-defect -->
