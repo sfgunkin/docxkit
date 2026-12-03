@@ -121,6 +121,24 @@ def test_what_the_build_REPAIRED_is_printed(monkeypatch, tmp_path, capsys):
     assert code == 0
 
 
+def test_what_the_build_DECLINED_is_printed_apart_from_its_repairs(
+        monkeypatch, tmp_path, capsys):
+    """An equation left flattened is not a repair, and a probe that kept
+    quiet about it would read as clean (review, 2026-12-03)."""
+    def restore(*_a: object, declined: list[str]) -> list[str]:
+        declined.append("equation 'a-b' left as written — 2 ways")
+        return []
+
+    monkeypatch.setattr(tracked._hygiene, "restore_math_glyphs", restore)
+
+    _probe(monkeypatch, tmp_path, clean_document(), clean_document(),
+           clean_document())
+
+    out = capsys.readouterr().out
+    assert "  NOT repaired: equation 'a-b' left as written" in out
+    assert "repaired: equation" not in out.replace("NOT repaired", "")
+
+
 def test_keep_saves_the_redline_where_it_is_told(monkeypatch, tmp_path,
                                                  capsys):
     kept = tmp_path / "kept" / "redline.docx"

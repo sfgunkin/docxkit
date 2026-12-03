@@ -213,12 +213,21 @@ def test_OCCURRENCE_picks_one_of_a_phrase_repeated_in_the_paragraph(
 def test_the_refusal_SAYS_occurrence_and_a_bad_one_is_refused():
     p = para(run("ab and ab and ab"))
 
-    with pytest.raises(AnchorError, match=r"3 times.*pass occurrence="):
+    with pytest.raises(AnchorError,
+                       match=r"'ab' occurs 3 times; pass occurrence="):
         replace_in_para(p, "ab", "zz")
     with pytest.raises(AnchorError, match=r"occurrence=3.*3 time"):
         replace_in_para(p, "ab", "zz", occurrence=3)
     assert visible_text(replace_in_para(p, "ab", "zz", occurrence=2)) == \
         "ab and ab and zz"
+
+
+def test_an_EMPTY_anchor_is_refused_plainly():
+    """Not "it IS in the paragraph … but it spans an equation": '' is
+    in every string, and that message sent the reader looking for an
+    equation the paragraph does not have."""
+    with pytest.raises(AnchorError, match=r"the anchor is empty$"):
+        replace_in_para(para(run("plain prose")), "", "x")
 
 
 def test_OCCURRENCE_counts_through_normalize_too():

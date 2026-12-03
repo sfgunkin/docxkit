@@ -1952,8 +1952,9 @@ def restore_math_glyphs(parts: Parts, *sources: Parts,
 
 def _declined(parts: Parts, equations: dict[str, set[str]]) -> list[str]:
     """The equations of `parts` the restore had to leave as written: their
-    sources spell them more than one way, and at least one way differs
-    from what the part holds now."""
+    sources spell them more than one way, and the part holds NONE of
+    those spellings. One that holds a source's spelling is not left
+    behind — the run pass may just have repaired it, or it was right."""
     out: list[str] = []
     for name, blob in parts.items():
         if not name.endswith(".xml") or (text := _as_utf8(blob)) is None:
@@ -1961,7 +1962,7 @@ def _declined(parts: Parts, equations: dict[str, set[str]]) -> list[str]:
         for m in _OMATH_RE.finditer(text):
             joined = _joined(m.group(0))
             ways = equations.get(_downgraded(joined), set())
-            if len(ways) > 1 and ways - {joined}:
+            if len(ways) > 1 and joined not in ways:
                 out.append(f"{name}: equation {joined!r} left as written — "
                            f"the sources spell it {len(ways)} ways: "
                            + ", ".join(map(repr, sorted(ways))))

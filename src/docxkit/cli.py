@@ -1337,6 +1337,8 @@ def cmd_compare_probe(args: argparse.Namespace) -> int:
     for note in (report.returned_spaces + report.restored_glyphs
                  + report.replanted_bookmarks):
         print(f"  repaired: {note}")
+    for note in report.declined_glyphs:
+        print(f"  NOT repaired: {note}")
     # Every list the build would have refused on, from the report's own
     # table — picking five by hand here missed the lost anchor and the
     # orphaned note, and printed the success verdict over both.

@@ -1260,6 +1260,9 @@ def test_the_build_says_which_math_GLYPH_it_put_back(monkeypatch, sources):
     # (Weddings, 2026-12-03)
     assert any("math glyph NOT restored — equation 'a-b'" in line
                for line in said), said
+    # and on the report, for a caller that does not read the log
+    assert report.declined_glyphs == [
+        "equation 'a-b' left as written — 2 ways"]
 
 def test_an_unreachable_equation_does_not_end_the_math_pass():
     """`continue`, not `break`. `doc.OMaths(i).Range` is a COM call per

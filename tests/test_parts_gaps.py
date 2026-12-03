@@ -943,6 +943,23 @@ def test_an_AMBIGUOUS_equation_left_as_written_is_REPORTED():
         "sources spell it 2 ways: 'a- b− c', 'a− b- c'"]
 
 
+def test_an_equation_the_RUN_pass_repaired_is_not_declined():
+    """Review, 2026-12-03: the sources spell `x-1` two ways, the run map
+    repairs the first equation, and the second already holds a source's
+    spelling. Neither was left behind, and reporting them both printed
+    "restored" and "NOT restored" for the same equation."""
+    built = _runs("x", "-", "1")
+    built["word/footnotes.xml"] = _runs("x-1")["word/document.xml"]
+    source = _runs("x", "−", "1")
+    source["word/footnotes.xml"] = _runs("x-1")["word/document.xml"]
+    declined: list[str] = []
+
+    restored = restore_math_glyphs(built, source, declined=declined)
+
+    assert restored == ["word/document.xml: '-' -> '−'"]
+    assert declined == []
+
+
 def test_NOTHING_declined_is_reported_as_nothing():
     """A repaired equation, an equation no source knows, and one the
     sources agree on: none of them is a decline."""

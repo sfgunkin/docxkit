@@ -114,6 +114,28 @@ def test_a_piece_that_is_NOT_unique_in_the_paragraph_is_edited_by_OFFSET():
     assert SEN in out
 
 
+@pytest.mark.parametrize(("occurrence", "said"), [
+    (0, "It rose (Sen 1999). It fell (Sen 1999)."),
+    (1, "It fell (Sen 1999). It rose (Sen 1999)."),
+])
+def test_OCCURRENCE_picks_which_repeat_to_edit_around_the_link(
+        occurrence, said):
+    """Review, 2026-12-03: the "occurs twice" refusal says to pass
+    occurrence=, so this function has to take it — with a link inside
+    the span and without one, where it falls through to
+    `replace_in_para`."""
+    p = para(run("It fell ("), SEN, run("). It fell ("), SEN, run(")."))
+
+    out = replace_keeping_links(p, "It fell (Sen 1999).",
+                                "It rose (Sen 1999).", occurrence=occurrence)
+
+    assert visible_text(out) == said
+    assert out.count(SEN) == 2
+    plain = para(run("It fell. It fell."))
+    assert visible_text(replace_keeping_links(
+        plain, "fell", "rose", occurrence=1)) == "It fell. It rose."
+
+
 def test_two_links_in_one_span_each_keep_their_place():
     first = link_element("Table3", "Table 3")
     second = link_element("Table4", "Table 4")
@@ -219,7 +241,7 @@ def test_a_NEW_run_takes_the_PROSE_formatting_not_the_link_s():
 
 @pytest.mark.parametrize("old,why", [
     ("not in it", "not in paragraph"),
-    ("a", "occurs twice"),
+    ("a", "occurs 4 times; pass occurrence="),
 ])
 def test_old_must_occur_EXACTLY_once(old, why):
     p = para(run("a claim, a claim ("), SEN, run(")."))

@@ -483,17 +483,20 @@ def _locate_anchor(para_xml: str, visible: str, old: str, *,
                 f"Anchor on prose either side of the maths.")
         return AnchorError(f"{who}: {old[:60]!r} {reason}")
 
+    if not old:
+        raise AnchorError(f"{who}: the anchor is empty")
     if normalize:
         hits = find_normalized(visible, old)
     else:
         hits = [(m.start(), m.start() + len(old))
                 for m in re.finditer(f"(?={re.escape(old)})", visible)]
-    if not old or not hits:
+    if not hits:
         raise missing("not in paragraph")
     if occurrence is None:
         if len(hits) > 1:
+            times = "twice" if len(hits) == 2 else f"{len(hits)} times"
             raise AnchorError(
-                f"{who}: {old[:60]!r} occurs twice ({len(hits)} times); "
+                f"{who}: {old[:60]!r} occurs {times}; "
                 f"pass occurrence= to say which")
         return hits[0]
     if not 0 <= occurrence < len(hits):
@@ -1229,7 +1232,8 @@ def _live_rpr(run_xml: str) -> str:
 def replace_keeping_links(para_xml: str, old: str, new: str, *,
                           normalize: bool = False,
                           allow_notes: bool = False,
-                          allow_format_boundary: bool = False) -> str:
+                          allow_format_boundary: bool = False,
+                          occurrence: int | None = None) -> str:
     """Replace `old` by `new` in one paragraph, editing AROUND every link.
 
     What :func:`replace_in_para`'s refusal asks for — "replace on each
@@ -1265,7 +1269,8 @@ def replace_keeping_links(para_xml: str, old: str, new: str, *,
     where `old` did once cannot say which one is the link — and refused
     rather than guessed. Refused too, with :class:`AnchorError`:
 
-    * `old` is not in the paragraph, or is there more than once;
+    * `old` is not in the paragraph, or is there more than once and
+      `occurrence` (0-based, as in `replace_in_para`) does not say which;
     * a label STRADDLES an edge of `old` (half of it cannot be kept);
     * `new` drops a label, or carries them in a different order;
     * a rewritten piece crosses an EQUATION (as in `replace_in_para`), or
@@ -1294,13 +1299,14 @@ def replace_keeping_links(para_xml: str, old: str, new: str, *,
     runs, spans = _run_walk(para_xml)
     visible = editable_text(para_xml)
     at, end = _locate_anchor(para_xml, visible, old, normalize=normalize,
-                             who="replace_keeping_links")
+                             who="replace_keeping_links",
+                             occurrence=occurrence)
     labels = [lab for lab in _label_spans_in(para_xml, runs, spans)
               if overlaps((lab.start, lab.end), (at, end))]
     if not labels:
         return replace_in_para(para_xml, old, new, allow_notes=allow_notes,
                                allow_format_boundary=allow_format_boundary,
-                               normalize=normalize)
+                               normalize=normalize, occurrence=occurrence)
 
     for lab in labels:
         if lab.start < at or lab.end > end:

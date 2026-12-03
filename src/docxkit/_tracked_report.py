@@ -213,7 +213,7 @@ BLOCKING: tuple[tuple[str, str], ...] = (
 ADVISORY: tuple[str, ...] = (
     "suppressed", "dropped", "carried", "carried_from_baseline",
     "carried_properties", "shown_markup", "restored_glyphs",
-    "returned_spaces",
+    "declined_glyphs", "returned_spaces",
     "replanted_bookmarks", "hoisted_links", "deduped_comments",
     "uncommented", "repair_breaks", "phases",
 )
@@ -222,7 +222,8 @@ ADVISORY: tuple[str, ...] = (
 #: failed and was skipped, a thing Compare dropped, a change no balloon
 #: explains — rather than a note of a repair made. `phases` is timing,
 #: not a finding, and is left out.
-_WARNINGS = frozenset({"suppressed", "dropped", "uncommented",
+_WARNINGS = frozenset({"suppressed", "dropped", "declined_glyphs",
+                       "uncommented",
                        "repair_breaks"})
 
 
@@ -330,6 +331,11 @@ class BuildReport:
         #: OMML, put back from what a source really spells. See
         #: :func:`docxkit.hygiene.restore_math_glyphs`.
         self.restored_glyphs: list[str] = []
+        #: Equations left as Word flattened them because the sources
+        #: spell them more than one way and the build holds none of
+        #: those spellings. See the `declined` of
+        #: :func:`docxkit.hygiene.restore_math_glyphs`.
+        self.declined_glyphs: list[str] = []
         #: Spaces Compare deleted after a note mark and the build gave
         #: back. See :func:`return_note_spaces`.
         self.returned_spaces: list[str] = []
