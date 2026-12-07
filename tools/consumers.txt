@@ -69,6 +69,7 @@ docxkit._xml	delta_text
 docxkit._xml	editable_text
 docxkit._xml	field_spans
 docxkit._xml	internal_links
+docxkit._xml	live_properties
 docxkit._xml	own_properties
 docxkit._xml	run_open_before
 docxkit._xml	set_para_property
@@ -135,13 +136,17 @@ docxkit.edit	remove_links
 docxkit.edit	rep
 docxkit.edit	replace_in_para
 docxkit.edit	replace_keeping_links
+docxkit.edit	replace_with_math
 docxkit.edit	replace_with_runs
 docxkit.edit	set_run_properties
 docxkit.edit	set_run_text
 docxkit.edit	visible_text
 docxkit.equations	OMATH_RE
 docxkit.equations	clone
+docxkit.equations	display
 docxkit.equations	harvest
+docxkit.equations	in_display_mode
+docxkit.equations	inline
 docxkit.equations	latex_to_omml
 docxkit.equations	number_displays
 docxkit.equations	prose_math
