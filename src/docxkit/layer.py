@@ -23,6 +23,8 @@ for paragraph, and the marks written must be the marks counted. The
     layer.insert_after("as Table 2 shows", ", for men only")
     layer.rewrite("needs about 300,000", "must create 350,000")
     layer.insert_paragraphs(["A new paragraph."], after="The data come from")
+    layer.insert_block(caption_xml + table_xml, before="Population. The")
+    layer.insert_column("Table 2", 8, cells, 1064)
     out = layer.finish()            # checks, then returns the parts
 
 What is refused, never guessed at: a context that is not in exactly one
@@ -41,12 +43,16 @@ from difflib import SequenceMatcher
 from itertools import pairwise
 
 from ._xml import (
+    DOCUMENT,
     HYPERLINK_ANY_RE,
+    PARA_OPEN_RE,
     PARA_RE,
     RUN_RE,
     SECTPR_RE,
+    TCW_RE,
     TEXT_PARTS,
     Parts,
+    element_spans,
     field_spans,
     live_properties,
     matching_close,
@@ -58,7 +64,9 @@ from ._xml import (
 )
 from .equations import OMATH_RE
 from .errors import AnchorError
+from .paragraph import _BODY_MARKER_RE
 from .revisions import accept, by_author, reject, revision_elements
+from .tables import by_caption
 
 __all__ = ["Layer", "LayerError"]
 
@@ -350,6 +358,216 @@ class Layer:
         at = pm.end() if after is not None else pm.start()
         self._put(name, at, at, built)
 
+    def insert_block(self, xml: str, *, after: str | None = None,
+                     before: str | None = None) -> None:
+        """Track `xml` — whole paragraphs and tables, written plain — as
+        inserted, after the paragraph holding `after` or before the one
+        holding `before`.
+
+        What :meth:`insert_paragraphs` cannot write: a table, or a caption
+        whose label run looks unlike its title. LFP_Inflows' Box 1
+        (2026-12-06) reached into ``_mark``, ``_find`` and ``_put`` for it.
+        Marked in the form Word writes an inserted table, and Word read it
+        so (Reject All gave the base text with 3 tables, Accept All 4):
+        each row flagged in its ``w:trPr``, each paragraph mark in its
+        ``w:rPr``, each paragraph's content inside one ``w:ins``.
+
+        Refused inside the block, rather than marked by a guess: a pending
+        revision, a link, a field, an equation, a text box, a section
+        break, and the anchors a copy would duplicate (bookmarks, comment
+        ranges, note references). Link the block afterwards, on the text
+        it leaves. The ids Word gives paragraphs and rows (``w14:paraId``,
+        ``w14:textId``) are dropped, for Word to assign anew.
+
+        Refused where it would land: a table straight after a table, or a
+        table with no paragraph after it. Word joins two adjacent tables
+        into one, and a cell or the document must end in a paragraph. End
+        the block with a paragraph.
+        """
+        if (after is None) == (before is None):
+            raise LayerError("say where: after= or before=, one of them")
+        bad = _UNBLOCKABLE_RE.search(xml)
+        if bad is not None:
+            raise LayerError(
+                f"{bad.group(0)!r} inside the block: insert_block marks "
+                f"paragraphs and tables of plain runs; add links, fields "
+                f"and equations once it is in")
+        if not _whole_blocks(xml):
+            raise LayerError("the block is not a sequence of whole <w:p> "
+                             "and <w:tbl> elements")
+        anchor = after if after is not None else before
+        assert anchor is not None
+        name, start, _at = self._find(anchor)
+        pm = self._para(name, start)
+        at = pm.end() if after is not None else pm.start()
+        _refuse_placement(self._xml(name), at, xml)
+        marked = self._flag_rows(_PARA_IDS_RE.sub("", xml))
+        marked = PARA_RE.sub(lambda m: self._flag_para(m.group(0)), marked)
+        # after, or the paragraphs it writes would be flagged twice
+        marked = PARA_OPEN_RE.sub(self._flag_empty_para, marked)
+        self._put(name, at, at, marked)
+
+    def insert_column(self, caption: str, at: int, cells: Sequence[str],
+                      width: int) -> None:
+        """Track a new column at cell index `at` of the table `caption`
+        names (``"Table 2"``): `cells` top to bottom, header first,
+        `width` twips wide and taken from ONE column, the one on its left
+        (on its right when `at` is 0). Every other column keeps its width.
+
+        One donor because of what Word's Reject All does with a rejected
+        inserted cell: it gives the cell's width to that same neighbour.
+        Narrowed by exactly that much, the neighbour comes back to its old
+        width, and the table rejects exactly — measured 2026-12-08 at the
+        first, a middle and the last position, on two and eight columns.
+        Every other form measured wrong:
+
+        * Compare does not track a cell's width, so Reject All keeps the
+          new, narrower widths on the old columns (LFP_Inflows, 12-04).
+        * Word's own tracked ``Columns.Add`` writes no ``w:cellIns``, so
+          Reject All leaves an empty column.
+        * Every old cell re-sized with a ``w:tcPrChange`` holding its old
+          ``w:tcPr``, plus a ``w:tblGridChange`` (LFP_Inflows Table 2,
+          2026-12-04): Word's restore and its merge collide. Rejected, the
+          column left of the new one is 360 twips too wide, or two rows
+          keep a 360-twip cell; at any widths, autofit or fixed.
+
+        To spread the width over several columns, have this accepted and
+        re-size the columns afterwards; a width is not tracked.
+
+        Written: each new cell ``w:cellIns``, its paragraph mark and run
+        inside ``w:ins``, set like the donor's cell; the donor's cells and
+        grid column narrower by `width`. Checked before it is written:
+        :func:`revisions.reject` (which applies Word's merge) gives the old
+        cells, widths and grid back, :func:`revisions.accept` the new ones.
+        Refused: merged cells, a nested table, a pending revision in the
+        table, a donor no wider than `width` or without a width in twips.
+        """
+        xml = self._xml(DOCUMENT)
+        table = by_caption(xml, caption)
+        old = xml[table.start:table.end]
+        marks, next_id = self.marks, self._next
+        try:
+            new = self._with_column(old, at, list(cells), width)
+            want = _shape(old)
+            if _shape(reject(new)) != want:
+                raise LayerError(f"{caption}: rejecting the new column does "
+                                 f"not give the table back")
+            if _shape(accept(new)) != _widened(want, at, list(cells), width):
+                raise LayerError(f"{caption}: accepting the new column does "
+                                 f"not read as the new table")
+        except LayerError:
+            self.marks, self._next = marks, next_id
+            raise
+        self._put(DOCUMENT, table.start, table.end, new)
+
+    def _flag(self) -> str:
+        """An inserted-mark FLAG: a row's or a paragraph mark's."""
+        return self._mark("ins")[:-1] + "/>"
+
+    def _flag_rows(self, xml: str) -> str:
+        """`xml` with every row flagged inserted, a nested table's too.
+        The flag ends the row's ``w:trPr`` (CT_TrPr puts the revision
+        after the properties), which follows any ``w:tblPrEx``; a row
+        with no ``w:trPr`` gets one there."""
+        edits: list[tuple[int, int, str]] = []
+        for m in _ROW_OPEN_RE.finditer(xml):
+            if m.group(1):                      # <w:tr/>: no row to flag
+                continue
+            row = xml[m.start():matching_close(xml, m.end(), "tr")]
+            ex = own_properties(row, "tblPrEx")
+            cut = ex[1] if ex is not None else len(m.group(0))
+            # the row's open tag again, so `own_properties` reads the
+            # child after the exceptions as the row's own
+            pr = own_properties(m.group(0) + row[cut:], "trPr")
+            at = m.start() + cut
+            if pr is None:
+                edits.append((at, at, f"<w:trPr>{self._flag()}</w:trPr>"))
+                continue
+            lo, hi = (at + pr[0] - len(m.group(0)),
+                      at + pr[1] - len(m.group(0)))
+            edits.append((lo, hi, f"<w:trPr>{pr[2]}{self._flag()}</w:trPr>"))
+        return _splice(xml, edits)
+
+    def _flag_empty_para(self, m: re.Match[str]) -> str:
+        """An empty ``<w:p/>`` opened, its mark flagged; any other
+        paragraph's open tag as it is."""
+        if not m.group(1):
+            return m.group(0)
+        return (m.group(0)[:-2].rstrip() + "><w:pPr><w:rPr>"
+                f"{self._flag()}</w:rPr></w:pPr></w:p>")
+
+    def _flag_para(self, para: str) -> str:
+        """`para` with its mark flagged and its content inside a `w:ins`."""
+        own = own_properties(para, "pPr")
+        head = para.index(">") + 1
+        if own is None:
+            ppr, body_at = "<w:pPr></w:pPr>", head
+        else:
+            ppr, body_at = para[own[0]:own[1]], own[1]
+        body = para[body_at:-len("</w:p>")]
+        content = (self._mark("ins") + body + "</w:ins>"
+                   if RUN_RE.search(body) else body)
+        return para[:head] + _mark_rpr(ppr, self._flag()) + content + "</w:p>"
+
+    def _with_column(self, tbl: str, at: int, cells: list[str],
+                     width: int) -> str:
+        """`tbl` with the tracked column in it (:meth:`insert_column`):
+        only the donor's widths change in place, and the new cells and
+        grid column go in beside them."""
+        grid = _GRID_RE.search(tbl)
+        if grid is None:
+            raise LayerError("the table has no <w:tblGrid>")
+        cols = list(_GRID_COL_RE.finditer(tbl, grid.start(), grid.end()))
+        _refuse_column(tbl, at, cells, width, len(cols))
+        donor = at - 1 if at else 0
+        cut = cols[at].start() if at < len(cols) else cols[-1].end()
+        col = cols[donor]
+        out = _splice(tbl, [(col.start(), col.end(),
+                             _narrowed(col.group(0), width, "grid column")),
+                            (cut, cut, f'<w:gridCol w:w="{width}"/>')])
+        return _splice(out, [
+            (s, e, self._row_with_cell(out[s:e], at, donor, text, width))
+            for (s, e), text in zip(element_spans(out, "tr"), cells,
+                                    strict=True)])
+
+    def _row_with_cell(self, row: str, at: int, donor: int, text: str,
+                       width: int) -> str:
+        """`row` with its donor cell narrowed and the new cell in."""
+        tcs = element_spans(row, "tc")
+        if not at <= len(tcs) or donor >= len(tcs):
+            raise LayerError(f"a row holds {len(tcs)} cell(s); column {at} "
+                             f"does not fit it")
+        start, end = tcs[donor]
+        cell = row[start:end]
+        own = own_properties(cell, "tcPr")
+        tcw = TCW_RE.search(cell, own[0], own[1]) if own is not None else None
+        if tcw is None or not _IN_TWIPS_RE.search(tcw.group(0)):
+            raise LayerError("the column that gives the width has a cell "
+                             "without a width in twips")
+        cut = tcs[at][0] if at < len(tcs) else tcs[-1][1]
+        return _splice(row, [
+            (start + tcw.start(), start + tcw.end(),
+             _narrowed(tcw.group(0), width, "cell")),
+            (cut, cut, self._new_cell(cell, text, width))])
+
+    def _new_cell(self, template: str, text: str, width: int) -> str:
+        """A cell set like `template`, holding `text`, tracked inserted."""
+        para_m = PARA_RE.search(template)
+        if para_m is None:
+            raise LayerError("the cell beside the new column holds no "
+                             "paragraph to set the new cells like")
+        para = para_m.group(0)
+        source = next((r.group(0) for r in RUN_RE.finditer(para)
+                       if visible_text(r.group(0))), "<w:r></w:r>")
+        pown = own_properties(para, "pPr")
+        ppr = "<w:pPr></w:pPr>" if pown is None else para[pown[0]:pown[1]]
+        own = own_properties(template, "tcPr")
+        tcpr = (_set_width(own[2] if own is not None else "", width)
+                + self._mark("cellIns")[:-1] + "/>")
+        return (f"<w:tc><w:tcPr>{tcpr}</w:tcPr><w:p>"
+                + _mark_rpr(ppr, self._flag()) + self._mark("ins")
+                + self._run(source, text) + "</w:ins></w:p></w:tc>")
+
     def math(self, before: str, subs: Sequence[tuple[str, str]],
              after: str) -> None:
         """Track a change of characters INSIDE one equation.
@@ -408,7 +626,8 @@ class Layer:
 
     # ------------------------------------------------------------- gates
     def counts(self) -> Counter[str]:
-        """``ins``/``del`` marks by this author, across the text parts."""
+        """The marks a layer writes (:data:`_WRITTEN`), by this author,
+        across the text parts."""
         return _by(self.parts, self.author)
 
     def check(self) -> None:
@@ -428,6 +647,9 @@ class Layer:
                 continue
             now = self.parts[name].decode("utf-8")
             was = self.before[name].decode("utf-8")
+            # every paragraph, a table's cells' included: a table that
+            # survived rejection as rows of emptied cells is a list of
+            # extra empty paragraphs here, so a block left behind fails
             if _texts(reject(now, where=mine)) != _texts(
                     reject(was, where=mine)):
                 raise LayerError(
@@ -481,7 +703,13 @@ def _phrases(a: list[str], b: list[str]
 
 
 def _by(parts: Parts, author: str) -> Counter[str]:
-    """``ins``/``del`` marks `author` holds across the text parts."""
+    """The marks of the kinds a layer writes (:data:`_WRITTEN`) that
+    `author` holds across the text parts, by kind.
+
+    Those kinds only. A formatting record (`w:rPrChange`, `w:pPrChange`)
+    by the same author from an earlier round is copied into every piece
+    of a run an edit splits, so counting it made a correct replace inside
+    an italicised word fail the count (review, 2026-12-08)."""
     out: Counter[str] = Counter()
     for name in TEXT_PARTS:
         if name not in parts:
@@ -489,11 +717,199 @@ def _by(parts: Parts, author: str) -> Counter[str]:
         for tag in revision_elements(parts[name].decode("utf-8")):
             kind = tag[len("<w:"):].split(None, 1)[0].rstrip("/>")
             who = _AUTHOR_ATTR_RE.search(tag)
-            if kind in ("ins", "del") and who is not None \
-                    and html.unescape(who.group(1)) == author:
+            if (kind in _WRITTEN and who is not None
+                    and html.unescape(who.group(1)) == author):
                 out[kind] += 1
     return out
 
 
+#: The revision kinds a layer writes: text and paragraph marks, and the
+#: cells of a tracked column.
+_WRITTEN = frozenset({"ins", "del", "cellIns"})
+
+
 def _texts(xml: str) -> list[str]:
     return [visible_text(m.group(0)) for m in PARA_RE.finditer(xml)]
+
+
+#: What `insert_block` will not mark: a revision of any kind, a link, a
+#: field, an equation, a text box (its paragraphs nest inside a run) and a
+#: section break (it belongs to the paragraph AFTER which the block goes).
+_UNBLOCKABLE_RE = re.compile(
+    r"<w:(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change"
+    r"|sectPr|hyperlink|fldSimple|fldChar|instrText|sdt|txbxContent"
+    r"|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd"
+    r"|commentReference|footnoteReference|endnoteReference)\b"
+    r"|<m:oMath\b")
+#: The ids Word gives a paragraph or a row. A block copied from the
+#: document would repeat them; Word assigns new ones where there are none.
+_PARA_IDS_RE = re.compile(r'\s+w14:(?:paraId|textId)="[^"]*"')
+#: A row's opening tag, capturing the slash of an empty `<w:tr/>`.
+_ROW_OPEN_RE = re.compile(r"<w:tr\b[^>]*?(/?)>")
+_BLOCK_OPEN_RE = re.compile(r"\s*<w:(p|tbl)\b[^>]*?(/?)>")
+_GRID_RE = re.compile(r"<w:tblGrid\b[^>]*>(.*?)</w:tblGrid>", re.DOTALL)
+_GRID_COL_RE = re.compile(r"<w:gridCol\b[^>]*/>")
+#: A ``w:tcW`` in twips: typed ``dxa``, or untyped, which defaults to it.
+_IN_TWIPS_RE = re.compile(r'w:type="dxa"|^(?!.*w:type=)')
+_W_ATTR_RE = re.compile(r'\bw:w="(-?\d+)"')
+#: What makes a cell's index differ from its grid column, or a cell span
+#: more than one: a column placed by cell index would land wrong in it.
+_MERGED_RE = re.compile(
+    r"<w:(?:gridSpan|vMerge|hMerge|gridBefore|gridAfter)\b")
+
+
+def _whole_blocks(xml: str) -> bool:
+    """Is `xml` one or more whole ``w:p``/``w:tbl`` elements and nothing
+    else between them but white space?"""
+    pos, blocks = 0, 0
+    while pos < len(xml.rstrip()):
+        m = _BLOCK_OPEN_RE.match(xml, pos)
+        if m is None:
+            return False
+        try:
+            pos = m.end() if m.group(2) else matching_close(
+                xml, m.end(), m.group(1))
+        except ValueError:                  # never closed
+            return False
+        blocks += 1
+    return blocks > 0
+
+
+def _refuse_placement(part: str, at: int, block: str) -> None:
+    """Raise if the block, put in at `at`, would make a table Word joins
+    to its neighbour, or leave a table with no paragraph after it. The
+    range markers Word writes between blocks (`paragraph`'s
+    `_BODY_MARKER_RE`) are no block, and are looked past."""
+    nxt = at
+    while (m := _BODY_MARKER_RE.match(part, nxt)) is not None:
+        nxt = m.end()
+    before = part[:at].rstrip()
+    while before.endswith("/>"):
+        lt = before.rfind("<")
+        if _BODY_MARKER_RE.fullmatch(before[lt:]) is None:
+            break
+        before = before[:lt].rstrip()
+    first = _BLOCK_OPEN_RE.match(block)
+    after = _BLOCK_OPEN_RE.match(part, nxt)
+    if (first is not None and first.group(1) == "tbl"
+            and before.endswith("</w:tbl>")):
+        raise LayerError("the block would open with a table straight after "
+                         "a table, and Word joins the two; start it with a "
+                         "paragraph")
+    if block.rstrip().endswith("</w:tbl>") and (
+            after is None or after.group(1) != "p"):
+        raise LayerError("the block would end with a table that no "
+                         "paragraph follows (a table, the end of a cell or "
+                         "of the document); end it with a paragraph")
+
+
+def _mark_rpr(ppr: str, flag: str) -> str:
+    """The ``w:pPr`` element `ppr` with `flag` first in its paragraph
+    mark's ``w:rPr`` (CT_ParaRPr puts the revision before the
+    properties), a ``w:rPr`` written when it has none."""
+    if ppr.endswith("/>"):
+        return f"<w:pPr><w:rPr>{flag}</w:rPr></w:pPr>"
+    m = _MARK_PROPS_RE.search(ppr)
+    if m is None:
+        return ppr[:-len("</w:pPr>")] + f"<w:rPr>{flag}</w:rPr></w:pPr>"
+    rpr = m.group(0)
+    if rpr.endswith("/>"):
+        new = f"<w:rPr>{flag}</w:rPr>"
+    else:
+        cut = rpr.index(">") + 1
+        new = rpr[:cut] + flag + rpr[cut:]
+    return ppr[:m.start()] + new + ppr[m.end():]
+
+
+def _set_width(tcpr: str, width: int) -> str:
+    """The INSIDE of a ``w:tcPr`` with its ``w:tcW`` set to `width` twips:
+    replaced where there is one, else second after a ``w:cnfStyle`` and
+    first otherwise — CT_TcPr's order."""
+    tcw = f'<w:tcW w:w="{width}" w:type="dxa"/>'
+    if TCW_RE.search(tcpr):
+        return TCW_RE.sub(tcw, tcpr, count=1)
+    cnf = re.match(r"<w:cnfStyle\b[^>]*/>", tcpr)
+    cut = cnf.end() if cnf else 0
+    return tcpr[:cut] + tcw + tcpr[cut:]
+
+
+def _refuse_column(tbl: str, at: int, cells: list[str], width: int,
+                   ncols: int) -> None:
+    """Raise unless a column can be written into `tbl` as asked."""
+    if revision_elements(tbl):
+        raise LayerError("the table carries pending revisions; settle "
+                         "them first")
+    if element_spans(tbl[tbl.index(">") + 1:], "tbl"):
+        raise LayerError("the table holds a nested table")
+    if _MERGED_RE.search(tbl):
+        raise LayerError("the table has merged cells, or rows offset in "
+                         "its grid; a column of whole "
+                         "cells cannot be placed in it")
+    if not ncols or not 0 <= at <= ncols:
+        raise LayerError(f"column {at} is outside a table of {ncols}")
+    if width <= 0:
+        raise LayerError(f"a column {width} twips wide")
+    rows = len(element_spans(tbl, "tr"))
+    if len(cells) != rows:
+        raise LayerError(f"{len(cells)} cell(s) for {rows} row(s)")
+
+
+def _splice(text: str, edits: list[tuple[int, int, str]]) -> str:
+    """`text` with each ``(start, end, new)`` span replaced, the edits
+    applied from the end so no offset moves under another. At one start
+    the replacement goes before the insertion, which then lands in front
+    of what replaced it."""
+    for lo, hi, new in sorted(edits, key=lambda e: (e[0], e[1]),
+                              reverse=True):
+        text = text[:lo] + new + text[hi:]
+    return text
+
+
+def _narrowed(tag: str, width: int, what: str) -> str:
+    """The element `tag` with its ``w:w`` smaller by `width` twips."""
+    m = _W_ATTR_RE.search(tag)
+    if m is None:
+        raise LayerError(f"the {what} that gives the width has none")
+    had = int(m.group(1))
+    if had <= width:
+        raise LayerError(f"the {what} that gives the width is {had} twips; "
+                         f"it cannot give {width}")
+    return tag[:m.start(1)] + str(had - width) + tag[m.end(1):]
+
+
+def _widened(shape: tuple[list[list[str]], list[list[int]], list[int]],
+             at: int, cells: list[str], width: int
+             ) -> tuple[list[list[str]], list[list[int]], list[int]]:
+    """`shape` (:func:`_shape`) as it reads with the column in."""
+    donor = at - 1 if at else 0
+
+    def take(widths: list[int]) -> list[int]:
+        out = list(widths)
+        out[donor] -= width
+        out.insert(at, width)
+        return out
+
+    rows, widths, grid = shape
+    return ([[*r[:at], c, *r[at:]] for r, c in zip(rows, cells, strict=True)],
+            [take(w) for w in widths], take(grid))
+
+
+def _shape(tbl: str) -> tuple[list[list[str]], list[list[int]], list[int]]:
+    """A table as a reader meets it: each row's cell texts, each cell's
+    width, and the grid."""
+    trs = [tbl[s:e] for s, e in element_spans(tbl, "tr")]
+    rows = [[visible_text(r[s:e]) for s, e in element_spans(r, "tc")]
+            for r in trs]
+    widths = []
+    for r in trs:
+        row = []
+        for s, e in element_spans(r, "tc"):
+            own = own_properties(r[s:e], "tcPr")
+            tcw = TCW_RE.search(own[2]) if own is not None else None
+            w = _W_ATTR_RE.search(tcw.group(0)) if tcw is not None else None
+            row.append(int(w.group(1)) if w is not None else 0)
+        widths.append(row)
+    grid = _GRID_RE.search(tbl)      # no record: pending ones are refused
+    cols = [int(w.group(1)) for c in _GRID_COL_RE.findall(
+        grid.group(1) if grid else "") if (w := _W_ATTR_RE.search(c))]
+    return rows, widths, cols

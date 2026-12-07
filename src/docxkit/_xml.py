@@ -1640,6 +1640,13 @@ MARK_REVISION_RE = re.compile(r"<w:(?:ins|del|moveFrom|moveTo)\b[^>]*/>")
 #: reader that asks whether a paragraph draws (house, compare).
 PICTURE_RE = re.compile(r"<w:(?:drawing|pict|object)\b")
 
+#: A cell's width. Order-free, for the reason `_table_layout`'s
+#: `_TBLW_RE` is: 5 of 150 manuscripts sampled on 2026-09-03 spell
+#: `w:type` first, and the order-bound spelling saw no width in those
+#: cells, so `_set_tc_w` wrote a second one beside the one it could not
+#: see. One definition for the table layout and `layer`'s tracked column.
+TCW_RE = re.compile(r"<w:tcW\b[^>]*/>")
+
 
 def _own_children(inner: str) -> Iterator[tuple[str, int, int]]:
     """``(tag, start, end)`` of each DIRECT child of a properties element.

@@ -36,6 +36,7 @@ from ._xml import (
     PARA_RE,
     RUN_RE,
     T_PARTS_RE,
+    TCW_RE,
     element_spans,
     escape_attr,
     live_properties,
@@ -85,11 +86,9 @@ _ASCII_RE = re.compile(r'<w:rFonts[^>]*w:ascii="([^"]+)"')
 # table's fallback face. Theme fonts and style inheritance are still not
 # resolved here; see the module docstring on what this model is.
 _HANSI_RE = re.compile(r'<w:rFonts[^>]*w:hAnsi="([^"]+)"')
-# Order-free, like `_TBLW_RE` below and for the same reason: 5 of 150
-# manuscripts sampled on 2026-09-03 spell `w:type` first, and the
-# order-bound spelling saw no width in those cells — so `_set_tc_w`
-# wrote a second one beside the one it could not see.
-_TCW_RE = re.compile(r"<w:tcW\b[^>]*/>")
+# A cell's width, order-free (see `_xml.TCW_RE`): one definition, shared
+# with `layer`'s tracked column.
+_TCW_RE = TCW_RE
 _BOLD_RE = re.compile(r'<w:b(?: w:val="(?:1|true|on)")?\s*/>')
 _VERT_RE = re.compile(
     r'<w:vertAlign w:val="(?:superscript|subscript)"\s*/>')

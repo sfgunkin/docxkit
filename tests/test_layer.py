@@ -485,3 +485,372 @@ def test_WORD_counts_the_layered_marks_and_keeps_THEIRS(tmp_path):
     # and the new paragraph's mark and text — which Word counts as ONE
     # insertion (measured 2026-12-02: 4)
     assert layer.marks == 5 and by.get(ME) == 4
+
+
+# ------------------------------------------------- blocks and columns ---
+#
+# LFP_Inflows: Box 1 (a caption, a 5 x 4 table and a note, 2026-12-06)
+# reached into `_mark`/`_find`/`_put`, and Table 2's ninth column
+# (2026-12-04) was hand-rolled on lxml in the paper. Both are layer
+# operations now, held to `check()` and, in Word, to the counts below.
+
+def _cell(text: str, width: int, *, bold: bool = False) -> str:
+    rpr = "<w:rPr><w:b/></w:rPr>" if bold else ""
+    return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
+            f'<w:p w14:paraId="0000AA01"><w:pPr><w:jc w:val="center"/>'
+            f"</w:pPr><w:r>{rpr}<w:t>{text}</w:t></w:r></w:p></w:tc>")
+
+
+def _table(rows: list[list[str]], widths: list[int]) -> str:
+    grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
+    body = "".join(
+        "<w:tr>" + "".join(_cell(t, w, bold=not i)
+                           for t, w in zip(r, widths, strict=True))
+        + "</w:tr>" for i, r in enumerate(rows))
+    return (f'<w:tbl><w:tblPr><w:tblW w:w="{sum(widths)}" w:type="dxa"/>'
+            f"</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>")
+
+
+_T2 = [["Period", "Entrants"], ["2000 to 2004", "512"],
+       ["2005 to 2009", "604"]]
+_WIDTH_RE = re.compile(r'<w:(?:gridCol|tcW) w:w="(\d+)"')
+_CELLS_RE = re.compile(r"<w:tc>.*?</w:tc>", re.DOTALL)
+_ROWS_RE = re.compile(r"<w:tr>.*?</w:tr>", re.DOTALL)
+
+
+def _with_table() -> dict[str, bytes]:
+    return make_parts(
+        para(run("Table 2. Entrants by period"))
+        + _table(_T2, [4680, 4680])
+        + para(run("Population. The single-age population by sex."))
+        + para(run("Wages ") + _theirs("ins", "rose", 8)
+               + run(" in every region.")))
+
+
+def _tables(xml: str) -> int:
+    return xml.count("<w:tbl>")
+
+
+def _grid(xml: str) -> list[str]:
+    return _WIDTH_RE.findall(xml)
+
+
+def _rows(xml: str) -> list[list[str]]:
+    return [[visible_text(c) for c in _CELLS_RE.findall(r)]
+            for r in _ROWS_RE.findall(xml)]
+
+
+def test_a_BLOCK_is_written_in_Words_form_for_an_inserted_table():
+    """Each row flagged in its trPr, each paragraph mark in its rPr, each
+    paragraph's runs inside one w:ins — and a caption of TWO looks, the
+    label bold and the title plain, which insert_paragraphs cannot."""
+    caption = para(run("Box 1.", style="Strong"), run(" Assumptions"))
+    box = _table([["Measure", "Assumes"], ["A", "B"]], [4680, 4680])
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    layer.insert_block(caption + box, before="Population. The single")
+    out = layer.finish()
+
+    xml = _body(out)
+    assert _tables(xml) == 2
+    assert _tables(revisions.reject(xml, where=revisions.by_author(ME))) == 1
+    assert _tables(revisions.accept(xml)) == 2
+    assert "Box 1. Assumptions" in _accepted_texts(out)
+    new = xml[xml.index("Box 1.") - 300:xml.index("Population")]
+    assert new.count("<w:trPr>") == 2 and new.count("/></w:trPr>") == 2
+    assert layer.counts() == {"ins": 2 + 2 * 5}, (
+        "two rows, then a mark and a content insertion for the caption "
+        "and for each of the four cells")
+    assert f'w:author="{THEM}"' in xml, "their revision stays pending"
+
+
+def test_an_EMPTY_paragraph_in_a_block_is_marked_and_nothing_wraps_it():
+    """`<w:p/>` holds no run: its mark is the whole insertion."""
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    layer.insert_block(para(run("Note.")) + "<w:p/>",
+                       after="Population. The single")
+    out = layer.finish()
+
+    assert layer.counts() == {"ins": 3}
+    assert _accepted_texts(out)[-3:-1] == ["Note.", ""]
+
+
+@pytest.mark.parametrize(("block", "said"), [
+    (para('<w:hyperlink w:anchor="Table2"><w:r><w:t>Table 2</w:t></w:r>'
+          "</w:hyperlink>"), "w:hyperlink"),
+    (para(_theirs("ins", "x", 70)), "w:ins"),
+    (para(run("x")) + "<w:sectPr/>", "w:sectPr"),
+    (run("a bare run"), "whole"),
+    (para(run("x")) + "<w:p>", "whole"),
+])
+def test_a_block_with_what_it_cannot_mark_is_REFUSED(block, said):
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match=said):
+        layer.insert_block(block, after="Population. The single")
+    assert layer.marks == 0
+
+
+def test_an_edit_inside_a_run_THIS_author_formatted_earlier_still_counts():
+    """A run split by an edit takes its rPr, an earlier round's
+    rPrChange by the same author included, into every piece. Counting
+    every revision kind made the count say 2 marks were 4 (review,
+    2026-12-08); only the kinds a layer writes are counted."""
+    italic = ('<w:r><w:rPr><w:i/><w:rPrChange w:id="60" '
+              f'w:author="{ME}" w:date="{DATE}"><w:rPr/></w:rPrChange>'
+              "</w:rPr><w:t>wages rose in 2020 here</w:t></w:r>")
+    layer = Layer(make_parts(para(italic)), ME, date=DATE)
+
+    layer.replace("rose in 2020", "2020", "2021")
+    out = layer.finish()
+
+    assert layer.counts() == {"del": 1, "ins": 1}
+    assert _accepted_texts(out) == ["wages rose in 2021 here"]
+
+
+def test_a_block_COPIED_from_the_document_loses_its_ids_and_keeps_no_anchor():
+    """w14:paraId and textId are Word's to assign: a copy would repeat
+    them. A bookmark, a comment range or a note reference is refused."""
+    layer = Layer(_with_table(), ME, date=DATE)
+    layer.insert_block('<w:p w14:paraId="0000AA01" w14:textId="77777777">'
+                       + run("Note.") + "</w:p>",
+                       after="Population. The single")
+
+    assert "0000AA01" not in _body(layer.finish()).split("Population")[1]
+
+    for anchor in ('<w:bookmarkStart w:id="9" w:name="Table2"/>',
+                   '<w:commentRangeStart w:id="1"/>',
+                   '<w:r><w:footnoteReference w:id="2"/></w:r>'):
+        fresh = Layer(_with_table(), ME, date=DATE)
+        with pytest.raises(LayerError, match="inside the block"):
+            fresh.insert_block(para(run("x")).replace(
+                "</w:p>", anchor + "</w:p>"), after="Population. The single")
+
+
+@pytest.mark.parametrize(("block", "where", "said"), [
+    ("table", {"after": "Table 2. Entrants"}, "no paragraph follows"),
+    ("table+p", {"before": "Population. The single"},
+     "straight after a table"),
+], ids=["table-before-a-table", "table-after-a-table"])
+def test_a_block_Word_would_JOIN_to_a_neighbouring_table_is_refused(
+        block, where, said):
+    """Two adjacent w:tbl are one table to Word: Accept and Reject could
+    never pull them apart again."""
+    tbl = _table([["a", "b"]], [4680, 4680])
+    xml = tbl if block == "table" else tbl + para(run("after"))
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match=said):
+        layer.insert_block(xml, **where)
+    assert layer.marks == 0
+
+
+def test_a_table_with_a_paragraph_after_it_goes_in_after_a_caption():
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    layer.insert_block(_table([["a", "b"]], [4680, 4680])
+                       + para(run("Source: oracle.")),
+                       after="Table 2. Entrants")
+    out = layer.finish()
+
+    assert _tables(revisions.accept(_body(out))) == 2
+
+
+def test_a_row_offset_by_GRID_BEFORE_takes_no_column():
+    """Its cells sit one grid column right of their index: a column
+    placed by index would land in the wrong place in that row only."""
+    parts = _with_table()
+    parts["word/document.xml"] = _body(parts).replace(
+        "<w:tr>", "<w:tr><w:trPr><w:gridBefore w:val=\"1\"/></w:trPr>", 1
+    ).encode("utf-8")
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="merged"):
+        layer.insert_column("Table 2", 1, ["a", "b", "c"], 1000)
+
+
+def test_a_COLUMN_takes_its_width_from_ONE_neighbour_and_rejects_exactly():
+    """Word's Reject All gives a rejected inserted cell's width to the
+    cell on its left; narrowed by exactly that, the neighbour comes back
+    whole. No tcPrChange anywhere: with one on every old cell (the
+    LFP_Inflows 2026-12-04 form) Word's reject left a column 360 twips
+    too wide (measured 2026-12-08)."""
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    layer.insert_column("Table 2", 2, ["Labor force", "9.1", "10.4"], 1680)
+    out = layer.finish()
+
+    xml = _body(out)
+    back = revisions.reject(xml)
+    assert _grid(back) == ["4680"] * 8, "the grid, then six cells"
+    assert "Labor force" not in visible_text(back)
+    done = revisions.accept(xml)
+    assert _grid(done) == ["4680", "3000", "1680"] * 4
+    assert _rows(done)[0] == ["Period", "Entrants", "Labor force"]
+    assert layer.counts() == {"cellIns": 3, "ins": 6}
+    assert "Change" not in xml
+
+
+def test_a_column_changes_NO_byte_but_the_donors_widths_and_its_own():
+    """The byte invariant, held at the level a reviewer reads: whatever
+    the column removed from the input is digits of a width."""
+    from difflib import SequenceMatcher
+
+    was = _body(_with_table())
+    layer = Layer(_with_table(), ME, date=DATE)
+    layer.insert_column("Table 2", 1, ["n", "1", "2"], 680)
+    now = _body(layer.finish())
+
+    gone = [was[i1:i2] for op, i1, i2, _j1, _j2 in SequenceMatcher(
+        None, was, now, autojunk=False).get_opcodes() if op in (
+            "replace", "delete")]
+    assert gone and all(g.isdigit() for g in gone), gone
+
+
+def test_a_FIRST_column_takes_its_width_from_the_cell_on_its_RIGHT():
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    layer.insert_column("Table 2", 0, ["#", "1", "2"], 1000)
+    out = layer.finish()
+
+    done = revisions.accept(_body(out))
+    assert _rows(done) == [["#", "Period", "Entrants"],
+                           ["1", "2000 to 2004", "512"],
+                           ["2", "2005 to 2009", "604"]]
+    assert _grid(done)[:3] == ["1000", "3680", "4680"]
+    assert "<w:b/>" in _CELLS_RE.findall(done)[0], "the header cell is bold"
+    assert _grid(revisions.reject(_body(out))) == ["4680"] * 8
+
+
+@pytest.mark.parametrize(("at", "cells", "width", "said"), [
+    (2, ["a", "b", "c"], 4680, "is 4680 twips; it cannot give 4680"),
+    (2, ["a", "b"], 1000, "2 cell"),
+    (2, ["a", "b", "c"], 0, "0 twips wide"),
+    (5, ["a", "b", "c"], 1000, "outside"),
+])
+def test_a_column_that_does_not_FIT_is_refused(at, cells, width, said):
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match=said):
+        layer.insert_column("Table 2", at, cells, width)
+    assert layer.marks == 0 and layer.parts == _with_table()
+
+
+def test_a_donor_whose_width_is_a_PERCENTAGE_gives_none():
+    parts = _with_table()
+    parts["word/document.xml"] = _body(parts).replace(
+        'w:w="4680" w:type="dxa"/></w:tcPr>',
+        'w:w="2500" w:type="pct"/></w:tcPr>').encode("utf-8")
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="in twips"):
+        layer.insert_column("Table 2", 1, ["a", "b", "c"], 1000)
+    assert layer.marks == 0
+
+
+def test_a_table_with_MERGED_cells_takes_no_column():
+    parts = _with_table()
+    parts["word/document.xml"] = _body(parts).replace(
+        '<w:tcW w:w="4680" w:type="dxa"/></w:tcPr>',
+        '<w:tcW w:w="4680" w:type="dxa"/><w:vMerge/></w:tcPr>', 1
+    ).encode("utf-8")
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="merged"):
+        layer.insert_column("Table 2", 2, ["a", "b", "c"], 1000)
+
+
+def _shell_with(body: dict[str, bytes]) -> dict[str, bytes]:
+    import pathlib
+
+    from docxkit import package
+
+    shell = next((p for p in pathlib.Path(r"F:\OneDrive\__Documents")
+                  .glob("*.docx") if not p.name.startswith("~$")), None)
+    if shell is None:
+        pytest.skip("no real .docx to use as a shell")
+    parts = package.read_parts(shell)
+    parts["word/document.xml"] = body["word/document.xml"]
+    return parts
+
+
+_TABLE_RE = re.compile(r"<w:tbl>.*?</w:tbl>", re.DOTALL)
+_SAVED_TCW_RE = re.compile(r'<w:tcW w:w="(\d+)"')
+_SAVED_GRID_RE = re.compile(r'<w:gridCol w:w="(\d+)"')
+
+
+def _in_word(path, folder) -> dict[str, object]:
+    """Word's count per author, then what Accept All and Reject All
+    leave, read off the XML Word SAVES: the number of tables, and Table
+    2's grid and each row's cell widths in twips. Not `Cell.Width`: it
+    read 4680 for a cell Word saved 360 wide (2026-12-08)."""
+    from docxkit import word
+
+    seen: dict[str, object] = {}
+    with word.session() as app:
+        with word.open_doc(app, path) as doc:
+            by: dict[str, int] = {}
+            for rev in word.revisions(doc):
+                by[rev.Author] = by.get(rev.Author, 0) + 1
+            seen["by"] = by
+        for verdict in ("accept", "reject"):
+            flat = folder / f"{verdict}.xml"
+            with word.open_doc(app, path) as doc:
+                if verdict == "accept":
+                    doc.Revisions.AcceptAll()
+                else:
+                    doc.Revisions.RejectAll()
+                doc.SaveAs2(str(flat), FileFormat=19)     # wdFormatFlatXML
+            tables = _TABLE_RE.findall(flat.read_text(encoding="utf-8"))
+            seen[verdict] = (len(tables), _SAVED_GRID_RE.findall(tables[0]), [
+                [int(w) for w in _SAVED_TCW_RE.findall(r)]
+                for r in _ROWS_RE.findall(
+                    tables[0].replace("<w:tr ", "<w:tr>"))])
+    return seen
+
+
+@pytest.mark.word
+def test_WORD_reads_an_inserted_BLOCK_both_ways(tmp_path):
+    """Word opens the block and counts it; its Reject All leaves the
+    input's one table, its Accept All two."""
+    from conftest import write
+
+    layer = Layer(_shell_with(_with_table()), ME, date=DATE)
+    layer.insert_block(
+        para(run("Box 1.", style="Strong"), run(" Assumptions"))
+        + _table([["Measure", "Assumes"], ["A", "B"]], [4680, 4680]),
+        before="Population. The single")
+
+    seen = _in_word(write(tmp_path / "block.docx", layer.finish()),
+                    tmp_path)
+
+    table2 = (["4680", "4680"], [[4680, 4680]] * 3)
+    assert seen["accept"] == (2, *table2)
+    assert seen["reject"] == (1, *table2)
+    by = seen["by"]
+    assert isinstance(by, dict) and by.get(THEM) == 1 and by.get(ME)
+
+
+@pytest.mark.word
+@pytest.mark.parametrize(("at", "width", "accepted"), [
+    (0, 1680, [1680, 3000, 4680]),
+    (1, 1680, [3000, 1680, 4680]),
+    (2, 1680, [4680, 3000, 1680]),
+], ids=["first", "middle", "last"])
+def test_WORD_rejects_a_tracked_COLUMN_to_the_old_widths(tmp_path, at,
+                                                         width, accepted):
+    """The measurement behind the form, at every position: Word's Reject
+    All gives the old grid and cells exactly, its Accept All the new."""
+    from conftest import write
+
+    layer = Layer(_shell_with(_with_table()), ME, date=DATE)
+    layer.insert_column("Table 2", at, ["Labor force", "9.1", "10.4"], width)
+
+    seen = _in_word(write(tmp_path / "column.docx", layer.finish()),
+                    tmp_path)
+
+    assert seen["reject"] == (1, ["4680", "4680"], [[4680, 4680]] * 3)
+    assert seen["accept"] == (1, [str(w) for w in accepted], [accepted] * 3)
+    by = seen["by"]
+    assert isinstance(by, dict) and by.get(THEM) == 1 and by.get(ME)
