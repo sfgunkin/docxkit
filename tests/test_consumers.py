@@ -75,6 +75,9 @@ PRIVATE = {
     ("docxkit._xml", "_HYPERLINK_EL_RE"),
     ("docxkit._xml", "field_spans"),
     ("docxkit._xml", "internal_links"),
+    # LFP_Inflows' revise_assumptions_box.py, the 2026-12-06 Box 1 round
+    # that reached into the layer; withdrawn, kept as the round's record
+    ("docxkit._xml", "live_properties"),
     ("docxkit._xml", "own_properties"),
     ("docxkit._xml", "run_open_before"),
     ("docxkit._xml", "set_para_property"),
