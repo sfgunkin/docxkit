@@ -68,7 +68,7 @@ from .package import (
 # that import it from there.
 from .save import edit_in_place
 
-__version__ = "2026.11.20"
+__version__ = "2026.12.8"
 
 __all__ = [
     "DOCUMENT",
