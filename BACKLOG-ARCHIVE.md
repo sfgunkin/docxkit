@@ -14,6 +14,136 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 no tracked block insertion in `layer.Layer`: a round that adds a table reaches into `_mark`/`_find`/`_put`~~ — FIXED 08.12, `804d167`
+
+<!-- status: fixed -->
+
+LFP_Inflows, 2026-12-06 (Box 1: a caption, a 5 x 4 table and a note at the top of Section 4). `Layer` writes
+tracked paragraphs (`insert_paragraphs`) and word-level rewrites, but cannot insert a raw block: a table, or a
+caption whose label run has another look than its title. `revise_assumptions_box.py` builds the table in Word's
+form itself (each row `w:trPr/w:ins`, each paragraph mark `w:rPr/w:ins`, each run inside `w:ins`) and splices it
+with the private `layer._mark("ins")`, `layer._find(anchor)` and `layer._put(name, start, start, xml)`; `check()`
+does not see those marks as blocks. Measured in Word (`round.py word`): Reject All = the base text with 3 tables,
+Accept All 4 tables. Suggested: `Layer.insert_block(xml, before=|after=)` that marks a given table or paragraph as
+inserted in that form, counts its marks and is covered by `check()`; `tables.insert(...)` on top of it.
+
+Seen on the same file, for the link pass that follows: `crossrefs.link` already writes a first mention inside a
+tracked insertion in Word's form (link outside, the `w:ins` split around it; 3 elements on Box 1) and the paper's
+`hoist_links_out_of_ins` 11 more, so Word counts 12 revisions where the unlinked file had 2 (each untracked link
+splits an insertion range). Word's Reject All on that form leaves empty `<w:hyperlink w:anchor="…"/>` shells (4:
+`Figure2`, `Table3`, `Figure3`, `Box1`), invisible, which `docxkit compare` lists under HYPERLINK as
+`[user-only] '' x4`. Open: whether compare should fold an empty link shell into the noise class, or
+`revisions.reject` drop it as Word's own save may.
+
+**Fixed 2026-12-08.** `Layer.insert_block(xml, after=|before=)` marks whole paragraphs and tables, written plain, as inserted, in the form Word writes an inserted table: each row is flagged in its `w:trPr`, each paragraph mark in its `w:rPr`, and each paragraph's runs sit inside one `w:ins` (an empty paragraph gets its mark only). It counts its marks and is held to `check()`. It refuses rather than guesses on a pending revision, a link, a field, an equation, a text box, a section break, a bookmark, comment range or note reference (a block copied from the document would repeat them), or anything that is not whole `w:p`/`w:tbl` elements; links go in afterwards, on the text it leaves. Copied paragraph ids (`w14:paraId`, `w14:textId`) are dropped, for Word to assign. It refuses a placement Word would join to a neighbouring table, and a block ending in a table that no paragraph follows. Over 400 corpus documents (`writer_oracle --probe layer_tables`, every captioned table copied in again after its caption, with a paragraph after it): 586 written, every one rejecting to the input and accepting to the intended text. 368 refused, each on something named above (159 bookmark ends, 148 equations, 25 pending revisions, 20 bookmark starts, 7 comment ranges, 5 links, 1 note reference), or on an anchor found more than once (3). `counts()` now counts only the marks the layer writes (`ins`, `del`, `cellIns`): a run this author had formatted earlier split into two `rPrChange` records and threw the count off. Measured in Word (`-m word`) with a Box-style caption (a bold label and a plain title) and a table: Reject All leaves the input's one table and Accept All two, the other author's revision is kept, and Word counts this author's marks. Tests in `test_layer.py`: the form, the empty paragraph, the refusals, copied ids and anchors, the joined-table placements, the count after an earlier formatting change, and the Word test. `tables.insert(...)` on top of it was not added, because `insert_block` already takes any table XML. The workaround, `LFP_Inflows/.../revise_assumptions_box.py`, is WITHDRAWN (Box 1 left the paper on 2026-12-07) and stays as the record. The entry's second paragraph (Word's Reject All leaves empty `w:hyperlink` shells after a link pass over a tracked insertion) is a separate question and is re-filed as its own entry. Commit 804d167.
+
+### ~~S4 no tracked "insert table column": Compare cannot carry it, Word's own form does not reject~~ — FIXED 08.12, `804d167`
+
+<!-- status: fixed -->
+
+LFP_Inflows, 2026-12-04: a ninth column added to a 9,360-twip table, with the old columns narrowed to fit.
+Measured on the real manuscript:
+- `tracked.build` (Compare) refuses, correctly: Compare does not track `tcW`, so the reject view keeps the NEW
+  widths on the old eight columns ("cell properties: 66 cell(s) differ"). The same build also reported
+  `Compare part LOST` for footer2, footer3 and header1-3.
+- Word's own tracked `Table.Columns.Add` (Track Changes on, COM) writes `w:ins` in the new cells, `tcPrChange` on
+  every cell and `tblGridChange`, but no `w:cellIns`. Word's Reject All then leaves a ninth, EMPTY column. With
+  `w:cellIns` added to that form, the column goes, but Word's recorded old grid (27 fine columns, gridSpan 2 on the
+  first cell) gives the removed width to the eighth cell (2,210 instead of 1,105).
+- What works: each new cell `w:cellIns` (before any `tcPrChange`), its paragraph mark and run `w:ins`; each old
+  cell `w:tcPrChange` holding its exact old `tcPr`; `w:tblGridChange` (id only) holding the plain old grid. Word's
+  Reject All = the original (`compare --expect-clean`, widths restored) and Accept All = the clean copy.
+  `revisions.accept`/`reject` agree with Word on it.
+Suggested: `tables.insert_column(xml, table, at, cells, widths, author=, date=)` writing that form, with a real-Word
+test of both views (`-m word`). `layer.Layer` has no table operations at all. Workaround in use:
+`LFP_Inflows/code/50_export/revise_lf_column.py` (`edit(..., tracked=True)`).
+
+**Fixed 2026-12-08, and the entry's "what works" was wrong.** It was re-measured in Word, reading the table Word SAVES after Reject All rather than `Cell.Width`, which read 4680 for a cell saved 360 wide. The 12-04 form never rejects exactly. That form is a `tcPrChange` with the old `tcPr` on every old cell, a plain-old-grid `tblGridChange`, and `cellIns` on the new cells. At the end of the row, the column on its left comes back 360 twips too wide: 4680 | 5040 for 4680 | 4680, and with LFP's own widths the eighth column comes back 1440 for 1080. First or in the middle, it leaves 360-twip cells. This holds at any widths, autofit or fixed. Word's rule, as measured: Reject All gives a rejected inserted cell's width to the cell on its left, or on its right when it was first.
+
+So `Layer.insert_column(caption, at, cells, width)` takes the new column's whole width from that one neighbour, whose cells and grid column are narrowed (untracked), and writes no `tcPrChange` or `tblGridChange`. Word's Reject All then gives the old table exactly and Accept All the new one, at the first, a middle and the last position, on two and on eight columns. The `-m word` test covers all three positions. To spread a new column's width over several columns, have it accepted, then re-size the columns untracked. `revisions.reject` now applies Word's merge rule. It also no longer trims the grid a second time when a `tblGridChange` was applied: a column inserted first rejected to a one-column grid, and at the end of the row the doomed index lay past the restored grid, which hid the bug on LFP's ninth column.
+
+It refuses a table with merged cells or rows offset in its grid (`gridBefore`, `gridAfter`), a nested table, and pending revisions. Over 400 corpus documents (`writer_oracle --probe layer_tables`, a column a third of the last one's width at the end of every captioned table): 284 written, every one rejecting to the input and accepting to the intended table. 670 refused: 420 for merged cells (spanning header rows, mostly), 203 for a donor cell with no width in twips (auto or percentage), 37 for pending revisions, 9 for a donor too narrow, and 1 for a nested table. It reads rows and cells by the depth-counted `_xml.element_spans`. Tests in `test_layer.py`: the form, the byte invariant, the first column, refusals (the offset row among them), percentage widths, and Word at three positions. Tests in `test_revisions.py`: the merge to the left, to the right and for adjacent cells; percentages and accepts that move nothing; the grid trimmed once with a record, on both sides. Each fails on the old modules. The workaround, `LFP_Inflows/code/50_export/revise_lf_column.py`, stays as the 12-04 round's record. The report names what it implies: by the measurement above, its Table 2 proposal rejects with the eighth column 360 twips too wide. Commits d4b5056 (the reject simulator) and 804d167 (the writer).
+
+### ~~S4 `docxkit pages` takes a .pdf without a word and hands it to Word, which reflows it and can hang~~ — FIXED 08.12, `5c21229`
+
+<!-- status: fixed -->
+
+Month_of_birth, 2026-12-07. Meaning to check a PDF exported a minute earlier, `docxkit pages
+revision/build/r46_tau.pdf --check`. `cmd_pages` passes `args.docx` straight to `sheets_and_texts`, so Word
+opens the PDF (its PDF Reflow conversion). The first run printed 49 rows, which are the sheets of Word's
+conversion of the PDF, not the paper. The second run sat for more than 2 minutes on a `WINWORD.EXE /Automation`
+whose CPU did not move (3.78 s), with no output, until that Word and its Python were killed by hand. Nothing
+said the input was the wrong kind. Suggested: refuse any input whose suffix is not .docx/.docm/.dotx
+("pages renders a Word document"), or, for a .pdf, read its sheets directly with PyMuPDF, which needs no
+Word. Workaround in use: pass the .docx; to look at a PDF, rasterize it with PyMuPDF.
+
+**Fixed 2026-12-08.** `docxkit pages` reads a `.pdf` itself with `pages.read_pdf` (PyMuPDF, no Word). It prints the sheet count, the rows and any problems `--check` finds, says that captions are not checked (that needs the .docx the PDF came from), and exits 2 on a finding, as for a .docx. `--keep-pdf` given with a PDF is said to do nothing. A .doc, .dot or .rtf still renders through Word as before, and the output says its captions went unchecked (the check reads the package, and those are not one). Any other suffix is refused before Word starts. Measured on the entry's `r46_tau.pdf`: read in 0.44 s. Tests in `test_cli.py`, each failing on the old module: a PDF is read and Word is never opened; a .txt is refused; a .doc still renders and says its captions go unchecked; `--keep-pdf` with a PDF is said to do nothing. The workaround was a habit (pass the .docx), not code. Commit 5c21229.
+
+### ~~S2 `refstyle.layout` pins before/after under live autospacing — audit clean, page unchanged~~ — FIXED 08.12, `a8b7ea4`
+
+<!-- status: fixed -->
+
+Weddings, 2026-12-03. The entries were pasted from a browser with
+`<w:spacing w:beforeAutospacing="1" w:afterAutospacing="1" w:before="100" w:after="100"/>`.
+`layout` wrote `before="0" after="80"` and left both autospacing flags in place, so `audit`
+reported 0 issues. Word renders autospacing as about 14 pt and ignores both values, so the
+list looked exactly as before. Fix: `_pin` must drop `beforeAutospacing`/`afterAutospacing`
+whenever it sets `before`/`after`, and `_effective` must treat a live autospacing flag as
+"not the house value". The paper's build stripped the flags by hand (`build_refs_house.py` 4b).
+
+Also from the same run: `hygiene.smarten` leaves a single quote ambiguous after `“` or a space
+("“'A Diamond…", "from 'Above'"). In a title, that position is always an opening quote, so
+`smarten` could resolve it rather than report it.
+
+**Fixed 2026-12-08.** `refstyle.entry_layout_issues` reads `w:beforeAutospacing`/`w:afterAutospacing`, from the paragraph's own flag first and the style chain otherwise. A live flag is reported as "before is AUTO (Word sets about 14 pt and ignores the stated value), the house rule is …", so `audit` no longer passes the pasted entries. `layout` removes the flag along with setting the value: from the paragraph's own `w:spacing` when the flag sits there, or by pinning `…Autospacing="0"` when a style sets it. A value already at the house rule is pinned only for the flag, so no redundant `w:before="0"` is written. Tests in `test_refstyle_layout.py`, each failing on the old module: the Weddings `w:spacing`, a style that autospaces, a flag set to 0 (not live), and a value already right under a live flag. The `smarten` half of the entry: a straight ' after a space, the start of a paragraph or “, followed by a letter and closed by a later ' more than one character on, now becomes ‘ (counted in `SmartenReport.openings`). The rule was measured on 500 manuscripts before it was written: 13 single quotes meet it, all real quotations, and no elision does. Elisions that start with ' ('tis, 'em, a one-sided 'n …) stay ambiguous whatever follows them, because "'tis the season, workers' hours" has a partner that is a possessive. `smarten_parts` adds `openings` up across parts. Over 400 corpus documents (`writer_oracle`), 8 documents change, and every quote it opens starts a real quotation ('stickiness', 'returning soldier effect', 'greenwashing', a quoted section title). The `refstyle_layout` probe answers the same on all 400. A ninth document, weddings.docx, differed only because the file changed on disk between the two sides of the run: on a frozen copy, old and new give the same bytes. Tests in `test_smarten.py`. The workaround, Weddings `build_refs_house.py` step 4b, strips the flags by hand. It is live in the paper's build and harmless with this release (there is nothing left to strip), so it was left in place and named in the report for the Weddings session. Commit a8b7ea4.
+
+### ~~S3 `compare` reports a renamed footer part as a STRUCTURE difference — `--expect-clean` fails on an untouched footer~~ — FIXED 08.12, `4842c3a`
+
+<!-- status: fixed -->
+
+LFP_Inflows, 2026-12-07 (short-note ingest). The built file (python-docx) has its footer in `word/footer1.xml`; the
+author's Word save of the same file moved the identical footer to `word/footer2.xml`. `docxkit compare BUILT
+AUTHOR --expect-clean` exits 1 with STRUCTURE `DELETE footer1` and `PART ADDED footer2`, while FURNITURE (what each
+page prints) is empty. The page and text are the same, so an ingest gate on `--expect-clean` can never pass after
+a Word save, and a gate that cannot pass gets read past. Fix: pair header and footer parts by what references them
+(the `sectPr`'s `headerReference`/`footerReference` type, through the rels), not by part name, the way FURNITURE
+already pairs them; report a rename only when the content differs. Workaround in use:
+`LFP_Inflows/code/50_export/write_short_note.py::differences` (reads `--json`, drops `header|footer\d+` STRUCTURE
+entries when `furniture` is empty). The 12-04 entry below met the same rename (`Compare part LOST` for footer2 and
+header1-3).
+
+**Fixed 2026-12-08.** `compare` pairs header and footer parts by the slots they fill before it pairs them by name. A slot is `(section, kind, type)`, read through the rels and inherited the way Word prints them (`hygiene.furniture_slots`, new and public). Parts sharing the most slots pair first, with the same name breaking a tie. The rest pair by name, then by text similarity as before. Measured on the entry's LFP pair: 16 change locations down to 14, and the two that went are the false `DELETE footer1` and `PART ADDED footer2`. `pair_oracle` over 400 corpus documents: every entry the change removed was a false pairing, and one real change came to light (a spacing change in a footer that had been paired with the wrong part). Tests in `test_compare.py`, each failing on the old module: a footer Word renamed on save is the same footer; a renamed footer whose page number changed still reports the change; pairing by the most shared slots, then by name. The workaround, `LFP_Inflows/code/50_export/write_short_note.py::differences`, still drops `header|footer\d+` STRUCTURE entries when furniture is empty. With this release it has nothing to drop. It is live code in a paper with uncommitted work in another session, so it was left in place and named in the report for that session to delete. Commit 4842c3a.
+
+### ~~S2 `crossrefs.link` is not a fixed point: a marker REPAIR leaves the caption back-link for the NEXT run to add~~ — FIXED 08.12, `d442341`
+
+<!-- status: fixed -->
+
+Month_of_birth, 2026-12-07 (R45 T5). The docstring says "Idempotent: an object already carrying
+both bookmarks is left untouched, so this can run on every build". Measured on two real files
+with `link(xml, labels=("Figure","Table"), other_parts=[footnotes])` then `link_more`:
+
+- `revision/build/r45_t0_pre_relink.docx` (Table A3's `TableA3txt` marker lost in an author save;
+  its caption has no back-link — the paper removed annex caption back-links in R25 and keeps
+  Table A3 `caption_only` by the author's ruling): pass 1 reports `repaired=['TableA3']` and
+  rebuilds the marker only; pass 2 on pass 1's output reports `linked=['TableA3']` and ADDS a
+  caption back-link to `TableA3txt`; pass 3 changes nothing.
+- `revision/build/prev.docx` (the truth that pass 1 produced, via the paper's `relink_exhibits.py
+  --write` on 2026-12-06): `link` alone adds that back-link (`linked=['TableA3']`, changed=True).
+
+So the result depends on how many times the linker has run. A paper that re-runs it after every
+author round (the documented use) gains a back-link at the second round that the first round
+called finished; no gate notices (`crossrefs --audit` and the paper's relink gate pass either
+state, and `compare` shows it only as a HYPERLINK review line). Diagnosis: the repair branch
+(`have_cap and not have_txt`) rewraps the marker and returns, while the `linked` branch (both
+bookmarks present, nothing reaching the marker) wires the caption back-link — the two branches
+disagree about what a finished exhibit is. Fix: make the repair branch finish the same state the
+`linked` branch does (or neither adds a caption back-link the document did not have), and add a
+test that `link(link(x)) == link(x)` on an exhibit with a lost marker and no caption back-link.
+Workaround in use: the paper's `revision/scripts/applied/r45_t5_relink.py` runs
+`link(only=["Table7"])` (the one exhibit the ingest named as lost) instead of the full pass.
+
+**Fixed 2026-12-08.** The repair branch now finishes the exhibit. Once the `<key>txt` marker is rebuilt and nothing reaches it, `link` falls through to the path that wires the caption back-link, so one pass leaves what two passes left before. The object is reported in `repaired` and in `linked`. When the caption then refuses its back-link, the note says "marker repaired, caption back-link not added", not only "not linked". The entry's other option (neither branch adds a back-link the document lacked) was not taken: the `linked` branch's behaviour is documented and papers rely on it, and the defect was the two branches disagreeing. Measured on the entry's file (`r45_t0_pre_relink.docx`): it settles in one pass, and a second changes nothing. Across the corpus (`writer_oracle`, 400 documents), 17 documents change. The old `link` was a fixed point on none of them, the new one is on all 17. New `link(x)` equals old `link(link(x))` byte for byte on 11, and on the other 6 once bookmark ids are masked. Tests in `test_crossrefs.py`, each failing on the old module: a repair finishes the exhibit, so a second run changes nothing; a repair whose caption refuses its back-link says both. The repair moved into `_repair_marker` to keep `link` within the complexity limit. The workaround, `Month_of_birth/revision/scripts/applied/r45_t5_relink.py`, is an applied round script and stays as R45's record. A paper that keeps a caption without a back-link (Month_of_birth's Table A3) still says so with `only=`, and a full pass now adds that back-link on the FIRST run rather than the second. Commit d442341.
+
 ### ~~S4 `edit.replace_in_para` has no `occurrence=`, so a phrase repeated in one paragraph cannot be edited~~ — FIXED 03.12, `b426ad9`
 
 <!-- status: fixed -->
