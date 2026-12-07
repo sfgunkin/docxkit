@@ -28,7 +28,7 @@ accept-all hung for 25 minutes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -935,20 +935,26 @@ def _grid_span(cell: _Element) -> int:
 
 def _apply_cell_changes(root: _Element, vanish: tuple[str, ...],
                         keep: tuple[str, ...],
-                        wants: Callable[[_Element, str], bool]) -> None:
+                        wants: Callable[[_Element, str], bool],
+                        regridded: Sequence[_Element] = ()) -> None:
     """:func:`_apply_cell_revisions` over every table in the tree.
 
     Its own function for the reason the other extractions here are:
     inline, the two lines took `_simulate_where` from 24 to 25 and
-    `test_complexity_debt` refused the commit.
+    `test_complexity_debt` refused the commit. `regridded` are the grids
+    whose ``w:tblGridChange`` this pass already applied; the caller holds
+    the proxies, so ``is`` finds them again.
     """
     for table in list(root.iter(W + "tbl")):
-        _apply_cell_revisions(table, vanish, keep, wants)
+        grid = table.find(W + "tblGrid")
+        _apply_cell_revisions(table, vanish, keep, wants,
+                              regridded=any(grid is g for g in regridded))
 
 
 def _apply_cell_revisions(table: _Element, vanish: tuple[str, ...],
                           keep: tuple[str, ...],
-                          wants: Callable[[_Element, str], bool]) -> None:
+                          wants: Callable[[_Element, str], bool],
+                          *, regridded: bool = False) -> None:
     """Apply the CELL-level revisions in one table.
 
     Word serializes a deleted COLUMN cell-wise: every row keeps its
@@ -973,11 +979,30 @@ def _apply_cell_revisions(table: _Element, vanish: tuple[str, ...],
     Guessing one would corrupt the geometry of a table that is merely
     edited, so a ragged deletion takes its cells and leaves the grid
     alone.
+
+    **Nor when a ``w:tblGridChange`` was applied** (`regridded`): the
+    grid is then the one the view states, the old one restored on a
+    reject, the new one kept on an accept, and trimming it removed a
+    second column. A tracked column inserted at position 0 rejected to a
+    one-column grid under a two-column table; at the END of the row the
+    doomed index was past the restored grid, which is why LFP_Inflows'
+    ninth column (2026-12-04) measured right and hid it.
+
+    **A rejected INSERTED cell leaves its width to its neighbour**: the
+    one on its left, the one on its right when it was first. Measured in
+    Word 2026-12-08 (Reject All, then the table Word saved): new widths
+    3000 | 3000 | 3360 rejected to 3000 | 6360, and 3360 | 3000 | 3000 to
+    6360 | 3000. A column inserted at a neighbour's expense therefore
+    rejects to the old table exactly, and that is the form
+    `layer.Layer.insert_column` writes. Widths are added only where both
+    are in twips; the grid follows when the cells went as a column. A
+    rejected DELETION is not touched: the cell stays, nothing moves.
     """
     rows = table.findall(W + "tr")
     if not rows:
         return
     doomed: list[frozenset[int]] = []
+    widened = False                  # an inserted cell left its width
     for row in rows:
         at = 0
         gone: set[int] = set()
@@ -988,6 +1013,10 @@ def _apply_cell_revisions(table: _Element, vanish: tuple[str, ...],
             if doomed_here:
                 gone.update(range(at, at + span))
                 _lift_half_bookmarks(cell)
+                inserted = any(f.tag == W + "cellIns" for f in doomed_here)
+                if inserted:
+                    _leave_width(cell)
+                widened = widened or inserted
                 row.remove(cell)
             else:
                 # The SURVIVING side's mark is not content, so nothing
@@ -1002,14 +1031,68 @@ def _apply_cell_revisions(table: _Element, vanish: tuple[str, ...],
             at += span
         doomed.append(frozenset(gone))
 
-    if not doomed[0] or len(set(doomed)) != 1:
-        return                       # nothing went, or it went raggedly
+    if not doomed[0] or len(set(doomed)) != 1 or regridded:
+        return          # nothing went, raggedly, or the grid is settled
     grid = table.find(W + "tblGrid")
     if grid is None:
         return
-    for i, col in reversed(list(enumerate(grid.findall(W + "gridCol")))):
+    cols = grid.findall(W + "gridCol")
+    if widened:
+        stays = [i for i in range(len(cols)) if i not in doomed[0]]
+        for i in sorted(doomed[0]):
+            to = _neighbour(stays, i)
+            if i < len(cols) and to is not None:
+                _add_width(cols[to], cols[i], W + "w")
+    for i, col in reversed(list(enumerate(cols))):
         if i in doomed[0]:
             grid.remove(col)
+
+
+def _neighbour(kept: list[int], i: int) -> int | None:
+    """The kept grid column a removed column `i` leaves its width to:
+    the nearest on its left, else the nearest on its right."""
+    left = [k for k in kept if k < i]
+    right = [k for k in kept if k > i]
+    return left[-1] if left else (right[0] if right else None)
+
+
+def _leave_width(cell: _Element) -> None:
+    """Add the inserted `cell`'s width to the cell Word gives it to on a
+    reject: the previous ``w:tc`` in the row, else the next one. A cell
+    already removed is no longer a sibling, so two adjacent inserted
+    cells both reach the first that stays."""
+    prev = cell.getprevious()
+    while prev is not None and prev.tag != W + "tc":
+        prev = prev.getprevious()
+    to = prev
+    if to is None:
+        nxt = cell.getnext()
+        while nxt is not None and nxt.tag != W + "tc":
+            nxt = nxt.getnext()
+        to = nxt
+    if to is None:
+        return
+    mine, theirs = _twips_width(cell), _twips_width(to)
+    if mine is not None and theirs is not None:
+        _add_width(theirs, mine, W + "w")
+
+
+def _twips_width(cell: _Element) -> _Element | None:
+    """The cell's own ``w:tcW`` when it is in twips, else None: a
+    percentage or an auto width has nothing to add."""
+    tcw = cell.find(f"{W}tcPr/{W}tcW")
+    if tcw is None or tcw.get(W + "type", "dxa") != "dxa":
+        return None
+    return tcw
+
+
+def _add_width(to: _Element, source: _Element, attr: str) -> None:
+    """`to`'s `attr` += `source`'s, both read as whole twips."""
+    try:
+        total = int(to.get(attr, "")) + int(source.get(attr, ""))
+    except ValueError:
+        return
+    to.set(attr, str(total))
 
 
 def _merge_into_next(para: _Element) -> None:
@@ -1203,13 +1286,22 @@ _OUTSIDE_SNAPSHOT: dict[str, tuple[tuple[str, ...], str]] = {
 
 
 def _apply_property_changes(root: _Element, mode: str,
-                            wants: Callable[[_Element, str], bool]) -> None:
-    """Accept or reject every formatting revision in the tree."""
+                            wants: Callable[[_Element, str], bool]
+                            ) -> list[_Element]:
+    """Accept or reject every formatting revision in the tree.
+
+    Returns the ``w:tblGrid`` elements whose ``w:tblGridChange`` it
+    applied: their grid is now the one the view states, which the cell
+    pass must not trim a second time (:func:`_apply_cell_revisions`).
+    """
+    regridded: list[_Element] = []
     for tag in _PROPERTY_CHANGES:
         for change in list(root.iter(W + tag)):
             parent = change.getparent()
             if parent is None or not wants(change, tag):
                 continue
+            if tag == "tblGridChange":
+                regridded.append(parent)
             if mode == FINAL:
                 parent.remove(change)      # the live properties stay
                 continue
@@ -1237,6 +1329,7 @@ def _apply_property_changes(root: _Element, mode: str,
                     parent.insert(i, child)
                 else:
                     parent.append(child)
+    return regridded
 
 
 def _simulate(xml: str, mode: str, where: Where | None = None) -> str:
@@ -1404,7 +1497,7 @@ def _simulate_where(xml: str, mode: str, where: Where | None = None) -> str:
     # LAST, so the row and paragraph-mark handlers above still see the
     # `w:ins`/`w:del` flags a rejected `trPrChange`/`pPrChange` restore
     # would otherwise have moved out from under them.
-    _apply_property_changes(root, mode, wants)
+    regridded = _apply_property_changes(root, mode, wants)
 
     # CELLS after it, which is the opposite placement and measured
     # rather than chosen. A `w:tcPrChange`'s SNAPSHOT carries its own
@@ -1415,7 +1508,7 @@ def _simulate_where(xml: str, mode: str, where: Where | None = None) -> str:
     # survives the restore either way: `_OUTSIDE_SNAPSHOT` carries the
     # live `cellIns`/`cellDel` across on purpose, which is what makes
     # this order safe where it is not for the row.
-    _apply_cell_changes(root, vanish, keep, wants)
+    _apply_cell_changes(root, vanish, keep, wants, regridded)
     return _serialize(root, wrapped)
 
 

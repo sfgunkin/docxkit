@@ -1502,6 +1502,132 @@ def test_a_cell_SPANNING_one_column_in_any_spelling_counts_as_one(span):
     assert _grid_widths(out) == [100, 200]
 
 
+def _regridded(was: tuple[int, ...]) -> str:
+    """`_widths_table`'s grid carrying a `w:tblGridChange` that records
+    `was` — the form a tracked column writes (Word's measured one)."""
+    old = "".join(f'<w:gridCol w:w="{w}"/>' for w in was)
+    return (f'<w:tblGridChange w:id="58"><w:tblGrid>{old}</w:tblGrid>'
+            "</w:tblGridChange></w:tblGrid>")
+
+
+@pytest.mark.parametrize(("at", "view", "left"), [
+    (0, reject, [100, 200]),
+    (1, reject, [100, 200]),
+    (2, reject, [100, 200]),
+    (0, accept, [50, 75, 175]),
+], ids=["first", "middle", "last", "accepted"])
+def test_an_inserted_COLUMN_with_a_GRID_CHANGE_is_trimmed_ONCE(at, view,
+                                                              left):
+    """A `w:tblGridChange` already says the grid of each view: the old
+    one restored on a reject, the new one kept on an accept. The cell
+    pass trimmed the grid again for the cells it took out, so a column
+    inserted FIRST rejected to a one-column grid under a two-column
+    table. At the end of the row the doomed index lay past the restored
+    grid and nothing went: the LFP_Inflows ninth column (2026-12-04)
+    measured right in docxkit and Word alike and hid this."""
+    new = [50, 75, 175]
+    rows = [[_tc(f"r{r}c{c}", flag="cellIns" if c == at else "")
+             for c in range(3)] for r in range(2)]
+    table = _widths_table(rows, tuple(new)).replace(
+        "</w:tblGrid>", _regridded((100, 200)), 1)
+
+    out = view(document(table))
+
+    assert _grid_widths(out) == left
+    assert "tblGridChange" not in out
+    assert out.count("<w:tc>") == 2 * (3 if view is accept else 2)
+
+
+def test_a_deleted_COLUMN_with_a_GRID_CHANGE_accepts_to_the_new_grid():
+    """The accept side of the same rule: the new grid already lacks the
+    deleted column, so taking it out of the grid again left one too few."""
+    rows = [[_tc(f"r{r}c{c}", flag="cellDel" if c == 0 else "")
+             for c in range(3)] for r in range(2)]
+    table = _widths_table(rows, (150, 150)).replace(
+        "</w:tblGrid>", _regridded((100, 100, 100)), 1)
+
+    assert _grid_widths(accept(document(table))) == [150, 150]
+    assert _grid_widths(reject(document(table))) == [100, 100, 100]
+
+
+def _wtc(text: str, width: int | str, *, flag: str = "",
+         unit: str = "dxa") -> str:
+    """A cell `width` wide in `unit`, `flag` as in `_tc`."""
+    tcw = f'<w:tcW w:w="{width}" w:type="{unit}"/>'
+    return _tc(text, flag=flag).replace("<w:tcPr>", f"<w:tcPr>{tcw}", 1)
+
+
+def _cell_widths(xml: str) -> list[list[int]]:
+    import re
+
+    return [[int(w) for w in re.findall(r'<w:tcW w:w="(\d+)"', r)]
+            for r in re.findall(r"<w:tr>.*?</w:tr>", xml, re.DOTALL)]
+
+
+@pytest.mark.parametrize(("at", "cells", "grid"), [
+    (2, [3000, 6360], [3000, 6360]),
+    (1, [6360, 3000], [6360, 3000]),
+    (0, [6360, 3000], [6360, 3000]),
+], ids=["last-to-left", "middle-to-left", "first-to-right"])
+def test_a_rejected_INSERTED_cell_leaves_its_width_to_its_neighbour(
+        at, cells, grid):
+    """Word, measured 2026-12-08: Reject All of an inserted cell hands
+    its width to the cell on its left, to the one on its right when it
+    was first (3000 | 3000 | 3360 -> 3000 | 6360). The simulator dropped
+    the cell and left the neighbour narrow, so a column inserted at a
+    neighbour's expense rejected to a narrower table than Word's."""
+    widths = [3000, 3000, 3000]
+    widths[at] = 3360
+    rows = [[_wtc(f"r{r}c{c}", w, flag="cellIns" if c == at else "")
+             for c, w in enumerate(widths)] for r in range(2)]
+
+    out = reject(document(_widths_table(rows, tuple(widths))))
+
+    assert _cell_widths(out) == [cells, cells]
+    assert _grid_widths(out) == grid
+
+
+def test_two_ADJACENT_inserted_cells_both_reach_the_first_cell_that_stays():
+    rows = [[_wtc("a", 100, flag="cellIns"), _wtc("b", 200, flag="cellIns"),
+             _wtc("c", 300)]]
+
+    out = reject(document(_widths_table(rows, (100, 200, 300))))
+
+    assert _cell_widths(out) == [[600]]
+    assert _grid_widths(out) == [600]
+
+
+def test_a_PERCENTAGE_width_is_not_added_to_a_width_in_twips():
+    """Nothing to add up: the cell goes, the neighbour keeps its width."""
+    rows = [[_wtc("a", 3000), _wtc("b", 2500, flag="cellIns", unit="pct")]]
+
+    out = reject(document(_widths_table(rows, (3000, 3000))))
+
+    assert _cell_widths(out) == [[3000]]
+
+
+def test_an_ACCEPTED_insertion_and_a_REJECTED_deletion_move_no_width():
+    """Only a cell that GOES leaves its width: on these sides every cell
+    stays, so the widths read as written."""
+    ins = [[_wtc("a", 3000), _wtc("b", 2000, flag="cellIns")]]
+    dele = [[_wtc("a", 3000), _wtc("b", 2000, flag="cellDel")]]
+
+    assert _cell_widths(accept(document(_widths_table(ins, (3000, 2000))))
+                        ) == [[3000, 2000]]
+    assert _cell_widths(reject(document(_widths_table(dele, (3000, 2000))))
+                        ) == [[3000, 2000]]
+
+
+def test_an_ACCEPTED_deletion_still_only_drops_its_grid_column():
+    """Word's accept of a deleted cell is not measured: no width moves."""
+    rows = [[_wtc("a", 3000), _wtc("b", 2000, flag="cellDel")]]
+
+    out = accept(document(_widths_table(rows, (3000, 2000))))
+
+    assert _cell_widths(out) == [[3000]]
+    assert _grid_widths(out) == [3000]
+
+
 def _rows_fragment() -> str:
     """A table as `_table_core` hands one over — a FRAGMENT sliced out of
     the part — holding a plain row, a deleted row and an inserted one."""
