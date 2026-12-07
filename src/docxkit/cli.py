@@ -1501,6 +1501,15 @@ def cmd_pages(args: argparse.Namespace) -> int:
     # `pages PAPER --expect-sheets 34` passed whatever the render (code
     # review, 2026-09-13).
     check = args.check or expect is not None
+    kind = Path(args.docx).suffix.lower()
+    if kind == ".pdf":
+        return _pages_of_pdf(args, check=check, expect=expect)
+    if kind not in _WORD_SUFFIXES + _LEGACY_SUFFIXES:
+        raise PackageError(
+            f"pages renders a Word document (.docx, .docm, .dotx, .dotm, "
+            f".doc, .dot, .rtf) or reads a PDF; {args.docx} is neither. "
+            f"Word would CONVERT it first, and the sheets would be the "
+            f"conversion's.")
     if not (check or args.sheets):
         from .word import page_count
         print(page_count(args.docx))
@@ -1523,8 +1532,12 @@ def cmd_pages(args: argparse.Namespace) -> int:
     # and the verdict a caller gates on was lost to a check that only
     # reads (S4, 2026-09-16). Word renders a document it already has
     # open; nothing on this path writes.
-    found += caption_problems(_package(args.docx, read_only=True),
-                              rows, texts)
+    if kind in _LEGACY_SUFFIXES:
+        print("  (captions not checked: they are read from the package, "
+              "and a .doc or .rtf is not one)")
+    else:
+        found += caption_problems(_package(args.docx, read_only=True),
+                                  rows, texts)
     for note in found:
         print(f"  ** {note}")
     if not check:
@@ -1534,6 +1547,50 @@ def cmd_pages(args: argparse.Namespace) -> int:
               "plausible causes for a blank page were derived from the "
               "XML on Parental_style and BOTH were falsified by "
               "re-rendering. Fix, then re-run this.")
+    return 2 if found else 0
+
+
+#: What `pages` hands to Word. Anything else Word CONVERTS before it lays
+#: it out — a PDF through its PDF Reflow — and the sheets are then the
+#: conversion's, not the paper's.
+_WORD_SUFFIXES = (".docx", ".docm", ".dotx", ".dotm")
+#: Word lays these out natively too — they rendered before the refusal
+#: above existed — but they are not packages, so the caption check,
+#: which reads the package, cannot run on them (review, 2026-12-08).
+_LEGACY_SUFFIXES = (".doc", ".dot", ".rtf")
+
+
+def _pages_of_pdf(args: argparse.Namespace, *, check: bool,
+                  expect: int | None) -> int:
+    """`pages` on a PDF: its own sheets, read by PyMuPDF, no Word.
+
+    It went to Word until 2026-12-07, which opened the PDF through its
+    Reflow conversion: the first run printed 49 rows that were the
+    conversion's sheets and not the paper's, the second sat on a
+    `WINWORD.EXE /Automation` for more than two minutes until it was
+    killed by hand, and nothing said the input was the wrong kind
+    (Month_of_birth). Every sheet check reads the render; only the
+    caption check needs the document, so that one is said to be skipped.
+    """
+    from .pages import problems, read_pdf
+    if getattr(args, "keep_pdf", None):
+        print(f"  (--keep-pdf ignored: {args.docx} is the PDF already)")
+    rows = read_pdf(args.docx)
+    if not (check or args.sheets):
+        print(len(rows))
+        return 0
+    print(f"{len(rows)} sheet(s)")
+    for row in rows:
+        print(f"  {row}")
+    corner = getattr(args, "corner", "lower right")
+    found = problems(rows, corner=None if corner == "any" else corner,
+                     expect_sheets=expect)
+    for note in found:
+        print(f"  ** {note}")
+    print("  (captions not checked: that needs the .docx the PDF was "
+          "rendered from)")
+    if not check:
+        return 0
     return 2 if found else 0
 
 

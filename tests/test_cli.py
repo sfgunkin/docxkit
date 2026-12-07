@@ -1632,6 +1632,111 @@ def test_pages_check_prints_the_RENDER_and_exits_on_a_defect(
     assert "cannot be inferred from the markup" in out
 
 
+def _no_word(monkeypatch):
+    """Fail the test if anything on the path asks Word for a render."""
+    from docxkit import pages as pages_mod
+    from docxkit import word
+
+    def refuse(*_a, **_k):
+        raise AssertionError("a PDF went to Word")
+
+    monkeypatch.setattr(word, "page_count", refuse)
+    monkeypatch.setattr(pages_mod, "sheets_and_texts", refuse)
+
+
+def _three_sheets(tmp_path):
+    """A PDF of three sheets, the second blank, numbered 1 and 3."""
+    pymupdf = pytest.importorskip("pymupdf")
+    doc = pymupdf.open()
+    for body, number in (("Introduction.", "1"), (None, None),
+                         ("Results.", "3")):
+        page = doc.new_page(width=595, height=842)
+        if body:
+            page.insert_text((72, 200), body, fontsize=11)
+            page.insert_text((520, 802), number, fontsize=11)
+    out = tmp_path / "render.pdf"
+    doc.save(str(out))
+    doc.close()
+    return out
+
+
+def test_pages_READS_a_pdf_itself_and_never_hands_it_to_Word(
+        monkeypatch, tmp_path, capsys):
+    """Month_of_birth, 2026-12-07: `pages r46_tau.pdf --check` went to
+    Word, which opened the PDF through its Reflow conversion — 49 rows of
+    the conversion's sheets, then a hang on the second run until Word was
+    killed by hand. The PDF IS the render; PyMuPDF reads it."""
+    _no_word(monkeypatch)
+    pdf = _three_sheets(tmp_path)
+
+    code, _ = run_cli(monkeypatch, "pages", str(pdf), "--check")
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "3 sheet(s)" in out
+    assert "sheet 2 is BLANK" in out
+    assert "captions not checked" in out
+
+    code, _ = run_cli(monkeypatch, "pages", str(pdf))
+    assert (code, capsys.readouterr().out.strip()) == (0, "3")
+
+
+def test_pages_REFUSES_a_file_Word_would_have_to_convert(
+        monkeypatch, tmp_path):
+    """Neither a Word document nor a PDF: said, before any Word starts."""
+    _no_word(monkeypatch)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("not a paper", encoding="utf-8")
+
+    code, _ = run_cli(monkeypatch, "pages", str(notes), "--check")
+
+    assert isinstance(code, str) and "pages renders a Word document" in code
+
+
+def test_pages_still_RENDERS_a_doc_and_says_its_captions_go_unchecked(
+        monkeypatch, tmp_path, capsys):
+    """.doc and .rtf Word lays out natively, and they rendered before the
+    refusal existed. They are not packages, so the caption check, which
+    reads one, is skipped and said to be (review, 2026-12-08)."""
+    from docxkit import pages as pages_mod
+    from docxkit.pages import Sheet
+
+    monkeypatch.setattr(pages_mod, "sheets_and_texts",
+                        lambda docx, keep_pdf=None: (
+                            [Sheet(1, "portrait", 1, False)], [""]))
+    old = tmp_path / "paper.doc"
+    old.write_bytes(b"\xd0\xcf\x11\xe0 not a zip")
+
+    code, _ = run_cli(monkeypatch, "pages", str(old), "--check")
+
+    assert code == 0
+    assert "captions not checked" in capsys.readouterr().out
+
+
+def test_pages_SHEETS_on_a_pdf_prints_the_problems_without_gating(
+        monkeypatch, tmp_path, capsys):
+    """`--sheets` is the table without the gate, for a PDF as for a
+    .docx: the blank sheet is printed and the exit stays 0."""
+    _no_word(monkeypatch)
+    pdf = _three_sheets(tmp_path)
+
+    code, _ = run_cli(monkeypatch, "pages", str(pdf), "--sheets")
+
+    assert code == 0
+    assert "sheet 2 is BLANK" in capsys.readouterr().out
+
+
+def test_pages_says_KEEP_PDF_does_nothing_for_a_pdf(monkeypatch, tmp_path,
+                                                    capsys):
+    _no_word(monkeypatch)
+    pdf = _three_sheets(tmp_path)
+
+    run_cli(monkeypatch, "pages", str(pdf), "--check", "--keep-pdf",
+            str(tmp_path / "copy.pdf"))
+
+    assert "--keep-pdf ignored" in capsys.readouterr().out
+
+
 def test_pages_check_on_a_SOUND_render_passes_quietly(monkeypatch, paper,
                                                       capsys):
     """A gate that lectures on a clean run is one people stop reading."""
