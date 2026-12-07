@@ -2713,6 +2713,46 @@ def test_half_linked_is_repaired_with_no_field_in_the_document_at_all():
     assert 'w:name="Figure2txt"' in out
 
 
+def test_a_REPAIR_finishes_the_exhibit_so_a_second_run_changes_nothing():
+    """Month_of_birth R45, 2026-12-07: a marker lost in an author save
+    under a caption with no back-link. The repair rebuilt the marker and
+    stopped; the next run found both markers, nothing reaching the
+    mention, and wrote the caption's back-link. So the file depended on
+    how many times the linker had run, while the docstring promised it
+    could run on every build. One run now leaves what two left."""
+    xml = _half_linked()
+
+    once, first = crossrefs.link(xml, labels=("Figure",))
+    twice, second = crossrefs.link(once, labels=("Figure",))
+
+    assert twice == once, second.format()
+    assert first.repaired == ["Figure2"], first.format()
+    assert first.linked == ["Figure2"], "the back-link is a new link"
+    assert 'w:anchor="Figure2txt"' in once
+    assert second.already_linked == ["Figure2"], second.format()
+
+
+def test_a_repair_whose_caption_REFUSES_its_back_link_says_both():
+    """The marker is rebuilt, so `repaired` holds the exhibit; the
+    caption then refuses its back-link. The note said only "not linked",
+    beside a report that said repaired (review, 2026-12-08)."""
+    xml = doc(
+        para(run("As shown in "),
+             '<w:hyperlink w:anchor="Figure2"><w:r><w:t>Figure 2</w:t>'
+             "</w:r></w:hyperlink>", run(", the gap widens.")),
+        # no run at all around the label: nothing can wrap it
+        para('<w:bookmarkStart w:id="9" w:name="Figure2"/>',
+             '<w:t xml:space="preserve">Figure 2: The gap.</w:t>',
+             '<w:bookmarkEnd w:id="9"/>'))
+
+    out, report = crossrefs.link(xml, labels=("Figure",))
+
+    assert report.repaired == ["Figure2"], report.format()
+    assert report.notes["Figure2"].startswith(
+        "marker repaired, caption back-link not added: "), report.notes
+    assert 'w:name="Figure2txt"' in out
+
+
 _FIGURE2_CAPTION = para('<w:bookmarkStart w:id="9" w:name="Figure2"/>',
                         run("Figure 2: The gap over time."),
                         '<w:bookmarkEnd w:id="9"/>')

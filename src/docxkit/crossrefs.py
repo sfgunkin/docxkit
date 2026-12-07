@@ -189,7 +189,9 @@ class LinkReport:
     #: that bookmark where the surviving link sits is a repair and not a
     #: second link, so it is counted apart from `linked`: nothing new
     #: points anywhere, something that already pointed somewhere can be
-    #: followed back again.
+    #: followed back again. When the caption had no back-link either, the
+    #: repair writes that one too, and the object is in `linked` as well:
+    #: that link IS new.
     repaired: list[str] = field(default_factory=list)
     notes: dict[str, str] = field(default_factory=dict)
 
@@ -989,6 +991,27 @@ def _bookmark_before_break(para_xml: str, name: str) -> bool:
     return re.search(_PAGE_BREAK, tail[:first_text]) is not None
 
 
+def _repair_marker(xml: str, cap: Caption, other_parts: Sequence[str],
+                   report: LinkReport) -> tuple[str, bool]:
+    """Rebuild the `<key>txt` bookmark around the forward link that
+    survived it; return the document and whether the marker is back."""
+    bid = _next_bookmark_id(xml, other_parts)
+    try:
+        xml = wrap_link_in_bookmark(xml, cap.name, cap.mention_name, bid,
+                                    which="first")
+    except AnchorError as exc:
+        # A link the helper cannot wrap — one living in a note while the
+        # marker is rebuilt here, or a REF field, which names its
+        # bookmark unquoted — RAISES rather than declining. This module
+        # reports rather than raises: a paper legitimately holds one, and
+        # failing the whole linking run over it would be worse than
+        # saying so.
+        report.notes[cap.name] = f"half-linked, not repaired: {exc}"
+        return xml, False
+    report.repaired.append(cap.name)
+    return xml, True
+
+
 def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
          only: list[str] | None = None,
          other_parts: Sequence[str] = ()) -> tuple[str, LinkReport]:
@@ -1049,21 +1072,18 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
         # 2026-08-24). The paper carried a script whose whole job was to
         # call `wrap_link_in_bookmark` by hand.
         if have_cap and not have_txt and cap.name in reaches | fielded:
-            bid = _next_bookmark_id(xml, other_parts)
-            try:
-                xml = wrap_link_in_bookmark(xml, cap.name, cap.mention_name,
-                                            bid, which="first")
-            except AnchorError as exc:
-                # A link the helper cannot wrap — one living in a note
-                # while the marker is rebuilt here, or a REF field, which
-                # names its bookmark unquoted — RAISES rather than
-                # declining. This module reports rather than raises: a
-                # paper legitimately holds one, and failing the whole
-                # linking run over it would be worse than saying so.
-                report.notes[cap.name] = f"half-linked, not repaired: {exc}"
-            else:
-                report.repaired.append(cap.name)
+            xml, have_txt = _repair_marker(xml, cap, other_parts, report)
+            if have_txt and cap.mention_name in reaches:
                 continue
+            # The marker is back and the caption still links to nothing:
+            # finish the exhibit HERE, as the path below finishes one that
+            # came in with both markers. Stopping at the marker left the
+            # back-link for the next run, so `link(link(x))` differed
+            # from `link(x)` and an author-round re-run wrote what the
+            # run before had called done (Month_of_birth R45,
+            # 2026-12-07). Whether the back-link was eaten by Word or
+            # taken out by the author, nothing here can tell; a paper
+            # that keeps a caption without one says so with `only=`.
 
         # A field already points here and the marker it needs is NOT
         # there, so linking would stack a second scheme on the same
@@ -1091,7 +1111,11 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
             refused = _backlink_refusal(xml[current.start:current.end],
                                         current)
             if refused is not None:
-                report.notes[cap.name] = f"not linked: {refused}"
+                # after a marker repair the marker IS back, and the note
+                # must not read as if nothing had been done
+                done = ("marker repaired, caption back-link not added"
+                        if cap.name in report.repaired else "not linked")
+                report.notes[cap.name] = f"{done}: {refused}"
                 continue
 
         # The forward step has two jobs — make the mention a link, and
