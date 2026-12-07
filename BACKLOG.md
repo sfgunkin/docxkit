@@ -48,6 +48,108 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S2 `crossrefs.link` is not a fixed point: a marker REPAIR leaves the caption back-link for the NEXT run to add
+<!-- status: open -->
+Month_of_birth, 2026-12-07 (R45 T5). The docstring says "Idempotent: an object already carrying
+both bookmarks is left untouched, so this can run on every build". Measured on two real files
+with `link(xml, labels=("Figure","Table"), other_parts=[footnotes])` then `link_more`:
+
+- `revision/build/r45_t0_pre_relink.docx` (Table A3's `TableA3txt` marker lost in an author save;
+  its caption has no back-link — the paper removed annex caption back-links in R25 and keeps
+  Table A3 `caption_only` by the author's ruling): pass 1 reports `repaired=['TableA3']` and
+  rebuilds the marker only; pass 2 on pass 1's output reports `linked=['TableA3']` and ADDS a
+  caption back-link to `TableA3txt`; pass 3 changes nothing.
+- `revision/build/prev.docx` (the truth that pass 1 produced, via the paper's `relink_exhibits.py
+  --write` on 2026-12-06): `link` alone adds that back-link (`linked=['TableA3']`, changed=True).
+
+So the result depends on how many times the linker has run. A paper that re-runs it after every
+author round (the documented use) gains a back-link at the second round that the first round
+called finished; no gate notices (`crossrefs --audit` and the paper's relink gate pass either
+state, and `compare` shows it only as a HYPERLINK review line). Diagnosis: the repair branch
+(`have_cap and not have_txt`) rewraps the marker and returns, while the `linked` branch (both
+bookmarks present, nothing reaching the marker) wires the caption back-link — the two branches
+disagree about what a finished exhibit is. Fix: make the repair branch finish the same state the
+`linked` branch does (or neither adds a caption back-link the document did not have), and add a
+test that `link(link(x)) == link(x)` on an exhibit with a lost marker and no caption back-link.
+Workaround in use: the paper's `revision/scripts/applied/r45_t5_relink.py` runs
+`link(only=["Table7"])` (the one exhibit the ingest named as lost) instead of the full pass.
+
+### S3 `compare` reports a renamed footer part as a STRUCTURE difference — `--expect-clean` fails on an untouched footer
+<!-- status: open -->
+LFP_Inflows, 2026-12-07 (short-note ingest). The built file (python-docx) has its footer in `word/footer1.xml`; the
+author's Word save of the same file moved the identical footer to `word/footer2.xml`. `docxkit compare BUILT
+AUTHOR --expect-clean` exits 1 with STRUCTURE `DELETE footer1` and `PART ADDED footer2`, while FURNITURE (what each
+page prints) is empty. The page and text are the same, so an ingest gate on `--expect-clean` can never pass after
+a Word save, and a gate that cannot pass gets read past. Fix: pair header and footer parts by what references them
+(the `sectPr`'s `headerReference`/`footerReference` type, through the rels), not by part name, the way FURNITURE
+already pairs them; report a rename only when the content differs. Workaround in use:
+`LFP_Inflows/code/50_export/write_short_note.py::differences` (reads `--json`, drops `header|footer\d+` STRUCTURE
+entries when `furniture` is empty). The 12-04 entry below met the same rename (`Compare part LOST` for footer2 and
+header1-3).
+
+### S2 `refstyle.layout` pins before/after under live autospacing — audit clean, page unchanged
+<!-- status: open -->
+Weddings, 2026-12-03. The entries were pasted from a browser with
+`<w:spacing w:beforeAutospacing="1" w:afterAutospacing="1" w:before="100" w:after="100"/>`.
+`layout` wrote `before="0" after="80"` and left both autospacing flags in place, so `audit`
+reported 0 issues. Word renders autospacing as about 14 pt and ignores both values, so the
+list looked exactly as before. Fix: `_pin` must drop `beforeAutospacing`/`afterAutospacing`
+whenever it sets `before`/`after`, and `_effective` must treat a live autospacing flag as
+"not the house value". The paper's build stripped the flags by hand (`build_refs_house.py` 4b).
+
+Also from the same run: `hygiene.smarten` leaves a single quote ambiguous after `“` or a space
+("“'A Diamond…", "from 'Above'"). In a title, that position is always an opening quote, so
+`smarten` could resolve it rather than report it.
+
+### S4 no tracked "insert table column": Compare cannot carry it, Word's own form does not reject
+<!-- status: open -->
+LFP_Inflows, 2026-12-04: a ninth column added to a 9,360-twip table, with the old columns narrowed to fit.
+Measured on the real manuscript:
+- `tracked.build` (Compare) refuses, correctly: Compare does not track `tcW`, so the reject view keeps the NEW
+  widths on the old eight columns ("cell properties: 66 cell(s) differ"). The same build also reported
+  `Compare part LOST` for footer2, footer3 and header1-3.
+- Word's own tracked `Table.Columns.Add` (Track Changes on, COM) writes `w:ins` in the new cells, `tcPrChange` on
+  every cell and `tblGridChange`, but no `w:cellIns`. Word's Reject All then leaves a ninth, EMPTY column. With
+  `w:cellIns` added to that form, the column goes, but Word's recorded old grid (27 fine columns, gridSpan 2 on the
+  first cell) gives the removed width to the eighth cell (2,210 instead of 1,105).
+- What works: each new cell `w:cellIns` (before any `tcPrChange`), its paragraph mark and run `w:ins`; each old
+  cell `w:tcPrChange` holding its exact old `tcPr`; `w:tblGridChange` (id only) holding the plain old grid. Word's
+  Reject All = the original (`compare --expect-clean`, widths restored) and Accept All = the clean copy.
+  `revisions.accept`/`reject` agree with Word on it.
+Suggested: `tables.insert_column(xml, table, at, cells, widths, author=, date=)` writing that form, with a real-Word
+test of both views (`-m word`). `layer.Layer` has no table operations at all. Workaround in use:
+`LFP_Inflows/code/50_export/revise_lf_column.py` (`edit(..., tracked=True)`).
+
+### S4 no tracked block insertion in `layer.Layer`: a round that adds a table reaches into `_mark`/`_find`/`_put`
+<!-- status: open -->
+LFP_Inflows, 2026-12-06 (Box 1: a caption, a 5 x 4 table and a note at the top of Section 4). `Layer` writes
+tracked paragraphs (`insert_paragraphs`) and word-level rewrites, but cannot insert a raw block: a table, or a
+caption whose label run has another look than its title. `revise_assumptions_box.py` builds the table in Word's
+form itself (each row `w:trPr/w:ins`, each paragraph mark `w:rPr/w:ins`, each run inside `w:ins`) and splices it
+with the private `layer._mark("ins")`, `layer._find(anchor)` and `layer._put(name, start, start, xml)`; `check()`
+does not see those marks as blocks. Measured in Word (`round.py word`): Reject All = the base text with 3 tables,
+Accept All 4 tables. Suggested: `Layer.insert_block(xml, before=|after=)` that marks a given table or paragraph as
+inserted in that form, counts its marks and is covered by `check()`; `tables.insert(...)` on top of it.
+
+Seen on the same file, for the link pass that follows: `crossrefs.link` already writes a first mention inside a
+tracked insertion in Word's form (link outside, the `w:ins` split around it; 3 elements on Box 1) and the paper's
+`hoist_links_out_of_ins` 11 more, so Word counts 12 revisions where the unlinked file had 2 (each untracked link
+splits an insertion range). Word's Reject All on that form leaves empty `<w:hyperlink w:anchor="…"/>` shells (4:
+`Figure2`, `Table3`, `Figure3`, `Box1`), invisible, which `docxkit compare` lists under HYPERLINK as
+`[user-only] '' x4`. Open: whether compare should fold an empty link shell into the noise class, or
+`revisions.reject` drop it as Word's own save may.
+
+### S4 `docxkit pages` takes a .pdf without a word and hands it to Word, which reflows it and can hang
+<!-- status: open -->
+Month_of_birth, 2026-12-07. Meaning to check a PDF exported a minute earlier, `docxkit pages
+revision/build/r46_tau.pdf --check`. `cmd_pages` passes `args.docx` straight to `sheets_and_texts`, so Word
+opens the PDF (its PDF Reflow conversion). The first run printed 49 rows, which are the sheets of Word's
+conversion of the PDF, not the paper. The second run sat for more than 2 minutes on a `WINWORD.EXE /Automation`
+whose CPU did not move (3.78 s), with no output, until that Word and its Python were killed by hand. Nothing
+said the input was the wrong kind. Suggested: refuse any input whose suffix is not .docx/.docm/.dotx
+("pages renders a Word document"), or, for a .pdf, read its sheets directly with PyMuPDF, which needs no
+Word. Workaround in use: pass the .docx; to look at a PDF, rasterize it with PyMuPDF.
+
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
 
