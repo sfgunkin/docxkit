@@ -768,6 +768,99 @@ def _styled_replace(para: str, old: str, new: str) -> str:
         para, old, [(new[:3], "<w:rPr><w:i/></w:rPr>"), (new[3:], "")])
 
 
+def probe_layer_tables(parts: Package) -> Answers:
+    """`layer.Layer.insert_column` and `insert_block` on each table a
+    "Table N" caption names. The column takes a third of the last
+    column's width; the block is the table itself again and a paragraph,
+    after its caption (a table straight before a table is refused, as
+    Word would join them). Each answer is the refusal, or the hash of the
+    document and
+    whether the corpus table read back: rejected, the input's texts;
+    accepted, the new cells in place. A base without the writers answers
+    nothing."""
+    from docxkit import crossrefs, layer, revisions, tables  # noqa: PLC0415
+    from docxkit._xml import visible_text  # noqa: PLC0415
+    if not hasattr(layer.Layer, "insert_column"):
+        return {}
+    xml = parts[DOCUMENT].decode("utf-8")
+    # the input REJECTED too: a redline carries other authors' marks, and a
+    # full reject takes theirs as well as this round's
+    texts = visible_text(revisions.reject(xml))
+    out: Answers = {}
+
+    def attempt(label: str, write: Callable[[layer.Layer], None],
+                new_text: str) -> None:
+        lay = layer.Layer(dict(parts), "Oracle", date="2026-01-01T00:00:00Z")
+        try:
+            write(lay)
+            done = lay.finish()[DOCUMENT].decode("utf-8")
+        except Exception as exc:
+            out[label] = _refusal(exc)
+            return
+        back = visible_text(revisions.reject(done)) == texts
+        kept = new_text in visible_text(revisions.accept(done))
+        out[label] = f"reject back {back}; accept holds {kept}; {_sha(done)}"
+
+    for cap in crossrefs.find_captions(xml):
+        if cap.label != "Table":
+            continue
+        name = f"Table {cap.number}"
+        table = tables.by_caption(xml, name, required=False)
+        if table is None:
+            continue
+        rows = table.rows
+        cols = re.findall(r'<w:gridCol w:w="(\d+)"', xml[table.start:table.end])
+        if not rows or not cols:
+            continue
+        cells = [f"oracle {i}" for i in range(len(rows))]
+        width = int(cols[-1]) // 3
+        block = xml[table.start:table.end] + _ORACLE_NOTE
+        anchor = cap.text[:40]
+
+        def column(lay: layer.Layer, n: str = name, c: list[str] = cells,
+                   a: int = len(rows[0]), w: int = width) -> None:
+            lay.insert_column(n, a, c, w)
+
+        def copy(lay: layer.Layer, b: str = block, a: str = anchor) -> None:
+            lay.insert_block(b, after=a)
+
+        attempt(f"column {name}", column, cells[-1])
+        attempt(f"block {name}", copy, "oracle note")
+    return out
+
+
+_ORACLE_NOTE = "<w:p><w:r><w:t>oracle note</w:t></w:r></w:p>"
+
+
+def probe_refstyle_layout(parts: Package) -> Answers:
+    """`refstyle.layout` on the package: its report, and the reference
+    entries' paragraph properties afterwards."""
+    from docxkit import refstyle  # noqa: PLC0415
+    copy = dict(parts)
+    try:
+        report = refstyle.layout(copy)
+    except Exception as exc:
+        return {"layout": _refusal(exc)}
+    return {"layout": report.format()[:200],
+            "document sha": _sha(copy[DOCUMENT].decode("utf-8"))}
+
+
+def probe_smarten(parts: Package) -> Answers:
+    """`hygiene.smarten_parts`: what it changed, what it left ambiguous,
+    and each text part afterwards."""
+    from docxkit import hygiene  # noqa: PLC0415
+    copy = dict(parts)
+    try:
+        report = hygiene.smarten_parts(copy)
+    except Exception as exc:
+        return {"smarten": _refusal(exc)}
+    out: Answers = {"smarten": report.format()[:200]}
+    for name in (DOCUMENT, FOOTNOTES, ENDNOTES):
+        if name in copy:
+            out[f"sha {name}"] = _sha(copy[name].decode("utf-8"))
+    return out
+
+
 def _on_document(probe: Callable[[str], Answers]
                  ) -> Callable[[Package], Answers]:
     """A probe of the body XML alone, given the package."""
@@ -796,6 +889,9 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "comments": probe_comments,
     "paragraphs": probe_paragraphs,
     "replace": probe_replace,
+    "layer_tables": probe_layer_tables,
+    "refstyle_layout": probe_refstyle_layout,
+    "smarten": probe_smarten,
 }
 
 
