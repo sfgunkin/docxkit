@@ -110,6 +110,79 @@ def test_an_inherited_house_value_is_left_to_the_style():
     assert entry_layout_issues(entry(A, ppr=styled), styles_xml) == []
 
 
+#: Weddings' entries, 2026-12-03, as a browser paste left them.
+_PASTED = ('<w:pPr><w:spacing w:beforeAutospacing="1" w:afterAutospacing="1" '
+           'w:before="100" w:after="100"/>'
+           '<w:ind w:left="720" w:hanging="720"/></w:pPr>')
+
+
+def test_a_pinned_value_under_AUTOSPACING_switches_the_flag_off():
+    """Word prints about 14 pt and ignores `w:before`/`w:after` while the
+    flag is on. `layout` wrote before 0 and after 80 and left both flags,
+    `audit` then said nothing, and the list looked exactly as before."""
+    parts = make_parts(reflist(entry(A, ppr=_PASTED)))
+
+    report = layout(parts)
+
+    doc = parts["word/document.xml"].decode()
+    assert "Autospacing" not in doc
+    assert '<w:spacing w:before="0" w:after="80"/>' in doc
+    assert report.spaced == ["¶3: space before auto -> 0",
+                             "¶3: space after auto -> 80"]
+    assert not layout(parts).wrote, "and a second run finds it done"
+
+
+def test_AUTOSPACING_is_a_departure_the_audit_names():
+    """The same rule from the other side: `audit` and `layout` share
+    `entry_layout_issues`, and the audit was clean on the pasted list."""
+    issues = entry_layout_issues(entry(A, ppr=_PASTED), None)
+
+    assert [i.message for i in issues] == [
+        "space before is AUTO (Word sets about 14 pt and ignores the "
+        "stated value), the house rule is 0",
+        "space after is AUTO (Word sets about 14 pt and ignores the "
+        "stated value), the house rule is 80"]
+
+
+def test_AUTOSPACING_from_the_STYLE_is_switched_off_on_the_paragraph():
+    """`Normal (Web)`, the style a browser paste brings, turns it on for
+    every paragraph naming it. Dropping a flag the paragraph never
+    stated changes nothing, so it has to state "0"; and the value Word
+    would keep is only one that DIFFERS from the inherited one."""
+    styles_xml = (
+        '<w:styles><w:style w:type="paragraph" w:styleId="NormalWeb">'
+        '<w:pPr><w:spacing w:beforeAutospacing="1" w:afterAutospacing="1"/>'
+        "</w:pPr></w:style></w:styles>")
+    ppr = ('<w:pPr><w:pStyle w:val="NormalWeb"/>'
+           '<w:ind w:left="720" w:hanging="720"/></w:pPr>')
+    parts = make_parts(reflist(entry(A, ppr=ppr)),
+                       extra={"word/styles.xml": styles_xml})
+
+    layout(parts)
+
+    doc = parts["word/document.xml"].decode()
+    # no `w:before="0"`: the style leaves before at 0 already, and Word
+    # deletes a value equal to the inherited one
+    assert ('<w:spacing w:beforeAutospacing="0" w:after="80" '
+            'w:afterAutospacing="0"/>') in doc
+    after = PARA_RE.findall(doc)[2]
+    assert entry_layout_issues(after, styles_xml) == []
+
+
+def test_an_autospacing_flag_stated_OFF_is_no_autospacing():
+    """`w:beforeAutospacing="0"` over a style that turns it on is how a
+    paragraph wins; the paragraph's own flag decides."""
+    styles_xml = (
+        '<w:styles><w:style w:type="paragraph" w:styleId="NormalWeb">'
+        '<w:pPr><w:spacing w:beforeAutospacing="1"/></w:pPr></w:style>'
+        "</w:styles>")
+    ppr = ('<w:pPr><w:pStyle w:val="NormalWeb"/><w:spacing w:before="0" '
+           'w:beforeAutospacing="0" w:after="80"/>'
+           '<w:ind w:left="720" w:hanging="720"/></w:pPr>')
+
+    assert entry_layout_issues(entry(A, ppr=ppr), styles_xml) == []
+
+
 def test_an_unstated_zero_is_not_written_out():
     """`before` is 0 by default; declaring it would not survive a save."""
     parts = make_parts(reflist(entry(A, ppr="")))

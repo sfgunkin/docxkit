@@ -45,6 +45,65 @@ def test_a_paragraph_STARTING_with_an_apostrophe_is_ambiguous_too():
     assert (report.apostrophes, report.ambiguous) == (1, 1)
 
 
+def test_the_PACKAGE_report_counts_the_quotes_it_opened():
+    """`smarten_parts` adds the parts' reports up field by field, and the
+    new count was not among them: the corpus oracle showed "left
+    ambiguous 1 -> 0" beside a report that never said why (2026-12-08)."""
+    from docxkit.hygiene import smarten_parts
+
+    parts = _package(para(run("Stories from 'Above': the view.")))
+
+    report = smarten_parts(parts)
+
+    assert report.openings == 1
+    assert "opening single quotes 1" in report.format()
+
+
+def test_a_one_sided_ROCK_N_ROLL_elision_is_not_opened_by_a_possessive():
+    """'n spelled with one apostrophe has no partner of its own, and a
+    plural possessive later in the paragraph looks like one: it printed
+    ‘n (review, 2026-12-08). 'n is on the elision list."""
+    xml, _ = smarten(para(run("rock 'n roll shaped the workers' tastes")))
+
+    assert visible_text(xml) == "rock 'n roll shaped the workers’ tastes"
+
+
+def test_a_quote_OPENED_after_a_space_or_an_opening_double_quote_curls():
+    """Weddings' reference titles, 2026-12-03: both were reported
+    ambiguous, and a ' before a letter after a space or after “, closed
+    later in the same paragraph, can only open a quotation."""
+    xml, report = smarten(para(run("Stories from 'Above': the view.")))
+    assert visible_text(xml) == "Stories from ‘Above’: the view."
+    assert (report.openings, report.apostrophes, report.ambiguous) == (1, 1, 0)
+
+    xml, report = smarten(para(run("“'A Diamond Is Forever' and marriage”")))
+    assert visible_text(xml) == "“‘A Diamond Is Forever’ and marriage”"
+    assert report.openings == 1
+
+
+def test_a_straight_double_quote_this_pass_OPENS_counts_as_one():
+    """The ' is judged by what was WRITTEN before it: the straight " has
+    just become “ in the same pass."""
+    xml, report = smarten(para(run("\"'A Diamond' and marriage\"")))
+    assert visible_text(xml) == "“‘A Diamond’ and marriage”"
+    assert (report.quotes, report.openings) == (2, 1)
+
+
+def test_the_FIRST_closing_quote_decides_so_n_stays_beside_a_quotation():
+    """'n' closes on the very next character. Search on to the next
+    closing quote instead and it borrows 'jazz' — and curls an elision."""
+    xml, report = smarten(para(run("rock 'n' roll and 'jazz' music")))
+    assert visible_text(xml) == "rock 'n’ roll and ‘jazz’ music"
+    assert (report.openings, report.ambiguous) == (1, 1)
+
+
+def test_a_YEAR_elision_is_left_ambiguous():
+    """'90s: a digit after the quote, never a quotation."""
+    xml, report = smarten(para(run("the '90s' boom")))
+    assert visible_text(xml) == "the '90s’ boom"
+    assert (report.openings, report.ambiguous) == (0, 1)
+
+
 def test_paired_double_quotes_alternate():
     xml, report = smarten(para(run('she said "no" and "yes"')))
     assert visible_text(xml) == "she said “no” and “yes”"

@@ -781,6 +781,29 @@ def _effective(para_xml: str, styles_xml: str | None,
             else None), False
 
 
+_ON = ("1", "true", "on")
+
+
+def _autospaced(para_xml: str, styles_xml: str | None,
+                attr: str) -> tuple[bool, bool]:
+    """(does Word space this side of the paragraph AUTOMATICALLY, does
+    the STYLE switch that on?) — ``w:spacing/@w:<attr>Autospacing``.
+
+    Autospacing wins over the stated value: Word sets about 14 pt and
+    ignores ``w:before``/``w:after`` altogether. Weddings' entries came
+    from a browser with the flags on (2026-12-03), so `layout` pinned
+    ``before="0" after="80"``, `audit` said 0 issues, and the page was
+    exactly as before. The paragraph's own flag decides when it states
+    one; ``Normal (Web)``, the style a browser paste brings, states it
+    for every paragraph that names it.
+    """
+    flag = f"{attr}Autospacing"
+    style = paragraph_property(styles_xml, _pstyle_of(para_xml),
+                               "spacing", flag) in _ON
+    own = _declared(para_xml, "spacing", flag)
+    return (own in _ON if own is not None else style), style
+
+
 #: (tag, attribute, the Layout field it must equal, how to say it)
 _LAYOUT_RULES = (
     ("ind", "left", "hanging", "left indent"),
@@ -803,7 +826,12 @@ def entry_layout_issues(para_xml: str, styles_xml: str | None,
     for tag, attr, wanted, said in _LAYOUT_RULES:
         want = getattr(spec, wanted)
         have, _ = _effective(para_xml, styles_xml, tag, attr)
-        if (have or 0) != want:
+        if tag == "spacing" and _autospaced(para_xml, styles_xml, attr)[0]:
+            issues.append(Issue(
+                "spacing", f"{said} is AUTO (Word sets about 14 pt and "
+                           f"ignores the stated value), the house rule "
+                           f"is {want}"))
+        elif (have or 0) != want:
             code = "indent" if tag == "ind" else "spacing"
             issues.append(Issue(
                 code, f"{said} is {have if have is not None else 'unset'}, "
@@ -862,6 +890,25 @@ def _pin(para_xml: str, tag: str, attr: str, value: int) -> str:
     return set_para_property(para_xml, tag, element)
 
 
+def _no_autospacing(para_xml: str, attr: str, from_style: bool) -> str:
+    """Switch Word's automatic spacing off on one side, so the value just
+    pinned is the one that prints (:func:`_autospaced`).
+
+    Off by DROPPING the paragraph's own flag where nothing else turns it
+    on, so the paragraph inherits off and Word has nothing to delete; by
+    stating ``"0"`` where its style turns it on, the one case a
+    paragraph must say something to win.
+    """
+    flag = f"{attr}Autospacing"
+    if from_style:
+        return _pin(para_xml, "spacing", flag, 0)
+    m = re.search(r"<w:spacing\b[^>]*/>", _live_ppr(para_xml))
+    if m is None:            # pragma: no cover - the flag lives in it
+        return para_xml
+    return set_para_property(para_xml, "spacing",
+                             re.sub(rf'\s*w:{flag}="[^"]*"', "", m.group(0)))
+
+
 def _starts_a_page(head: str, before: str | None) -> str:
     """Why the heading already starts a page, or "" if it does not."""
     if re.search(r"<w:pageBreakBefore\b(?![^>]*w:val=\"(?:0|false|off)\")",
@@ -914,7 +961,9 @@ def layout(parts: Parts, spec: Layout = HOUSE_LAYOUT, *,
         for tag, attr, wanted, said in _LAYOUT_RULES:
             want = getattr(spec, wanted)
             have, declared = _effective(para, styles_xml, tag, attr)
-            if (have or 0) == want:
+            auto, from_style = (_autospaced(para, styles_xml, attr)
+                                if tag == "spacing" else (False, False))
+            if (have or 0) == want and not auto:
                 # Already right. Say so when the STYLE is what makes it
                 # right and the paragraph states nothing: writing the
                 # value would be deleted by Word on its next save, so
@@ -933,8 +982,12 @@ def layout(parts: Parts, spec: Layout = HOUSE_LAYOUT, *,
                 if not declared and have is not None:
                     report.inherited.append(f"¶{r.index + 1}: {said}")
                 continue
-            para = _pin(para, tag, attr, want)
-            was = have if have is not None else "-"
+            if (have or 0) != want:
+                para = _pin(para, tag, attr, want)
+            if auto:
+                # the value may already be right and merely ignored
+                para = _no_autospacing(para, attr, from_style)
+            was = "auto" if auto else have if have is not None else "-"
             line = f"¶{r.index + 1}: {said} {was} -> {want}"
             (report.indented if tag == "ind" else report.spaced).append(line)
         if para != before:

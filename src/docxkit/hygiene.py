@@ -1664,14 +1664,64 @@ class SmartenReport:
     #                               an opening quote or an elision ('n'),
     #                               and only the author knows which
     unbalanced: list[str] = field(default_factory=list)
+    openings: int = 0             # a straight ' that OPENS a quotation,
+    #                               by `_opens_a_quote`'s narrow rule
 
     def format(self) -> str:
         lines = [(f"apostrophes {self.apostrophes}, "
                   f"double quotes {self.quotes}, "
-                  f"left ambiguous {self.ambiguous}")]
+                  + (f"opening single quotes {self.openings}, "
+                     if self.openings else "")
+                  + f"left ambiguous {self.ambiguous}")]
         lines += [f"  unbalanced quotes, untouched: {snippet}"
                   for snippet in self.unbalanced]
         return "\n".join(lines)
+
+
+#: A later ' that CLOSES: after a word character and not before a letter
+#: (so not the apostrophe in "don't").
+_CLOSING_SINGLE_RE = re.compile(r"\w'(?![^\W\d_])")
+
+
+def _opens_a_quote(stream: str, at: int, before: str) -> bool:
+    """Is the straight ' at ``stream[at]``, with no word before it, an
+    OPENING quote?
+
+    Only where nothing else is possible: it follows a space, the start of
+    the paragraph or an opening double quote; a letter follows it; and a
+    closing ' comes later in the paragraph, more than one character on.
+    Weddings' reference titles (2026-12-03) were reported ambiguous at
+    "“'A Diamond…" and "from 'Above'", which can only open.
+
+    Measured before it was written, on 500 manuscripts: 13 single quotes
+    meet the rule, every one a real quotation ('stickiness', 'returning
+    soldier effect', a quoted URL), and no elision does — '90s is a digit
+    after the quote, and 'n' closes on the very next character (a one-
+    sided 'n is on the elision list below), which is
+    why the FIRST closing ' decides and must not be that one. Of the rest
+    smarten leaves, 380 follow another ' — primes, D'' and U'' — and 13 a
+    bracket or parenthesis; none follows a space.
+
+    The partner is not proof on its own: "'tis the season, workers'
+    hours" has one, a plural possessive no rule can tell from a closing
+    quote. So the elisions that begin with ' — a short, closed list —
+    stay ambiguous whatever follows them.
+    """
+    if before not in _OPENS_AFTER:
+        return False
+    if not stream[at + 1:at + 2].isalpha() or _ELISION_RE.match(stream, at):
+        return False
+    closes = _CLOSING_SINGLE_RE.search(stream, at + 1)
+    return closes is not None and closes.start() > at + 1
+
+
+#: What may stand before an opening ': nothing, a space, an opening quote.
+_OPENS_AFTER = ("", " ", "\N{NO-BREAK SPACE}", "\t",
+                "\N{LEFT DOUBLE QUOTATION MARK}")
+#: The words that BEGIN with an apostrophe in English prose.
+_ELISION_RE = re.compile(
+    r"'(?:tis|twas|twere|twill|em|cause|cos|til|till|bout|round|neath"
+    r"|nuff|fore|gainst|cept|kay|ere|n)\b", re.IGNORECASE)
 
 
 def _smarten_para(para: str, report: SmartenReport) -> str:
@@ -1689,6 +1739,8 @@ def _smarten_para(para: str, report: SmartenReport) -> str:
 
     opening = True
     prev = ""
+    last = ""                     # what was WRITTEN for `prev`: “ for "
+    at = 0                        # where `ch` sits in `stream`
     out_texts = []
     changed = False
     for text in decoded:
@@ -1702,6 +1754,10 @@ def _smarten_para(para: str, report: SmartenReport) -> str:
                     buf.append("’")
                     report.apostrophes += 1
                     changed = True
+                elif _opens_a_quote(stream, at, last):
+                    buf.append("‘")
+                    report.openings += 1
+                    changed = True
                 else:
                     buf.append(ch)
                     report.ambiguous += 1
@@ -1712,7 +1768,8 @@ def _smarten_para(para: str, report: SmartenReport) -> str:
                 changed = True
             else:
                 buf.append(ch)
-            prev = ch
+            prev, last = ch, buf[-1]
+            at += 1
         out_texts.append("".join(buf))
 
     if not changed:
@@ -1745,6 +1802,7 @@ def smarten_parts(parts: Parts) -> SmartenReport:
         total.apostrophes += report.apostrophes
         total.quotes += report.quotes
         total.ambiguous += report.ambiguous
+        total.openings += report.openings
         where = name.removeprefix("word/").removesuffix(".xml")
         total.unbalanced += [snippet if where == "document"
                              else f"{where}: {snippet}"
@@ -1756,7 +1814,7 @@ def smarten_parts(parts: Parts) -> SmartenReport:
 def smarten(xml: str) -> tuple[str, SmartenReport]:
     """Straight quotes to typographic ones, where it cannot go wrong.
 
-    Two safe rules, nothing more:
+    Three safe rules, nothing more:
 
     * ``'`` immediately after a word character becomes ``’`` — don't,
       it's, workers'. The lookback crosses run boundaries, so a
@@ -1766,7 +1824,12 @@ def smarten(xml: str) -> tuple[str, SmartenReport]:
       the pairing would be a guess, so the paragraph is left as it was
       and reported.
 
-    A leading ``'`` (opening single quote? an elision like 'n'?) is
+    * ``'`` after a space, the paragraph's start or an opening double
+      quote, before a letter, and closed by a later ``'`` more than one
+      character on, becomes ``‘`` — "from 'Above'", "“'A Diamond…"
+      (:func:`_opens_a_quote`, measured on 500 manuscripts first).
+
+    Any other leading ``'`` (a prime? an elision like '90s or 'n'?) is
     counted as ambiguous and left alone. Math (``m:t``), tracked
     deletions and field instructions are never touched. Quote state does
     not cross paragraphs, matching how Word's own autocorrect decides.
