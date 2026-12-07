@@ -41,7 +41,7 @@ from ._xml import (
 from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
 from .find import heading_level
-from .hygiene import furniture_pages
+from .hygiene import furniture_pages, furniture_slots
 from .package import is_part_name
 from .styles import Cascade
 
@@ -886,7 +886,7 @@ def _media_of(raw: Parts) -> dict[str, Media]:
 class Part:
     """One text-bearing part, with its paragraphs already extracted."""
 
-    __slots__ = ("blob", "figures", "label", "name", "paras", "xml")
+    __slots__ = ("blob", "figures", "label", "name", "paras", "slots", "xml")
 
     name: str
     label: str
@@ -899,10 +899,18 @@ class Part:
     text, so these were never paired at all: an author who centred
     Figure 1 — the only edit of the save — got ``PARAGRAPH (none)``
     (LFP_Inflows_ECA, 2026-12-01, backlog S2)."""
+    slots: frozenset[tuple[int, str, str]]
+    """For a header or footer, the ``(section, kind, type)`` slots it
+    fills (:func:`hygiene.furniture_slots`) — what :func:`pair_parts`
+    pairs it by. Empty for every other part, for a header no section
+    references, and when the caller's parts held no document rels."""
 
     def __init__(self, name: str, xml: str,
-                 cascade: Cascade | None = None) -> None:
+                 cascade: Cascade | None = None, *,
+                 slots: frozenset[tuple[int, str, str]] = frozenset()
+                 ) -> None:
         self.name = name
+        self.slots = slots
         stem = name[len("word/"):-len(".xml")]
         # The body keeps an unlabelled report: a body-only document must
         # read exactly as it did before parts existed.
@@ -997,7 +1005,9 @@ def load_parts(raw: Parts, path: str = "") -> Doc:
     """
     cascade = Cascade(raw[STYLES_PART].decode("utf-8")
                       if STYLES_PART in raw else None)
-    parts = [Part(n, raw[n].decode("utf-8"), cascade)
+    slots = furniture_slots(raw)
+    parts = [Part(n, raw[n].decode("utf-8"), cascade,
+                  slots=slots.get(n, frozenset()))
              for n in sorted(raw, key=_rank) if TEXT_PART_RE.match(n)]
     return Doc(path, parts, _read_comments(raw), _media_of(raw),
                drawn_media(raw),
@@ -1040,24 +1050,32 @@ def pair_parts(a: list[Part],
                b: list[Part]) -> list[tuple[Part | None, Part | None]]:
     """(A part, B part) pairs; None on either side means it exists once.
 
-    Name first — document/footnotes/endnotes are fixed names and always
-    pair. Headers and footers are NOT: their numbering follows the
-    section that references them, so a section edit renumbers header2 to
-    header3 and a name-only pairing would report both as
-    added-and-removed. Leftovers therefore pair on text similarity.
+    A header or footer pairs first by the SLOTS it fills (``Part.slots``:
+    section, kind, type) — the part on the other side printing on most
+    of the same pages, the same name breaking a tie. Its name is no
+    identity: Word renames the parts on save, and LFP_Inflows' short note
+    came back with its page-number footer in ``footer2`` and an empty
+    even-page footer in ``footer1`` (2026-12-07), so pairing by name
+    reported an untouched footer as deleted and another as added.
+
+    Then by name — document/footnotes/endnotes are fixed names and
+    always pair, and a header no section references has only its name.
+    Leftovers pair on text similarity: a section edit renumbers header2
+    to header3.
     """
-    b_by_name = {p.name: p for p in b}
-    pairs: list[tuple[Part | None, Part | None]] = []
-    matched: set[str] = set()
-    spare_a: list[Part] = []
+    match = _by_slots(a, b)
+    taken = {pb.name for pb in match.values()}
+    spare_b = [pb for pb in b if pb.name not in taken]
+    b_by_name = {p.name: p for p in spare_b}
     for pa in a:
         pb = b_by_name.get(pa.name)
-        if pb is None:
-            spare_a.append(pa)
-        else:
-            pairs.append((pa, pb))
-            matched.add(pb.name)
-    spare_b = [pb for pb in b if pb.name not in matched]
+        if pa.name not in match and pb is not None:
+            match[pa.name] = pb
+            spare_b.remove(pb)
+    # in A's order, as before slots: the report lists the body first
+    pairs: list[tuple[Part | None, Part | None]] = [
+        (pa, match[pa.name]) for pa in a if pa.name in match]
+    spare_a = [pa for pa in a if pa.name not in match]
 
     for pa in list(spare_a):
         best: Part | None = None
@@ -1074,3 +1092,22 @@ def pair_parts(a: list[Part],
     pairs.extend((pa, None) for pa in spare_a)
     pairs.extend((None, pb) for pb in spare_b)
     return pairs
+
+
+def _by_slots(a: list[Part], b: list[Part]) -> dict[str, Part]:
+    """A's parts matched to B's by the slots they share: the pairs that
+    share MOST first, across the whole document, then the same name,
+    then A's order. Not each A part's best taken in A's order — an
+    earlier part took the B part a later one shared more slots with, and
+    the later one fell to name or text pairing (review, 2026-12-08)."""
+    order = {pa.name: i for i, pa in enumerate(a)}
+    pairs = [(pa, pb) for pa in a for pb in b if pa.slots & pb.slots]
+    pairs.sort(key=lambda p: (-len(p[0].slots & p[1].slots),
+                              p[0].name != p[1].name, order[p[0].name]))
+    match: dict[str, Part] = {}
+    taken: set[str] = set()
+    for pa, pb in pairs:
+        if pa.name not in match and pb.name not in taken:
+            match[pa.name] = pb
+            taken.add(pb.name)
+    return match

@@ -4442,6 +4442,115 @@ def test_two_running_heads_SIXTY_PER_CENT_alike_are_the_same_head():
             for x, y in pairs] == [("word/header1.xml", "word/header2.xml")]
 
 
+_RELS_NS = ('xmlns:r="http://schemas.openxmlformats.org/officeDocument/'
+            '2006/relationships"')
+
+
+def _footed(refs: dict[str, str], footers: dict[str, str]) -> dict[str, bytes]:
+    """A package whose one section names `refs` ({type: footer part}) and
+    holds `footers` ({part: footer body}), wired through the rels."""
+    rid = {name: f"rId{i + 10}" for i, name in enumerate(footers)}
+    sect = "".join(f'<w:footerReference w:type="{t}" r:id="{rid[n]}"/>'
+                   for t, n in refs.items())
+    rels = "".join(f'<Relationship Id="{rid[n]}" Target="{n[len("word/"):]}"/>'
+                   for n in footers)
+    doc = BASE + f"<w:sectPr {_RELS_NS}>{sect}</w:sectPr>"
+    rel_part = f"<Relationships>{rels}</Relationships>"
+    return make_parts(doc, extra={
+        "word/_rels/document.xml.rels": rel_part,
+        **{n: hdr(body, foot=True) for n, body in footers.items()}})
+
+
+_PAGE = para(field("PAGE", "1"))
+
+
+def test_a_footer_Word_RENAMED_on_save_is_the_same_footer():
+    """LFP_Inflows' short note, 2026-12-07: built with its page number in
+    footer1, saved by Word with that footer moved to footer2 and an EMPTY
+    even-page footer in footer1. Paired by name, the page number was
+    compared with the blank page and reported `DELETE (footer1)` and
+    `PART ADDED (footer2)`, so `--expect-clean` could never pass after a
+    Word save; FURNITURE, which reads the slots, said nothing changed."""
+    from docxkit._compare_read import load_parts
+    from docxkit.compare import compare_docs
+
+    built = _footed({"default": "word/footer1.xml"},
+                    {"word/footer1.xml": _PAGE})
+    saved = _footed({"even": "word/footer1.xml",
+                     "default": "word/footer2.xml"},
+                    {"word/footer1.xml": para(), "word/footer2.xml": _PAGE})
+
+    report = compare_docs(load_parts(built), load_parts(saved))
+
+    assert report["structure"] == []
+    assert report["furniture"] == []
+
+
+def test_a_renamed_footer_whose_page_number_CHANGED_still_reports_it():
+    """Paired by slot, the content is still compared: the rename goes
+    unreported only because nothing else changed."""
+    from docxkit._compare_read import load_parts
+    from docxkit.compare import compare_docs
+
+    built = _footed({"default": "word/footer1.xml"},
+                    {"word/footer1.xml": _PAGE})
+    saved = _footed({"even": "word/footer1.xml",
+                     "default": "word/footer2.xml"},
+                    {"word/footer1.xml": para(),
+                     "word/footer2.xml": para(run("Draft"))})
+
+    report = compare_docs(load_parts(built), load_parts(saved))
+
+    assert report["structure"] == []
+    assert [(e["part"], e["word_diff"]) for e in report["text"]] == [
+        ("footer1", ['"«F:PAGE»" -> "Draft"'])]
+    assert report["furniture"], "and what the pages print changed"
+
+
+def test_footers_pair_by_the_slots_they_SHARE_most_and_then_by_name():
+    """Two parts on the far side fill a slot of this footer; the one
+    printing on more of the same pages is the same footer. Among equals
+    the name decides, so a save that moved nothing pairs as before."""
+    from docxkit._compare_read import Part, pair_parts
+
+    def foot(name: str, *slots: tuple[int, str, str]) -> Part:
+        return Part(name, hdr(_PAGE, foot=True), slots=frozenset(slots))
+
+    a = foot("word/footer1.xml", (0, "footer", "default"),
+             (1, "footer", "default"))
+    one = foot("word/footer1.xml", (1, "footer", "default"))
+    two = foot("word/footer2.xml", (0, "footer", "default"),
+               (1, "footer", "default"))
+    assert pair_parts([a], [one, two])[0] == (a, two)
+
+    tie = foot("word/footer3.xml", (0, "footer", "default"),
+               (1, "footer", "default"))
+    same = foot("word/footer1.xml", (0, "footer", "default"),
+                (1, "footer", "default"))
+    assert pair_parts([a], [tie, same])[0] == (a, same)
+
+    nothing = foot("word/footer1.xml")
+    assert pair_parts([nothing], [two, one])[0] == (nothing, one), (
+        "a part no section names keeps its name")
+
+
+def test_the_pair_sharing_MOST_slots_in_the_document_pairs_first():
+    """Not each A part's best in A's order: footer1 shares one slot with
+    each B part and came first, so it took footerX, which footer2 shares
+    three with, and footer2 was left to name or text pairing."""
+    from docxkit._compare_read import Part, pair_parts
+
+    def foot(name: str, *sections: int) -> Part:
+        return Part(name, hdr(_PAGE, foot=True), slots=frozenset(
+            (s, "footer", "default") for s in sections))
+
+    one, two = foot("word/footer1.xml", 0, 1), foot("word/footer2.xml",
+                                                    2, 3, 4)
+    x, y = foot("word/footer7.xml", 1, 2, 3, 4), foot("word/footer8.xml", 0)
+
+    assert pair_parts([one, two], [x, y]) == [(one, y), (two, x)]
+
+
 def test_a_paragraph_carries_WORDS_id_not_the_attribute_it_sits_in():
     """`Para.pid` is `w14:paraId`'s VALUE. It is the one identifier that
     survives an edit in Word — comments.py matches on it — and it is

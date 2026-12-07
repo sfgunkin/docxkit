@@ -67,6 +67,7 @@ __all__ = [
     "furniture",
     "furniture_changes",
     "furniture_pages",
+    "furniture_slots",
     "hidden_markup",
     "keep_tracking",
     "restore_math_glyphs",
@@ -623,6 +624,27 @@ def _page_switches(parts: Parts) -> tuple[bool, list[bool]]:
     return (_switched_on(settings, "evenAndOddHeaders"),
             [_switched_on(_SECTPR_CHANGE_RE.sub("", doc[lo:hi]), "titlePg")
              for lo, hi in _section_spans(doc)])
+
+
+def furniture_slots(
+        parts: Parts) -> dict[str, frozenset[tuple[int, str, str]]]:
+    """Each header and footer part by the slots it fills: ``(section,
+    kind, type)``, sections counted from 0 and read as Word prints them
+    (:func:`_inherited`), so a section that states nothing still names
+    the part it takes from the one before.
+
+    The identity a header or footer has. Its NAME is not one: Word
+    renames them on save, and LFP_Inflows' short note (2026-12-07) came
+    back with the page-number footer moved from ``footer1`` to
+    ``footer2`` and an empty even-page footer in ``footer1`` — so a
+    pairing by name compared the page number with a blank page and
+    reported the untouched footer as deleted and added. A part no section
+    references has no slots and is absent here."""
+    slots: dict[str, set[tuple[int, str, str]]] = {}
+    for at, refs in enumerate(_inherited(_furniture_map(parts))):
+        for (kind, kind_type), name in refs.items():
+            slots.setdefault(name, set()).add((at, kind, kind_type))
+    return {name: frozenset(s) for name, s in slots.items()}
 
 
 def furniture_pages(parts: Parts) -> list[dict[tuple[str, str], str]]:
