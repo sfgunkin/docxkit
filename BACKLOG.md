@@ -150,6 +150,77 @@ said the input was the wrong kind. Suggested: refuse any input whose suffix is n
 ("pages renders a Word document"), or, for a .pdf, read its sheets directly with PyMuPDF, which needs no
 Word. Workaround in use: pass the .docx; to look at a PDF, rasterize it with PyMuPDF.
 
+### S2 `edit.replace_with_math` over a paragraph's whole text makes a display equation that ignores `w:jc`
+<!-- status: open -->
+Month_of_birth R47, 2026-12-08. Table heads "p", "N", "h" (19 cells, each paragraph `w:jc right`) replaced whole
+by `replace_with_math`. The result is a paragraph holding only `m:oMath`, which Word lays out as a DISPLAY equation
+at the document's `m:defJc` (here `centerGroup`), not at the paragraph's `w:jc`. Measured in the Word PDF: Table A5's
+p head drawn at x 420-426, where the text head it replaced ended at 457 (flush with its column); N 497-505 against
+535. Nothing reported it. `math --check` says "19 maths-only paragraph(s) inside tables not counted", which is a
+count, not a finding, and `compare` has no layer for an equation's justification. Suggested: when the replacement
+leaves the paragraph maths-only, wrap it with `display(jc=<the paragraph's w:jc>)`, or refuse and say so.
+Workaround in use: `equations.display(para, jc="right")` on each such cell after the replacement (it then rendered at
+the text heads' right edge, dx <= 0.3 pt).
+
+### S2 `revision build`/`ship`: Compare drops `m:oMathPara`, and no gate checks display mode
+<!-- status: open -->
+Month_of_birth R47, 2026-12-08. The clean edit had 19 maths-only cells wrapped in `m:oMathPara` with
+`m:jc right` (see the entry above). `docxkit revision ship --keep-math` PASSED, but `build/batch.docx` holds no
+`m:oMathPara` at all: each cell is `w:del` "p" plus an `m:oMath` whose run sits in `w:ins`. In the redline the
+deleted run keeps the paragraph inline, so it reads right. After accept, the cell holds only the maths again, and
+Word centres it at `m:defJc`. The accept-all gate counts `m:oMath` (132 = 132) and tables, and never asks whether an
+equation the clean edit set in display mode is still in display mode, or at which justification. Suggested: an
+accept-all check that `m:oMathPara` (count, and `m:jc` per paragraph) equals the clean edit's, and a carry step
+like the U+2212 restore that wraps the accepted view's maths-only paragraphs back. Workaround in use: T5 applies
+`display(jc="right")` to the 19 cells, untracked, after the author's verdict.
+
+### S4 `revision ship`: "Compare emitted the whole note as an insertion" fires on a footnote whose only revision is an insertion
+<!-- status: open -->
+Month_of_birth R48, 2026-12-08. Ship printed "footnote 12: Compare emitted the whole note as an insertion with no
+matching deletion — its REFERENCE moved. Reject-all restores it here, so gate 5 is not at risk from this one; nothing
+to do." The note's one revision is the word " statistically" inserted mid-sentence ("The one statistically
+significant estimate,"): 1 `w:ins`, 0 `w:del`, and no footnote reference in the body sits inside a revision. The
+check seems to read "insertions without deletions" as "the whole note inserted". A false alarm the reader must chase
+down by hand; suggested: compare the inserted text with the note's whole text, or look for the reference inside a
+`w:ins`/`w:del`, before saying the reference moved.
+
+### S4 `refstyle`: a table row label "Cutoff 2015" is read as an author-year citation
+<!-- status: open -->
+Month_of_birth R49, 2026-12-08. Table 3's row labels were capitalized ("cutoff 2015" -> "Cutoff 2015"). `docxkit
+refstyle` now reports "72 reference entries, 75 works cited in text" and three `missing-ref` lines ("Cutoff 2015",
+"Cutoff 2016", "Cutoff 2017", one per table cell whose whole text is that label), and exits 1. A capitalized word
+followed by a year, alone in a table cell, is not a citation. The labels "Cutoff 2008 (grades 8-10)" in Table A4 are
+not flagged, so the trigger is the bare label. Nothing else reported it: `citations` passes (it reads links), and a
+grep for "clean" in an audit log hid the exit code for three rounds. Suggested: skip table cells (or cells whose text
+is only "<Word> <year>") when collecting citations, or require the paper's citation form (parenthesis, "et al.",
+"and"). Workaround: read refstyle's `missing-ref` lines by hand.
+
+### S2 `tracked.build` replant draws fresh revision ids from ONE part's maximum: a footnote replant can reuse a body id
+<!-- status: open -->
+Month_of_birth R51, 2026-12-08. The clean edit moved a citation, with its first-mention marker `Kunuz2025txt`, from a
+table note in the body into footnote 14. `_tracked_replant.replant_reinserted_bookmarks` repaired the marker in
+`word/footnotes.xml` ("the adjacent deletion ',' holds it in the rejected view"), taking fresh ids from
+`max(_ID_RE.findall(xml)) + 1` of THAT part. Footnotes' highest w:id was 143; the body already had `w:ins w:id="144"`.
+The package lint then refused the build: "duplicate revision w:id across parts: ['144']". The lint was right and the
+build was refused, so nothing reached the author. But a paper whose footnotes need a replant fails ship every time
+its body holds revision ids above the footnotes' maximum, the usual case. `~batch.building.docx` is kept before the
+replant, so it does not show the duplicate, which makes the refusal look unfounded. Suggested: take `top` over every
+text part in `parts` (or the package's revision ids), not the part being repaired. Workaround in use: the round was
+reshaped so that no footnote bookmark needs replanting.
+
+### S4 Compare re-types a citation field next to a DELETED one, and its marker is then lost on reject
+<!-- status: open -->
+Month_of_birth R51, 2026-12-08 (second build). Table 7's note ended "(Kun.uz 2025; UzDaily 2026)", two
+`HYPERLINK \l` fields each inside its `<key>txt` marker. The clean edit deleted the first field and "; ", leaving
+"(UzDaily 2026)" byte for byte. Word's Compare deleted "Kun.uz 2025; UzDaily 2026" and inserted "UzDaily 2026", so
+`UzDaily2026txt` sat only on the inserted copy, and validate failed: "STRUCTURE bookmarkStart: lost
+'UzDaily2026txt'". The replant could not help: "no deletion touches the insertion, or the label is not a run of its
+own". The cause named is right; what is missing is the shape. Deleting the first of two adjacent citation fields
+is a common edit (dropping one source from a group). Suggested: extend the replant to a field-form label (the marker
+spanning fldChar begin..end), over both copies when the deleted copy holds the same field result; or have the build
+say up front that a deleted field next to a kept one will make Compare re-type the kept one. Workaround in use: the
+group was left untouched and the sentence reworded so that the citation it held fits it.
+
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
 
