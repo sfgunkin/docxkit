@@ -78,6 +78,12 @@ PRIVATE = {
     # LFP_Inflows' revise_assumptions_box.py, the 2026-12-06 Box 1 round
     # that reached into the layer; withdrawn, kept as the round's record
     ("docxkit._xml", "live_properties"),
+    # AFI's revision/scripts/r8_redline.py (2026-12-11), folding glyphs
+    # before a text comparison; no public spelling yet
+    ("docxkit._xml", "normalize_glyphs"),
+    # LI7's revision/scripts/apply_sir1.py; also public as
+    # `docxkit.citations.wrap_visible_span`, a path to move off
+    ("docxkit._cite_grammar", "wrap_visible_span"),
     ("docxkit._xml", "own_properties"),
     ("docxkit._xml", "run_open_before"),
     ("docxkit._xml", "set_para_property"),
