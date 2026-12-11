@@ -35,6 +35,7 @@ from ._xml import (
     DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
+    PARA_RE,
     TEXT_PARTS,
     Parts,
     element_spans,
@@ -47,6 +48,7 @@ from ._xml import (
     visible_text,
     word_minted,
 )
+from .citations import delete_bookmark
 from .equations import OMATH_RE
 from .hygiene import CARRIED_PROPERTIES
 from .package import core_property, regenerated_by_word
@@ -171,6 +173,68 @@ def accepted_losses(revised: Parts,
              for b in sorted(was_names - now_names)]
             + [f"link LOST on accept: -> {t}"
                for t in sorted(was_targets - now_targets)])
+
+
+_OMATHPARA_RE = re.compile(r"<m:oMathPara\b.*?</m:oMathPara>", re.DOTALL)
+_MJC_RE = re.compile(r'<m:jc\b[^>]*\bm:val="(\w+)"')
+
+
+def _displays(parts: Parts) -> Counter[tuple[str, str]]:
+    """Each equation Word lays out as a DISPLAY, by its text and where.
+
+    Word displays an equation in two cases: it sits in an ``m:oMathPara``
+    — at that element's ``m:jc`` — or it is the ONLY content of its
+    paragraph, which Word reads as display at the document's
+    ``m:defJc``. "default" names that second place, and an
+    ``m:oMathPara`` that states no ``m:jc`` too. An equation beside text
+    is inline and is not counted.
+    """
+    out: Counter[tuple[str, str]] = Counter()
+    for _name, xml in text_parts(parts):
+        for p in PARA_RE.finditer(xml):
+            para = p.group(0)
+            maths = OMATH_RE.findall(para)
+            if len(maths) != 1:
+                continue
+            zone = _OMATHPARA_RE.search(para)
+            if zone is None and visible_text(OMATH_RE.sub("", para)).strip():
+                continue
+            jc = _MJC_RE.search(zone.group(0)) if zone is not None else None
+            out[(visible_text(maths[0]),
+                 jc.group(1) if jc is not None else "default")] += 1
+    return out
+
+
+def display_lost(revised: Parts, accepted: Parts) -> list[str]:
+    """Display equations the accepted view no longer sets where the clean
+    copy does.
+
+    Word's Compare drops ``m:oMathPara``. Month_of_birth R47 (2026-12-08)
+    set 19 maths-only table heads in display mode at ``m:jc right``;
+    `revision ship --keep-math` passed, the batch held no
+    ``m:oMathPara`` at all, and after the author's accept Word centred
+    each head at the document's ``m:defJc``. The equation gate counts
+    equations and their characters, so nothing said a word.
+
+    Reported, not refused, because no redline can carry it — measured
+    in Word on 2026-12-11: an ``m:oMathPara`` written into the redline
+    beside the deleted text DOES reach Accept All at its ``m:jc`` while
+    the file stays open, but Word's first save of the redline drops the
+    element, and an accept after that centres the equation again. The
+    repair is after the verdict: ``equations.display(para, jc=…)`` on
+    each paragraph named here.
+    """
+    lost = _displays(revised) - _displays(accepted)
+    came = _displays(accepted) - _displays(revised)
+    out = []
+    for (text, jc), n in sorted(lost.items()):
+        now = sorted({where for (t, where) in came if t == text})
+        out.append(f"equation {text[:_EQ_QUOTE]!r}"
+                   + (f" x{n}" if n > 1 else "")
+                   + f": display at {jc} in the clean copy, "
+                   + (f"at {', '.join(now)} once accepted" if now
+                      else "inline once accepted"))
+    return out
 
 
 def _math_texts(parts: Parts) -> list[str]:
@@ -849,6 +913,57 @@ def _depended_on(parts: Parts) -> set[str]:
             names.update(m.group(1) or m.group(2)
                          for m in _PAGEREF_RE.finditer(f.instr))
     return names
+
+
+def accepted_extras(revised: Parts, accepted: Parts) -> list[str]:
+    """Bookmarks the ACCEPTED view keeps that the clean copy deleted.
+
+    A bookmark is not revisable: Compare deletes the text round one and
+    leaves the bookmark standing in both views, so accepting a round that
+    deleted a reference entry keeps the entry's bookmarks — on nothing,
+    or on whatever now follows them. :func:`bookmark_changes` allows
+    exactly that (the original explains them), and the REJECT side needs
+    them, so the redline must keep them and the build cannot refuse.
+    AFI r8 (2026-12-11) deleted seven entries; three bookmarks hoisted
+    between paragraphs survived the accept, each covering the NEXT
+    entry, and `docxkit citations` reported REF WITHOUT CITE x3 on the
+    file the author accepted while the clean build passed. Named here so
+    the repair after the verdict is a call, not a discovery:
+    :func:`drop_kept_bookmarks`. Word's own `_`-names are left out.
+    """
+    was, now = bookmark_names(revised), bookmark_names(accepted)
+    return [f"bookmark KEPT on accept: {name!r} — the clean copy deleted "
+            f"it, and no redline can (the reject side needs it); after "
+            f"the verdict, tracked.drop_kept_bookmarks(parts, clean)"
+            for name in sorted(now)
+            if now[name] > was[name] and not word_minted(name)]
+
+
+def drop_kept_bookmarks(parts: Parts, clean: Parts) -> list[str]:
+    """Delete from the ACCEPTED `parts` each bookmark `clean` does not
+    define and nothing in `parts` points at; in place. Returns the names.
+
+    The repair :func:`accepted_extras` names, for after the author's
+    verdict, when the accepted file is the document. A name something
+    still links to is left: deleting it would turn a stray bookmark into
+    a dead link, which is the worse of the two.
+    """
+    keep = bookmark_names(clean)
+    wanted = _depended_on(parts)
+    gone: list[str] = []
+    for part, was in text_parts(parts):
+        xml = was
+        for name in sorted(set(BOOKMARK_NAME_RE.findall(was))):
+            if keep[name] or word_minted(name) or name in wanted:
+                continue
+            start = re.compile(r"<w:bookmarkStart\b(?=[^>]*\bw:name="
+                               rf'"{re.escape(name)}")')
+            while start.search(xml):
+                xml = delete_bookmark(xml, name)
+            gone.append(name)
+        if xml != was:
+            parts[part] = xml.encode("utf-8")
+    return sorted(set(gone))
 
 
 def bookmark_additions(original: Parts, clean: Parts) -> list[str]:

@@ -40,6 +40,69 @@ def test_the_symbol_becomes_the_equation_and_its_neighbours_stay():
     assert out == p(r("so ("), EQ, r(" ≥ 0) holds"))
 
 
+def _jc(value: str) -> str:
+    return f'<w:pPr><w:jc w:val="{value}"/></w:pPr>'
+
+
+@pytest.mark.parametrize(("w_jc", "m_jc"), [("right", "right"),
+                                            ("end", "right"),
+                                            ("left", "left"),
+                                            ("center", "center")])
+def test_a_cell_replaced_WHOLE_keeps_its_paragraph_s_alignment(w_jc, m_jc):
+    """Month_of_birth R47, 2026-12-08: 19 right-aligned table heads
+    ("p", "N", "h") replaced whole became maths-only paragraphs, which
+    Word lays out as DISPLAY equations at the document's `m:defJc`. Each
+    head moved to the middle of its column, and nothing reported it."""
+    para = f"<w:p>{_jc(w_jc)}{r('p', ITALIC)}</w:p>"
+
+    out = replace_with_math(para, "p", EQ)
+
+    assert equations.in_display_mode(out)
+    assert f'<m:jc m:val="{m_jc}"/>' in out
+    assert out.startswith(f"<w:p>{_jc(w_jc)}")
+
+
+@pytest.mark.parametrize("beside", ["", r(""), r("") + r("")],
+                         ids=["bare", "an empty run", "two empty runs"])
+def test_the_edit_wrap_IS_equations_display(beside):
+    """`edit` sits below `equations` and writes display's wrap itself;
+    this holds the two byte-equal, empty runs beside the maths and all."""
+    inline = f"<w:p>{_jc('right')}{beside}{EQ}{beside}</w:p>"
+    para = f"<w:p>{_jc('right')}{beside}{r('p', ITALIC)}{beside}</w:p>"
+
+    out = replace_with_math(para, "p", EQ)
+
+    assert out == equations.display(inline, jc="right")
+
+
+def test_a_paragraph_stating_NO_alignment_is_left_to_its_style():
+    """Its alignment comes from a style this cannot see — and a body
+    paragraph turned into an equation is the house display case, which
+    `m:defJc` already centres."""
+    out = replace_with_math(p(r("p", ITALIC)), "p", EQ)
+
+    assert out == p(EQ)
+
+
+def test_an_equation_beside_TEXT_stays_inline_whatever_the_alignment():
+    para = f"<w:p>{_jc('right')}{r('p', ITALIC)}{r(' value')}</w:p>"
+
+    out = replace_with_math(para, "p", EQ)
+
+    assert not equations.in_display_mode(out)
+
+
+def test_the_OLD_alignment_inside_a_formatting_change_is_not_read():
+    """A tracked `w:pPrChange` holds the previous pPr, `w:jc` included:
+    the paragraph's alignment NOW is the one outside it."""
+    ppr = ('<w:pPr><w:pPrChange w:id="1" w:author="A"><w:pPr>'
+           '<w:jc w:val="right"/></w:pPr></w:pPrChange></w:pPr>')
+
+    out = replace_with_math(f"<w:p>{ppr}{r('p', ITALIC)}</w:p>", "p", EQ)
+
+    assert not equations.in_display_mode(out)
+
+
 def test_a_context_that_CROSSES_the_symbol_keeps_each_side_s_look():
     """`within` names the symbol's surroundings, and the surroundings are
     not rewritten: "(" and ")" stay in their plain runs although the

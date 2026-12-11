@@ -48,6 +48,7 @@ __all__ = [
     "PEOPLE_PART",
     "AuthorReport",
     "initials_for",
+    "prune_people",
     "read_authors",
     "set_author",
 ]
@@ -167,6 +168,46 @@ def set_author(parts: Parts, name: str, *,
 
     people = _collapse_people(parts)
     return AuthorReport(before, revisions, comments, people, properties)
+
+
+def prune_people(parts: Parts) -> list[str]:
+    """Drop every word/people.xml person no change or comment credits.
+
+    Word registers a person in people.xml for whoever its SESSION runs
+    as, and Compare runs as the machine's Office user. So
+    `tracked.build(author="Revision Agent")` credited every revision and
+    comment to "Revision Agent" and still shipped a second person, the
+    local user, in the registry — the deliverable carried a name the
+    author never chose and no gate reported (AFI r8, 2026-12-11). And
+    :func:`read_authors` counts changes, not registry entries, so
+    ``set_author(only=…)`` built from it could not see that person to
+    rename. A person nobody credits is a registry entry for nothing; a
+    real co-author's comments carry their name and keep them.
+
+    `tracked.build` calls this after its comment pass. :func:`set_author`
+    does not: with `only` it promises to touch the names it is given and
+    no others, and an uncredited reviewer it was not given stays.
+
+    Returns the names dropped, as a person writes them. Mutates `parts`.
+    """
+    blob = parts.get(PEOPLE_PART)
+    if blob is None:
+        return []
+    credited = set(read_authors(parts))
+    text = blob.decode("utf-8")
+    dropped: list[str] = []
+
+    def keep(m: re.Match[str]) -> str:
+        who = _AUTHOR_ATTR_RE.search(m.group(0))
+        if who is None or html.unescape(who.group(2)) in credited:
+            return m.group(0)
+        dropped.append(html.unescape(who.group(2)))
+        return ""
+
+    out = _PERSON_RE.sub(keep, text)
+    if out != text:
+        parts[PEOPLE_PART] = out.encode("utf-8")
+    return dropped
 
 
 def _collapse_people(parts: Parts) -> int:

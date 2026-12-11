@@ -223,3 +223,59 @@ def test_the_method_agrees_with_the_afm_tables(measure):
            for t, w in zip(CELLS, widths, strict=True)
            if w and abs(model(t) - w) > 0.01 * w + _EDGE_DXA]
     assert not off, "\n  " + "\n  ".join(off)
+
+
+# --- the bold faces (2026-12-11) ----------------------------------------
+#
+# One factor, x1.05, stood for every bold face until LI7's Table A8 broke
+# "bootstrap" mid-word at exactly its modelled need. Read off the TTFs:
+# a bold digit is as wide as a regular one, a bold lowercase letter runs
+# to 1.25 of it, so no single number can be right for both a coefficient
+# and a header. The real faces now carry bold tables, the aliases a bold
+# scale each; these hold both to Word, as the regular ones are held.
+
+BOLD = [("Times New Roman", "_TIMES_BOLD"), ("Arial", "_ARIAL_BOLD"),
+        ("Arial Narrow", "_ARIAL_NARROW_BOLD")]
+
+
+def predicted_bold(font: str, text: str) -> float:
+    tc = (f"<w:tc><w:p><w:r><w:rPr><w:b/>"
+          f'<w:rFonts w:ascii="{font}"/><w:sz w:val="{int(SIZE_PT * 2)}"/>'
+          f"</w:rPr><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    return _cell_extents(tc, ("Times New Roman", int(SIZE_PT * 2)))[1]
+
+
+@pytest.mark.parametrize("font,name", BOLD, ids=[f for f, _ in BOLD])
+def test_every_BOLD_character_is_within_2_5_percent_of_word(font, name,
+                                                            measure):
+    from docxkit import _table_layout
+    table = getattr(_table_layout, name)
+    wide = measure(font, [f"x{ch * 40}" for ch in CHARS], bold=True)
+    narrow = measure(font, [f"x{ch * 20}" for ch in CHARS], bold=True)
+    off = []
+    for ch, w40, w20 in zip(CHARS, wide, narrow, strict=True):
+        em = (w40 - w20) / 20 / DXA_PER_EM * 1000
+        model = table.get(ch, 600)
+        if abs(model - em) / em * 100 > 2.5:
+            off.append(f"{ch!r}: model {model} vs Word {em:.1f}")
+    assert not off, f"{font} Bold:\n  " + "\n  ".join(off)
+
+
+def test_every_alias_BOLD_scale_zeroes_the_mean_error(measure):
+    """The aliased faces' bold, in aggregate, as their regular scales are
+    judged. A face this machine lacks is skipped."""
+    from docxkit._table_layout import _BOLD_SCALE
+    from docxkit.errors import FontMissing
+    checked, off = [], []
+    for font in sorted(_BOLD_SCALE):
+        try:
+            widths = measure(font.title(), CELLS, bold=True)
+        except FontMissing:
+            continue
+        errs = [(predicted_bold(font, t) - w) / w * 100
+                for t, w in zip(CELLS, widths, strict=True) if w]
+        checked.append(font)
+        if abs(statistics.mean(errs)) > 3:
+            off.append(f"{font}: mean {statistics.mean(errs):+.1f}%")
+    assert checked, "no aliased font installed - nothing was verified"
+    assert not off, "\n  " + "\n  ".join(off)

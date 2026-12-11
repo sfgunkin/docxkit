@@ -1120,6 +1120,38 @@ def test_prose_that_shadows_a_caption_does_not_hand_back_ITS_neighbour():
     assert found is not None and found.header == ["Country", "Share"]
 
 
+def test_a_sentence_OPENING_with_the_short_caption_is_not_the_caption():
+    """LI7, 2026-12-11: "Table A4 lists the data sources …" opens with
+    "Table A4" just as the caption does, and sits above it. Anchored on
+    the sentence, the real caption ruled out the table below and the
+    table ABOVE came back — Table A3's — with no error. The short form
+    is how a script names a caption, so it must find the caption."""
+    xml = document(
+        para(run("Table A3: Robustness of the ranking"))
+        + table(row("Shift", "Spearman ρ, 2023"), row("a", "0.9"))
+        + para(run("Table A4 lists the data sources used in this paper."))
+        + para(run("Table A4: Data sources"))
+        + table(row("Variable", "Source"), row("LI", "Gallup")))
+
+    assert by_caption(xml, "Table A4").header == ["Variable", "Source"]
+    assert by_caption(xml, "Table A3").header == ["Shift",
+                                                  "Spearman ρ, 2023"]
+
+
+def test_a_short_caption_is_not_the_caption_it_PREFIXES():
+    """"Table 1" opens "Table 10: …" too. Document order happened to
+    save it whenever Table 1 came first; an appendix-first or a
+    reordered draft would hand back Table 10."""
+    xml = document(
+        para(run("Table 10: Later exhibit"))
+        + table(row("Ten", "x"))
+        + para(run("Table 1: First exhibit"))
+        + table(row("One", "y")))
+
+    assert by_caption(xml, "Table 1").header == ["One", "y"]
+    assert by_caption(xml, "Table 10").header == ["Ten", "x"]
+
+
 def test_tables_after_takes_the_CAPTION_as_its_anchor_too():
     """Same anchor, same reason: counting from the prose counts the
     wrong tables, and this one asserts a COUNT — so it would refuse a

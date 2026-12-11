@@ -243,6 +243,36 @@ def probe_link_all(parts: Package) -> Answers:
     return out
 
 
+def probe_refile(parts: Package) -> Answers:
+    """`refstyle.refile`: what it refused, or each entry it moved, and the
+    body after (added 2026-12-11 with the co-author list key)."""
+    from docxkit.refstyle import refile  # noqa: PLC0415
+    copy = dict(parts)
+    report = refile(copy)
+    out: Answers = {"body": _sha(copy[DOCUMENT])}
+    if report.refused:
+        out["refused"] = report.refused[:120]
+    for item in report.moved:
+        out[f"moved {item}"[:120]] = "yes"
+    return out
+
+
+def probe_kept_bookmarks(parts: Package) -> Answers:
+    """`tracked.drop_kept_bookmarks` against the document ITSELF as the
+    clean copy: every name is the clean copy's, so nothing may go — the
+    corpus half of what the unit tests show on a deleted entry. Silent
+    unless something went, so a base without the repair answers alike."""
+    from docxkit import tracked  # noqa: PLC0415
+    if not hasattr(tracked, "drop_kept_bookmarks"):
+        return {}
+    copy = dict(parts)
+    dropped = tracked.drop_kept_bookmarks(copy, parts)
+    out: Answers = {f"dropped {name}"[:120]: "yes" for name in dropped}
+    if copy[DOCUMENT] != parts[DOCUMENT]:
+        out["body"] = _sha(copy[DOCUMENT])
+    return out
+
+
 def probe_link_more(parts: Package) -> Answers:
     """`crossrefs.link_more` after `link`: the mentions it linked, each
     marker it re-homed, and the same with the markers held in place."""
@@ -875,6 +905,8 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "house": probe_house,
     "crossrefs": probe_crossrefs,
     "link_all": probe_link_all,
+    "refile": probe_refile,
+    "kept_bookmarks": probe_kept_bookmarks,
     "link_more": probe_link_more,
     "link_notes": probe_link_notes,
     "math_glyphs": probe_math_glyphs,

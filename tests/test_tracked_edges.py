@@ -23,11 +23,14 @@ from docxkit._tracked_gates import (
     _first_difference,
     _revision_gap,
     _same_props,
+    accepted_extras,
     accepted_losses,
     accepted_math,
     bookmark_changes,
     cell_property_changes,
     compare_collateral,
+    display_lost,
+    drop_kept_bookmarks,
     return_note_spaces,
     unaccepted,
 )
@@ -88,6 +91,130 @@ def test_an_equation_Compare_SPLIT_in_two_is_named_in_the_refusal():
     assert said == ("the clean copy has 4 equation(s) and accepting the "
                     "redline gives 5; only in the clean copy: '∂fj/∂cij′'; "
                     "only accepted: 'fj/∂cij′', '∂'")
+
+
+_HEAD = ('<w:p><w:pPr><w:jc w:val="right"/></w:pPr>{}</w:p>')
+_EQ = "<m:oMath><m:r><m:t>{}</m:t></m:r></m:oMath>"
+
+
+def _display(text: str, jc: str) -> str:
+    return (f'<m:oMathPara><m:oMathParaPr><m:jc m:val="{jc}"/>'
+            f"</m:oMathParaPr>{_EQ.format(text)}</m:oMathPara>")
+
+
+def test_a_display_equation_Compare_left_maths_ONLY_is_named():
+    """Month_of_birth R47, 2026-12-08: the clean edit set 19 table heads
+    in display mode at `m:jc right`; Compare dropped every
+    `m:oMathPara`, so the accepted heads were maths-only paragraphs that
+    Word centres at the document's default. The equation gate counted
+    132 = 132 and passed."""
+    clean = make_parts(_HEAD.format(_display("p", "right"))
+                       + _HEAD.format(_display("N", "right")))
+    accepted = make_parts(_HEAD.format(_EQ.format("p"))
+                          + _HEAD.format(_EQ.format("N")))
+
+    assert display_lost(clean, accepted) == [
+        "equation 'N': display at right in the clean copy, at default "
+        "once accepted",
+        "equation 'p': display at right in the clean copy, at default "
+        "once accepted"]
+
+
+def test_display_at_the_SAME_place_on_both_sides_is_no_finding():
+    """A maths-only paragraph is display at the default on BOTH sides,
+    and an inline equation beside text is display on neither."""
+    body = (_HEAD.format(_display("p", "right")) + "<w:p>"
+            + _EQ.format("x") + "</w:p><w:p>" + run("so ")
+            + _EQ.format("y") + "</w:p>")
+
+    assert display_lost(make_parts(body), make_parts(body)) == []
+
+
+def test_a_display_equation_that_became_INLINE_is_named_too():
+    clean = make_parts("<w:p>" + _EQ.format("x") + "</w:p>")
+    accepted = make_parts("<w:p>" + run("so ") + _EQ.format("x") + "</w:p>")
+
+    assert display_lost(clean, accepted) == [
+        "equation 'x': display at default in the clean copy, inline once "
+        "accepted"]
+
+
+def test_display_lost_is_a_WARNING_the_build_reports_and_never_refuses():
+    from docxkit._report import blocking_of
+    from docxkit._tracked_report import ADVISORY, BuildReport
+    report = BuildReport()
+    report.display_lost = ["equation 'p': display at right …"]
+
+    found = report.findings()
+
+    assert "display_lost" in ADVISORY
+    assert [(f.code, f.severity) for f in found] == [
+        ("DISPLAY_LOST", Severity.WARNING)]
+    assert not blocking_of(found)
+
+
+def _bm(name: str, bid: int) -> str:
+    return (f'<w:bookmarkStart w:id="{bid}" w:name="{name}"/>'
+            f'<w:bookmarkEnd w:id="{bid}"/>')
+
+
+#: AFI r8's shape: the deleted entries' bookmarks hoisted BETWEEN
+#: paragraphs, so after the accept they stand before the next entry.
+_KEPT = (para(run("References")) + _bm("ref_eurofound_2025", 40)
+         + para(run("Erreygers, G. (2009)."))
+         + _bm("ref_noone_2018", 41) + _bm("_GoBack", 42)
+         + para(run("Nagler, M. (2024).")))
+_CLEAN = (para(run("References")) + para(run("Erreygers, G. (2009)."))
+          + para(run("Nagler, M. (2024).")))
+
+
+def test_a_bookmark_the_ACCEPT_keeps_and_the_clean_copy_deleted_is_named():
+    """AFI r8, 2026-12-11: seven entries deleted, three of their
+    bookmarks survived the accept, each on the NEXT entry; `citations`
+    reported REF WITHOUT CITE x3 on the accepted file, nothing before.
+    Word's own `_`-names are re-minted on save and left out."""
+    found = accepted_extras(make_parts(_CLEAN), make_parts(_KEPT))
+
+    assert [f.split(":")[1].split()[0] for f in found] == [
+        "'ref_eurofound_2025'", "'ref_noone_2018'"]
+    assert all("drop_kept_bookmarks" in f for f in found)
+
+
+def test_the_repair_after_the_verdict_drops_them_and_NOTHING_else():
+    accepted = make_parts(_KEPT)
+
+    dropped = drop_kept_bookmarks(accepted, make_parts(_CLEAN))
+
+    assert dropped == ["ref_eurofound_2025", "ref_noone_2018"]
+    assert accepted_extras(make_parts(_CLEAN), accepted) == []
+    body = accepted[DOCUMENT].decode("utf-8")
+    assert body.count("<w:bookmarkEnd") == 1, "_GoBack stays"
+    assert re.sub(r"<w:bookmark[^>]*/>", "", body) == re.sub(
+        r"<w:bookmark[^>]*/>", "", make_parts(_KEPT)[DOCUMENT].decode())
+
+
+def test_a_kept_bookmark_something_still_LINKS_to_is_left():
+    """Deleting it would make a stray bookmark a dead link."""
+    linked = _KEPT + para('<w:hyperlink w:anchor="ref_noone_2018">'
+                          + run("Noone (2018)") + "</w:hyperlink>")
+    accepted = make_parts(linked)
+
+    assert drop_kept_bookmarks(accepted, make_parts(_CLEAN)) == [
+        "ref_eurofound_2025"]
+
+
+def test_accepted_extras_is_a_WARNING_the_build_never_refuses():
+    from docxkit._report import blocking_of
+    from docxkit._tracked_report import ADVISORY, BuildReport
+    report = BuildReport()
+    report.accepted_extras = ["bookmark KEPT on accept: 'ref_x' …"]
+
+    found = report.findings()
+
+    assert "accepted_extras" in ADVISORY
+    assert [(f.code, f.severity) for f in found] == [
+        ("ACCEPTED_EXTRAS", Severity.WARNING)]
+    assert not blocking_of(found)
 
 
 def test_257_equations_that_all_agree_are_no_finding():

@@ -6122,6 +6122,99 @@ def test_the_caption_a_FIGURE_is_NAMED_by(texts, caption):
         "word/media/image1.png": caption}
 
 
+def _figure_rows(layout: list[str | int]) -> dict[str, bytes]:
+    """A document from `layout`: a string is a text paragraph, an int
+    `n` a panel row drawing image<n>.png."""
+    def row(n: int) -> str:
+        return _DRAWING.replace('r:embed="rId7"', f'r:embed="rId{n}"')
+    body = "".join(row(x) if isinstance(x, int) else para(run(x))
+                   for x in layout)
+    rels = "".join(
+        f'<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/'
+        f'officeDocument/2006/relationships/image" '
+        f'Target="media/image{n}.png"/>'
+        for n in layout if isinstance(n, int))
+    parts = make_parts(body)
+    parts["word/_rels/document.xml.rels"] = (
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.'
+        'openxmlformats.org/package/2006/relationships">'
+        f"{rels}</Relationships>").encode()
+    return parts
+
+
+#: LI7's shape: captions ABOVE, two panel rows each, a note under the last.
+_ABOVE: list[str | int] = [
+    "Some prose.", "Figure 1. First", 1, 2, "Figure 2. Second", 3, 4,
+    "Note: sources.", "More prose."]
+
+
+def test_a_captions_ABOVE_paper_names_each_row_by_ITS_OWN_figure():
+    """LI7 SIR-2, 2026-12-11: 8 of 18 media labels named the NEXT figure
+    — each figure's last row, where the next caption fell inside the
+    two-paragraph window below. The document says where its captions
+    sit: the last figure has a caption above and a note below."""
+    from docxkit._compare_read import _media_labels
+
+    assert _media_labels(_figure_rows(_ABOVE)) == {
+        "word/media/image1.png": "Figure 1. First",
+        "word/media/image2.png": "Figure 1. First",
+        "word/media/image3.png": "Figure 2. Second",
+        "word/media/image4.png": "Figure 2. Second"}
+
+
+def test_a_captions_BELOW_paper_keeps_reading_down():
+    from docxkit._compare_read import _media_labels
+
+    layout: list[str | int] = ["Some prose.", 1, 2, "Figure 1. First", 3, 4,
+              "Figure 2. Second", "More prose."]
+
+    assert set(_media_labels(_figure_rows(layout)).items()) == {
+        ("word/media/image1.png", "Figure 1. First"),
+        ("word/media/image2.png", "Figure 1. First"),
+        ("word/media/image3.png", "Figure 2. Second"),
+        ("word/media/image4.png", "Figure 2. Second")}
+
+
+@pytest.mark.parametrize("layout,wanted", [
+    # LI4 and le7: captions above, every figure followed directly by the
+    # next caption and the last by a table's — no figure votes
+    (["Prose.", "Figure 1. First", 1, 2, "Figure 2. Second", 3, 4,
+      "Figure 3. Third", 5, "Table 1. Numbers", "Cell text"],
+     ["Figure 1. First"] * 2 + ["Figure 2. Second"] * 2
+     + ["Figure 3. Third"]),
+    # the mirror: captions below, a table's caption above the first
+    (["Table 1. Numbers", "Cell text", "Table 2. More", 1, 2,
+      "Figure 1. First", 3, 4, "Figure 2. Second", 5, "Figure 3. Third"],
+     ["Figure 1. First"] * 2 + ["Figure 2. Second"] * 2
+     + ["Figure 3. Third"]),
+], ids=["above", "below"])
+def test_a_paper_where_EVERY_figure_has_two_captions_reads_its_own(
+        layout: list[str | int], wanted: list[str]):
+    """The pair oracle, 2026-12-11: with no one-sided figure to vote,
+    reading down gave LI4's nine figures the NEXT figure's caption and
+    the last one "Table 1". The wrong reading strands a figure caption
+    — "Figure 1" above the first figure owns nothing — and a table's
+    caption owning no picture is ordinary."""
+    from docxkit._compare_read import _media_labels
+
+    labels = _media_labels(_figure_rows(layout))
+
+    assert [labels[f"word/media/image{n}.png"]
+            for n in range(1, 6)] == wanted
+
+
+def test_two_rows_under_ONE_caption_get_two_keys():
+    """Counted across the figure's rows: once both rows read the same
+    caption, a count inside each paragraph gave row two row one's key,
+    and `media_pairs` drops every key that is not unique."""
+    from docxkit._compare_read import drawn_media
+
+    keys = [k for k, _ in drawn_media(_figure_rows(_ABOVE))]
+
+    assert len(keys) == len(set(keys)) == 4
+    assert all(k.startswith("Figure 1.") for k in keys[:2])
+
+
 def test_a_part_with_NO_rels_does_not_stop_the_label_walk():
     """The walk reads every text part in NAME order, and the rels it
     needs are a part of their own. A part without them is ordinary —

@@ -1113,7 +1113,9 @@ def test_validate_does_not_call_a_RESTORED_note_part_of_the_mismatch(
 
     assert code == 1 and "NOT fully reviewable" in out, out
     assert "'footnotes': True" in out, out
-    assert "not part of this mismatch" in out, out
+    # Since 2026-12-11 the note is not named at all: only a note whose
+    # WHOLE body is one insertion is the shape (Month_of_birth R48).
+    assert "footnote 2" not in out, out
     assert "rejecting empties it" not in out, out
 
 

@@ -2441,6 +2441,43 @@ def test_a_bare_citation_in_a_BODY_row_is_still_found():
     assert any("kowalski" in k for k in report.cited), report.cited
 
 
+def test_a_ROW_LABEL_of_a_word_and_a_year_is_not_a_missing_citation():
+    """Month_of_birth R49, 2026-12-08: Table 3's rows were capitalised to
+    "Cutoff 2015", "Cutoff 2016", "Cutoff 2017", and refstyle reported
+    three works cited and missing, and exited 1. The paper writes
+    "cutoff" in its prose; a surname is not written that way."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each cutoff moves the entry age."))
+           + "<w:tbl>" + _cells("Cohort", "Estimate")
+           + _cells("Cutoff 2015", "0.4") + _cells("Cutoff 2016", "0.5")
+           + "</w:tbl>" + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert not any("cutoff" in k for k in report.cited), report.cited
+    assert not [i for i in report.issues
+                if i.code == "missing-ref" and "Cutoff" in i.snippet]
+
+
+@pytest.mark.parametrize("cell", ["Kowalski 2021", "WHO 2023",
+                                  "Nowak et al. 2019"])
+def test_a_body_cell_with_NO_lowercase_twin_is_still_a_citation(cell):
+    """The other side of the row-label rule: a name the paper never
+    writes in lowercase, an acronym (whose twin "who" is a pronoun), and
+    the multi-author form, each still cross-checked — "who" is in the
+    prose on purpose."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("The authors who ran it, and nowak, agree."))
+           + "<w:tbl>" + _cells("Study", "Estimate")
+           + _cells(cell, "0.4") + "</w:tbl>"
+           + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    surname = cell.split()[0].casefold()
+    assert any(surname in k for k in report.cited), report.cited
+
+
 def test_a_citation_inside_a_header_SENTENCE_is_still_found():
     """Only the whole-paragraph FALLBACK is suppressed. A header cell
     carrying a real citation in prose is found the ordinary way, so the

@@ -1763,10 +1763,10 @@ def test_build_does_not_predict_gate_5_for_a_note_reject_all_RESTORES(
     said: list[str] = []
     revision.build(project, clean, progress=said.append)
 
-    (line,) = [ln for ln in said if "REFERENCE moved" in ln]
-    assert "gate 5 is not at risk" in line, line
-    assert "nothing to do" in line, line
-    assert "MEASURABLY" not in line
+    # Since 2026-12-11 not even the benign line: a note only ADDED to
+    # is not one Compare emitted whole, and saying its reference moved
+    # sent Month_of_birth R48's reader looking for a move nobody made.
+    assert not [ln for ln in said if "REFERENCE moved" in ln], said
 
 
 def test_the_stale_baseline_refusal_can_be_overridden(project, monkeypatch):
@@ -3344,8 +3344,10 @@ def test_a_note_reject_all_RESTORES_is_not_warned_about(tmp_path):
 
     assert report.reject_matches_baseline is False, "gate 5 must be red"
     assert report.reject_detail["footnotes"] is True
-    assert report.moved_footnotes == [2], "the shape is still reported"
-    # the warning is raised from THIS, and the two cannot disagree
+    # Not the shape since 2026-12-11: the note keeps its words outside
+    # the insertion (Month_of_birth R48). And the warning, raised from
+    # the measurement, cannot disagree with the layer either way.
+    assert report.moved_footnotes == []
     assert report.emptied_footnotes == []
 
 
@@ -3412,6 +3414,30 @@ def test_an_ordinary_footnote_edit_is_not_called_a_moved_anchor():
     batch, base = _notes(para(dele("old text") + ins("new text")),
                          para(run("old text")))
     assert revision.moved_footnotes(batch, base) == []
+
+
+@pytest.mark.parametrize(("body", "was"), [
+    (para(run("The one") + ins(" statistically")
+          + run(" significant estimate,")),
+     "The one significant estimate,"),
+    (para(run("the note text") + ins(" See also Kok.")), "the note text"),
+    (para(ins("See ") + run("the note text")), "the note text"),
+], ids=["mid-sentence", "at the end", "at the start"])
+def test_a_note_with_ONE_word_inserted_is_not_a_moved_anchor(body, was):
+    """Month_of_birth R48, 2026-12-08: footnote 12's one revision was
+    " statistically", inserted mid-sentence, and `ship` said Compare had
+    emitted the whole note and its REFERENCE had moved. Insertions and
+    no deletions is the shape only when nothing else is left."""
+    batch, base = _notes(body, para(run(was)))
+    assert revision.moved_footnotes(batch, base) == []
+
+
+def test_a_note_inserted_in_SEVERAL_runs_is_still_the_whole_note():
+    """Compare wraps each run of a re-emitted note in its own `w:ins`;
+    the reference run and the paragraph properties hold no words."""
+    batch, base = _notes(para(ins("the note ") + ins("text", rid=91)),
+                         para(run("the note text")))
+    assert revision.moved_footnotes(batch, base) == [2]
 
 
 def test_a_genuinely_new_footnote_is_not_called_a_moved_anchor():

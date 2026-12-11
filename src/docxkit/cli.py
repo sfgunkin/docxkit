@@ -2050,16 +2050,13 @@ def _say_footnotes(report: object) -> None:
     beside a genuine LINKS mismatch, where it reads as a second blocking
     finding and the batch gets thrown away.
     """
-    emptied = getattr(report, "emptied_footnotes", [])
-    for note in emptied:
+    for note in getattr(report, "emptied_footnotes", []):
         print(f"   footnote {note}: the whole note is one insertion with "
               f"no deletion — its REFERENCE moved, so rejecting empties it")
-    benign = [n for n in getattr(report, "moved_footnotes", [])
-              if n not in emptied]
-    if benign:
-        ids = ", ".join(str(n) for n in benign)
-        print(f"   (footnote {ids}: re-emitted as an insertion, and "
-              f"reject-all restores it — not part of this mismatch)")
+    # The "(… reject-all restores it — not part of this mismatch)" line
+    # went on 2026-12-11: the shape is now the WHOLE note inserted, which
+    # no reject restores, so it was only ever said of a note with a word
+    # added (Month_of_birth R48).
 
 
 def _say_structure(report: object) -> None:

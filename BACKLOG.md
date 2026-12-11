@@ -48,6 +48,230 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S2 A redline's accept-all can carry bookmarks the clean build does not, and no gate compares the two bookmark sets
+<!-- status: open -->
+
+Measured 2026-12-11 on AFI r8 (`revision/scripts/r8_redline.py`: `tracked.build(prev, clean, out, …,
+policy=PROTOCOL)`, clean = `build/r8_final.docx`). The round deleted seven reference entries. Three
+of their entry bookmarks (`ref_eurofound_2025`, `ref_neumark_2019`, `ref_noone_2018`) sat OUTSIDE
+the entry paragraph in the baseline (hoisted between paragraphs). Compare deleted the entries and
+left the three bookmarkStart/End pairs standing; accept-all (docxkit's XML accept, and Word's:
+`validate` reported `accept_paths_agree: True`) keeps them. The accepted file then holds 115
+bookmarks against the clean build's 112, three covering the NEXT entries (Erreygers 2009, Nagler
+2024), with no link to any of them; `docxkit citations` reports REF WITHOUT CITE x3 on the accepted
+file and ALL CHECKS PASSED on the clean build.
+
+Nothing caught it before the author accepted: `tracked.build`'s accept side checks LOST bookmarks
+(`accepted_losses` empty), not extra ones; `docxkit compare clean accepted --expect-clean` printed
+EXPECT-CLEAN OK (STRUCTURE none, INTEGRITY clean: balanced, nothing dangling); the paper's own
+census ran on the clean build.
+
+Fix direction: in `tracked.build`, compare the accepted view's bookmark NAMES with the clean
+build's both ways and report extras (or drop them, since accept-all must equal the clean build);
+and let `compare` report a bookmark present on one side only (by name, excluding `_GoBack`/`_Toc`/
+`_Ref`/`_Hlk`) in the STRUCTURE or INTEGRITY layer. Test: a baseline whose entry bookmark sits
+between paragraphs; the clean copy deletes the entry; the accepted redline must not keep it.
+
+Workaround in use: AFI `revision/scripts/r8_accept_anchor_fix.py` removed the three after the
+accept, before the baseline.
+
+### S3 `docxkit citations` does not read a back-link marker that sits BETWEEN paragraphs, so a marker hundreds of characters off its link passes
+<!-- status: open -->
+
+Measured 2026-12-11 on AFI r8. `cite_gmyrek_2025`, the in-text marker for the entry's back-link,
+is an empty bookmark at body level between a heading and the paragraph whose first mention of
+Gmyrek et al. (2025) comes 407 characters in. `docxkit citations` on that file: ALL CHECKS PASSED.
+After Word's Compare moved the same empty bookmark inside the paragraph's start, the audit
+reported MARKER OFF LINK (407 characters before its link). The reader lands in the same place in
+both files; only the second is reported.
+
+Fix direction: attribute a body-level bookmark to the next paragraph (as Word does when it
+navigates to it) before measuring its distance from the link. Test: the same marker between
+paragraphs and inside the paragraph's start must give the same finding.
+
+Workaround in use: AFI rebuilt the marker round its link with `rewrap_marker` after the accept.
+
+### S4 An XML accept keeps the media part of a DELETED drawing; Word's accept drops it on save, and `ingest` then reports a change nobody made
+<!-- status: open -->
+
+Measured 2026-12-11 on AFI r8 S0.1 (`revision/scripts/accept_batch.py --validated`, which
+runs `docxkit.revisions.accept` part by part). r7's redline replaced three figures, each
+tracked as a deleted old drawing plus an inserted new one. After the XML accept the
+package held 19 media relationships; the clean r7 build it reproduces holds 16. The three
+extra (`image9/14/17.png`) were the deleted drawings' images, referenced by no drawing.
+`revision validate` had reported "XML accept == Word accept" for the batch, because that
+gate compares text, maths and structure, not the package's parts. Word drops an
+unreferenced media part on its next save, so the author's first save after the accept
+would have shown up in `ingest` as a change to the package that nobody made.
+
+Fix direction: after accepting, drop each `word/media/*` part (with its relationship and
+content-type default if unused) that no remaining `r:embed`/`r:link` references; or have
+the accept-paths gate compare the media part lists too. Test: a redline that swaps one
+figure, XML-accepted, holds the clean copy's media set.
+
+Workaround in use: AFI r8 pruned the three parts by hand at S0.1 (decisions_r8.md S0.1-b).
+
+### S2 `tracked.build(author=…)` leaves a `people.xml` person under the machine's Office user, and `read_authors` cannot see it
+<!-- status: open -->
+
+Measured 2026-12-11 on AFI r8 (`revision/scripts/r8_redline.py`, probe output
+`revision/build/r8_redline_probe.docx`). After `tracked.build(..., author="Revision
+Agent")` every revision and comment is already "Revision Agent" (`read_authors`:
+`{'Revision Agent': 1151}`), but `word/people.xml` holds TWO persons: "Revision Agent"
+and the Office user Word's comment session ran under, both with the same
+`presenceInfo` userId. The deliverable carries the local user's name, and no gate
+reports it.
+
+The r7 pattern `set_author(parts, AUTHOR, only={n for n in read_authors(parts) if n !=
+AUTHOR})` cannot catch it: `read_authors` counts revisions, comments and properties but
+not `people.xml` names, so `only` is the EMPTY set and nothing is rewritten
+(`AuthorReport(... people=2 ...)`, both persons still there). `set_author(parts, AUTHOR)`
+without `only` merges them (`people=1`), which is what prev.docx holds.
+
+Fix direction: `build` with `author=` should leave `people.xml` naming only that author
+(or `read_authors` should report people.xml names so `only=` can see them). Test: a
+built redline's people.xml names == {author}.
+
+Workaround in use: AFI r8 calls `set_author(parts, AUTHOR)` without `only=` and asserts
+people.xml names only the author.
+
+### S4 `tracked.build` reports "part LOST" for a media part Compare only RENAMED
+<!-- status: open -->
+
+Measured 2026-12-11 on AFI r8: the build prints `WARNING: Compare part LOST:
+word/media/image22.png — nothing regenerates this` and lists it in `report.dropped`. The
+clean copy holds 19 media parts (image1 … image22, with gaps), the redline 21 (Compare
+renumbers them from 1). By sha256, every media part of the baseline AND of the clean copy
+is present in the redline, and the paper's embed check finds Figure A7 (the clean copy's
+image22.png) drawn from the redline's image21.png. Nothing was lost; the warning names a
+part NAME Compare reassigned.
+
+Diagnosis: the collateral check keys parts by name. Media is the one part family Compare
+renames wholesale. Fix direction: compare `word/media/*` by content hash and report LOST
+only when no redline part carries the bytes. Test: a figure insertion that shifts the
+media numbering raises no LOST.
+
+Workaround in use: the paper hashes media itself (decisions_r8.md S7.7-e).
+
+### S4 `_unrename_furniture` leaves the Compare part it displaces on no page, and the name-keyed parts gate fails its removal
+<!-- status: open -->
+LI7 SIR-2, 2026-12-11, `revision build` with `[batch] carry = [header1–3, footer5]`. Baseline furniture: sect 0
+even/default/first footers = footer1 (empty) / footer2 (PAGE) / footer3 (empty), headers 1–3 empty; sect 1
+default/first = footer4 (PAGE) / footer5 (empty); `evenAndOddHeaders` off. Compare's raw output: sect 0
+default/first = footer1 (PAGE) / footer2 (empty), sect 1 default/first = footer3 (PAGE) / footer4 (empty), no
+headers. After the carry, sect 1 default is footer4 (the source's bytes, `_unrename_furniture` — correct) and
+first is footer5 (restored — correct), but footer3, Compare's copy of the sect-1 PAGE footer, keeps its
+relationship (rId29) and its content type with no `w:footerReference` anywhere. Measured: `docxkit compare
+clean.docx accept(batch)` reports one REAL change, `[PART ADDED] (footer3) «F:PAGE»` plus a `[user-only]
+'«F:PAGE»'` hyperlink-layer line; FURNITURE (none); everything else (none). Removing footer3 with
+`hygiene.strip_parts` (relationship and override patched, every section's printed furniture asserted unchanged)
+makes that compare all-zero, but `revision validate` then FAILS: `== parts == 1 in the baseline and NOT in the
+batch: LOST word/footer3.xml`. The gate matches parts by NAME, and the baseline's footer3 (sect 0's empty first
+footer) is now served by footer2, so the gate is green only while the orphan holds the name. So a paper can have a
+clean package or a green gate, not both. Two defects: (1) the displaced part should leave with its reference,
+inside `restore_parts`; (2) the parts gate should pair header/footer parts by section and type
+(`_furniture_map`), not by file name, which also stops it from passing a package where a name survives in a
+different role. Test: the fixture above; after `restore_parts` no header/footer part is unreferenced, and the
+gate passes. Workaround in use: the orphan is kept; it is on no page (FURNITURE (none)). Not measured: whether
+the author's next Word save drops it.
+
+### S2 `fit_columns(pin_stub=True)` pins the stub BELOW its one-line need and reports `cramped=False`
+<!-- status: open -->
+AFI r8, 2026-12-11, `revision/scripts/r8_s2_build.py`, Table A7 Panel A (9 columns, 19 rows, `total=9360`,
+Arial Narrow 10 pt in every run, `tcMar` 80 a side). The stub's longest entry, "Bosnia and Herzegovina",
+measures 89.3 pt = 1,787 dxa in `ARIALN.TTF` (PIL `getlength` at 10 pt), 1,947 with the margins.
+`fit_columns(xml, t, total=9360, pin_stub=True)` returned the stub at 1,197 with `cramped=False`, and Word
+wrapped three economy names (render, PDF p. 47). The value columns meanwhile took their headers' whole
+lines ("Self-employed (%)" 1,377, "Employment rate 55–64 (%)" 1,240), so the header entry below is the
+likely route by which the pin was eaten; the docstring promises the stub "exactly the width its longest
+entry needs on one line". Suggested: honor the pin before dividing, and set `cramped` whenever the pinned
+stub plus the other columns' hard needs exceed `total`. Test: a 9-column table whose headers' full lines sum
+past the total; the stub keeps its one-line width, or the report says cramped. Workaround in use: explicit
+widths from measured needs (`set_widths` in `r8_s2_build.py`).
+
+### S2 `fit_columns` reads a VALUE with an inner space ("0.445 to 0.810", "−0.36 (0.004)") as prose, shaves it first, and it wraps on every row
+<!-- status: open -->
+LI7 SIR-2, 2026-12-11, `revision/scripts/apply_sir2.py`, Table A7 (207 rows, landscape, total 12,960, Arial
+Narrow 10 pt). `_cell_extents` splits on ordinary spaces, so "0.445 to 0.810" has hard = "0.445" and full = the
+whole interval; the CI column then has the most `room` of any column bar the labels and `_divide` takes the
+shortfall from it in proportion. Rendered: the 95% CI on two lines in all 207 rows (PDF p. 61 of the build), and
+in Table 2 every "−0.10 (0.72)" cell split in the EU-LS column. A confidence interval or a value with its p in
+brackets is one unbreakable value to a reader; nothing about it wraps gracefully. Suggested: treat a cell whose
+tokens are all numbers, "to", or a bracketed number as unbreakable (hard = full), or classify a column whose
+cells are mostly such values as a value column. Test: a CI column beside a label column under a total that
+forces shaving; the CI must keep its full width. Workaround in use: the paper joins such cells' inner spaces with
+U+00A0 before `table()` (`nobreak` in `apply_sir2.py`).
+
+### S2 `fit_columns` sizes a column to its single-column HEADER's whole line; only a spanning header may wrap
+<!-- status: open -->
+Same build. "p, wild bootstrap" (full 1,461 dxa) heads a column of "–" and "<0.001" (676); with "p,
+cluster-robust" and the CI that put the sum of full needs at 14,190 against 12,960, and the shaving landed on the
+label column: Term (full 2,835, "Living without a partner, age 70–74") got 2,229 and wrapped on ~100 rows.
+`_column_needs` already relaxes a SPANNING cell to its hard minimum, on the docstring's own reasoning ("a header
+wraps for one line per TABLE where a body label wraps for one line per ROW"); a single-column header cell is the
+same trade and is held to its full line. Suggested: cells in header rows (`w:tblHeader`, or the first row)
+constrain by hard need only, like spans. Test: a long single-column header over short values beside a long label
+column; the label must stay one line. Workaround in use: explicit `w:br` in the long headers (`HEADER_BREAKS` in
+`apply_sir2.py`), which the measure reads as a line end; with that, a 58-dxa side margin and shorter labels,
+A7 and A8 went from 10 pages each to 6 (the three were not measured apart).
+
+### S2 The bold factor (×1.05) under-measures Arial Narrow Bold: a header fitted to exactly its need breaks mid-word
+<!-- status: open -->
+Same build, Table A8. The "p, wild bootstrap" header set as "p, wild" / "bootstrap": `fit_columns(margin=58)`
+gave the column exactly its modelled hard need, 870 dxa (inner 754 dxa = 37.7 pt, `pad` 1.05 included), and
+Word's render broke the word "bootstra" / "p". So Word needs > 37.7 pt where the model, before pad, said 35.9:
+real/modelled > 1.05 for this font, and the bold factor ate the whole `pad`. The font's advance widths
+(regular 3,419 vs bold 3,777 thousandths of an em for "bootstrap") put the ratio near 1.10 — to confirm with
+`word.ruler`, which per the docstring calibrates the regular tables but not bold. Suggested: a measured bold
+factor (or bold table) per metric family; `pytest -m word` to hold it. Workaround in use: the table was given
+slack elsewhere (shorter panel-D labels), and the render checked.
+
+### S4 `link_all` cannot ADOPT an in-text link whose entry bookmark is missing: it removes the back-link, or mints a second name
+<!-- status: open -->
+Same build. The "(UN 2019b)" mention is a `w:hyperlink` to `UN2019b`; no bookmark of that name exists (the entry
+had none; the link had reached it through a mis-spanned `UN2022`). (1) `link_all(only=[key_for("United Nations",
+"2019b")])` as is: "already linked 1", entry bookmark `UN2019b` written, then "back-link UN2019b: its in-text
+mention was not wrapped, so UN2019btxt does not exist — back-link removed". (2) With `UN2019btxt` wrapped round the
+link first (`wrap_link_in_bookmark`): "'UN2019b' is already taken by another anchor — minted instead", the entry
+becomes `UnitedNations2019b`, and the back-link is removed again, leaving the in-text link pointing at a name no
+bookmark carries. The module documents the REPAIR of a lost in-text end; the lost ENTRY end is the mirror case.
+Suggested: a mention already linked to an anchor that names no bookmark, where `naming` maps this entry to that
+anchor, is adopted — write the entry bookmark under that name and wrap the mention as its twin. Workaround in
+use: `wrap_link_in_bookmark` + `marker_bookmark` + `link_in_para` by hand (`apply_sir2.py`, "the UN bookmarks").
+
+### S1 `tables.by_caption("Table A4")` returns Table A3's table when a prose sentence OPENS with "Table A4"
+<!-- status: open -->
+LI7, 2026-12-11, `revision/working.docx` (TRUTH 1fd470d1). Appendix 5 opens "Table A4 lists the data sources
+used in this paper." and the caption follows: "Table A4: Data sources used in the construction and validation of
+the index." `by_caption(doc, "Table A4")` → index 12, rows `['Shift', 'Spearman ρ, 2023']` — Table A3's table, no
+error. `by_caption(doc, "Table A4:")` → index 13, `['Variable', 'Source']`, correct. Cause: `_caption_para` takes
+the first paragraph whose text STARTS WITH the string, and the lead sentence does; `_beside` then rules out the
+table below (the real caption stands between) and returns the one above, which no caption separates from the
+lead sentence. The docstring names exactly this silent half ("let the shadowing prose sit beside an uncaptioned
+table") but only for prose that ENDS a sentence with the label; a sentence that opens with it passes the
+`startswith` filter. A caller rebuilding Table A4 with the short form (as this paper's own `apply_r2b.py` does)
+would have overwritten Table A3. Suggested: among paragraphs that start with the string, prefer one matching
+`find.caption_re` (label, number, then ":" or "." or end), or take the caption from `exhibits.exhibits()`; fall
+back to `startswith` only when no caption-form paragraph exists. Test: a lead sentence "Table A4 lists …" above
+"Table A4: …" + table, with an uncaptioned-side table above the lead. Workaround in use: the full caption
+"Table A4:".
+
+### S2 `compare` MEDIA names a figure by the caption BELOW it; on LI7 (captions above) 8 of 18 labels name the NEXT figure
+<!-- status: open -->
+LI7 SIR-2 structural stage, 2026-12-11. 18 images replaced, mapped to their sources by pixel match (unique, MAD
+0.7–1.3 against ≥ 6.3 for the next best) and held against the paper's own listing
+(`revision/notes/SIR-R1-figure-labels.md`). `docxkit compare prev structural` labelled image1/2 (Figure 1) "Figure
+2", image3/4 (Figure 2) "Figure 3", image9/10 (Figure 4, bottom row) "Figure 5" and image13/14 (Figure 5, bottom
+row) "Figure 6"; the other ten are right. The wrong ones are the LAST panel row of a figure, where the next
+figure's caption falls inside the two-paragraph window below; a top row finds nothing below and looks up to its
+own caption. `exhibits()` on the same file reads the side correctly (Figure 1 caption_at 300, body_at 302). Cause:
+`_compare_read._caption` looks DOWN first, and its docstring says a
+figure's caption sits under it "in every one of these manuscripts", which LI7 (and HCW, per `exhibits.py`'s own
+docstring) contradict. The same key pairs picture paragraphs across versions (`_picture_key`), so a caption-above
+paper can also mis-pair two panels. Suggested: take the caption from `exhibits.exhibits()`, which reads the side
+off the document, and fall back to the nearest text only for a drawing no exhibit claims. Workaround in use: none
+needed for the gate (the layer reported every changed part); the labels were read as off by one.
+
 ### S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`
 <!-- status: open -->
 LFP_Inflows, 2026-12-06. Moved out of the closed `insert_block` entry on 2026-12-08, where it was the second
@@ -129,6 +353,18 @@ is a common edit (dropping one source from a group). Suggested: extend the repla
 spanning fldChar begin..end), over both copies when the deleted copy holds the same field result; or have the build
 say up front that a deleted field next to a kept one will make Compare re-type the kept one. Workaround in use: the
 group was left untouched and the sentence reworded so that the citation it held fits it.
+
+### S4 `revision doctor`: the default skip `scripts/applied` misses the layout's `revision/scripts/applied`
+<!-- status: open -->
+Month_of_birth folder cleanup, 2026-12-09. `docxkit revision doctor` reported "139 literal selection(s) not shown";
+`--literals` put 134 of them in `revision/scripts/applied/`, the spent builders the default is meant to retire.
+`_DOCTOR_SPENT = ("scripts/applied",)` is joined to `Paper.root`, which `_config` defines as the folder that CONTAINS
+`revision/`, so the default names `<root>/scripts/applied`. The layout every paper uses has `revision/scripts/applied`,
+and no paper on this machine is known to keep scripts at the root. The default therefore skips nothing, and the
+real signal (a live script naming an old generation) sits inside a count padded by the record. With
+`[doctor] skip = ["revision/scripts/applied"]` in paper.toml the count fell to 3, all in live scripts. Suggested:
+default to `revision/scripts/applied` (or resolve the default against the `revision/` folder); test with the standard
+`revision init` layout and one spent builder naming `old.docx`. Workaround in use: the paper.toml line above.
 
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
@@ -972,6 +1208,30 @@ pyproject cross-check anchored on `<name>\s+<number>`, while the comment
 around it wraps names in backticks — so an entry written in the file's
 own style would have been refused with a message about drift. The
 backtick is optional now.
+
+### S1 — refstyle orders same-first-author entries by the co-author's INITIAL, not surname
+<!-- status: open -->
+
+Found 2026-12-09 on the Weddings paper's audit (a language reviewer caught
+it; `docxkit refstyle` said "clean"). The list holds
+
+    Aldashev, A., and A. Danzer. (2026). …
+    Aldashev, A., and G. Aldashev. (2025). …
+
+in that order, and refstyle passes it. `_list_key` sorts by the folded
+first surname, then by the WHOLE entry text, so the tie is settled at
+"a. danzer" vs "g. aldashev": the co-author's first INITIAL decides.
+Author-date style (AER/Chicago, the house `reference-format` skill) files
+two-author works with the same first author by the SECOND author's
+surname: Aldashev and Aldashev before Aldashev and Danzer. `--fix` would
+write the same wrong order, so this is the silent-wrong-answer class,
+not only a missed audit finding.
+
+Fix direction: after the first surname, key on the sequence of co-author
+SURNAMES (then year), keeping the existing tie-breaks that the docstring
+defends (single author before multi-author, same author oldest first).
+Test: the pair above, plus "Scott, A. (2024)" before "Scott, A., Ellison,
+M., and …" still holding.
 
 ## Where the fixed entries are
 

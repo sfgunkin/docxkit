@@ -1123,8 +1123,12 @@ def moved_footnotes(parts: Parts,
 
     A footnote that carries insertions AND deletions is an ordinary
     edit; one that is new in this batch is a genuinely new note. So the
-    shape is: insertions, no deletions, and the id already had text in
-    the baseline.
+    shape is: insertions, no deletions, the id already had text in the
+    baseline, and nothing visible is left once the insertions are taken
+    out. The last clause is the WHOLE body: without it a note someone
+    only added a word to was the shape too, and `ship` said its
+    reference moved (Month_of_birth R48, 2026-12-08: footnote 12, one
+    inserted " statistically", the rest of the note untouched).
     """
     was = {int(m.group(1)): visible_text(m.group(2))
            for m in _MOVED_NOTE_RE.finditer(
@@ -1138,9 +1142,16 @@ def moved_footnotes(parts: Parts,
         # Either name in any spelling: asked for `<w:ins ` and `<w:del `,
         # an insertion whose name a tab or a newline ended was none.
         if re.search(r"<w:ins(?=[\s/>])", body) \
-                and not re.search(r"<w:del(?=[\s/>])", body):
+                and not re.search(r"<w:del(?=[\s/>])", body) \
+                and not visible_text(_INSERTED_RE.sub("", body)).strip():
             out.append(nid)
     return out
+
+
+#: What a reject removes: an insertion or a move's destination, with its
+#: content. Open tags only — a paragraph mark's `<w:ins …/>` holds none.
+_INSERTED_RE = re.compile(
+    r"<w:(ins|moveTo)(?=[\s/>])[^>]*(?<!/)>.*?</w:\1>", re.DOTALL)
 
 
 def emptied_footnotes(rejected: Parts,

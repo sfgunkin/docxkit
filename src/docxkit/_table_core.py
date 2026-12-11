@@ -428,13 +428,50 @@ def _caption_para(xml: str, caption: str) -> re.Match[str] | None:
 
     The "contains" match is kept as a FALLBACK, because some papers do
     run a caption inline — but only when no paragraph opens with it.
+
+    OPENING with the string is not enough either, when the string is
+    the short form. LI7's Appendix 5 begins "Table A4 lists the data
+    sources used in this paper." above "Table A4: Data sources …", so
+    `by_caption("Table A4")` anchored on the SENTENCE; the real caption
+    then ruled out the table below it, and the table above — Table A3's,
+    with no caption between it and the sentence — came back with no
+    error (2026-12-11). The same `startswith` lets "Table 1" open
+    "Table 10: …". So among the paragraphs that open with the string,
+    the one in caption FORM with the same label and number wins
+    (:func:`_opens_as_caption`), and the bare prefix decides only when
+    no paragraph has that form.
     """
     heads = [m for m in PARA_RE.finditer(xml)
              if visible_text(m.group(0)).strip().startswith(caption)]
     if heads:
-        return heads[0]
+        formed = [m for m in heads
+                  if _opens_as_caption(visible_text(m.group(0)).strip(),
+                                       caption)]
+        return (formed or heads)[0]
     return next((m for m in PARA_RE.finditer(xml)
                  if caption in visible_text(m.group(0))), None)
+
+
+#: What the CALLER asked for, read as label + number: the separator is
+#: optional here, because "Table A4" is how a script names a caption
+#: and `caption_re` requires one. The number pattern is `caption_re`'s.
+_ASKED_RE = re.compile(r"^\s*(\S+)\s+([\w.-]+?)\s*(?:[.:](?:\s|$)|$)")
+
+
+def _opens_as_caption(text: str, caption: str) -> bool:
+    """Is `text` a caption — and the caption `caption` names?
+
+    Both halves matter. Caption form alone keeps "Table 10: …" for a
+    lookup of "Table 1"; the label and number alone would accept the
+    prose "Table A4 lists …". A `caption` that does not read as label +
+    number (a custom label `caption_re` does not know) asks only for
+    the form.
+    """
+    hit = caption_re().match(text)
+    if hit is None:
+        return False
+    asked = _ASKED_RE.match(caption)
+    return asked is None or (hit.group(1), hit.group(2)) == asked.groups()
 
 
 @overload

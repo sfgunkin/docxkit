@@ -5085,6 +5085,29 @@ def test_a_MARKER_that_left_its_link_is_a_finding(inner, name, how):
     assert how in message and "(¶6)" in message, message
 
 
+_LEAD = "Older workers meet a long list of obstacles first, as in "
+
+
+@pytest.mark.parametrize("between", [True, False], ids=["between", "inside"])
+def test_a_marker_BETWEEN_paragraphs_is_read_where_the_reader_lands(between):
+    """AFI r8, 2026-12-11: `cite_gmyrek_2025` stood at body level before a
+    paragraph whose citation came 407 characters in, and the audit
+    passed; after Compare moved the same bookmark inside the paragraph's
+    start it reported MARKER OFF LINK. Word lands the reader on the next
+    paragraph's start either way, so the finding is the same."""
+    marker = bookmark("cite_gmyrek_2025", 60, "")
+    body = (R(_LEAD) + _linked("ref_gmyrek_2025", "Gmyrek et al. (2025)")
+            + R("."))
+    paras = ((P(R("Heading")), marker + P(body)) if between
+             else (P(R("Heading")), P(marker + body)))
+    parts = _cited(*paras, keys=("ref_gmyrek_2025",))
+
+    ((subject, message),) = _marker_findings(parts)
+
+    assert subject == "cite_gmyrek_2025"
+    assert f"sits {len(_LEAD)} characters before its link" in message
+
+
 @pytest.mark.parametrize("inner", [
     # exactly round its link
     R("see ")

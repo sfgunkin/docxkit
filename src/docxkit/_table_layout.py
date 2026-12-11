@@ -268,6 +268,34 @@ _ARIAL = _widths({
 # and the label column went short by the same. Do not reintroduce a
 # special case here without a `pytest -m word` measurement behind it.
 _ARIAL_NARROW = {ch: round(w * 0.820) for ch, w in _ARIAL.items()}
+
+# The BOLD faces, read from the installed TTFs' advance widths (the
+# regular TTFs agree with the two tables above to within 2 units on
+# every character, which is what says the method is sound). One factor
+# for bold — x1.05 until 2026-12-11 — cannot describe them: a bold digit
+# is EXACTLY as wide as a regular one in all three (tabular figures),
+# while a bold lowercase letter averages 1.116 in Arial and runs to
+# 1.25. So "0.842" was bought 5% too much room and "bootstrap" in Arial
+# Narrow Bold 5% too little, and a header fitted to exactly its modelled
+# need broke mid-word in Word (LI7 SIR-2, Table A8, "bootstra"/"p").
+# Measured against Word with `pytest -m word`, as the regular ones are.
+_ARIAL_BOLD = _widths({
+    238: "'", 278: " ,./I\\ijl‘’", 280: "|", 333: "!()-:;[]`ft",
+    389: "*r{}", 474: '"', 500: "z“”", 556: "#$0123456789J_aceksvxy–",
+    584: "+<=>^~−", 611: "?FLTZbdghnopqu", 667: "EPSVXY",
+    722: "&ABCDHKNRU", 778: "GOQw", 833: "M", 889: "%m", 944: "W",
+    975: "@", 1000: "—",
+})
+_TIMES_BOLD = _widths({
+    220: "|", 250: " ,.", 278: "'/\\il", 333: "!()-:;[]`fjt‘’", 389: "Is",
+    394: "{}", 444: "cerz", 500: "#$*0123456789?J_agovxy–“”", 520: "~",
+    555: '"', 556: "Sbdhknpqu", 570: "+<=>−", 581: "^", 611: "FP",
+    667: "BELTZ", 722: "ACDNRUVXYw", 778: "GHKOQ", 833: "&m", 930: "@",
+    944: "M", 1000: "%W—",
+})
+# Arial Narrow Bold is Arial Bold at 0.820, as the regular faces are:
+# their bold/regular ratios agree character for character.
+_ARIAL_NARROW_BOLD = {ch: round(w * 0.820) for ch, w in _ARIAL_BOLD.items()}
 # An aliased face borrows another font's SHAPES and corrects the total
 # with one number, so any single string can be a few percent out either
 # way; the scale zeroes the MEAN over a corpus of table cells, which is
@@ -283,6 +311,21 @@ _FONT_ALIASES: dict[str, tuple[dict[str, int], float]] = {
     "segoe ui": (_ARIAL, 0.98), "tahoma": (_ARIAL, 0.993),
     "verdana": (_ARIAL, 1.145),
 }
+#: A bold run in a face with real metrics reads its bold table.
+_BOLD_FACES: dict[str, tuple[dict[str, int], float]] = {
+    "times new roman": (_TIMES_BOLD, 1.0), "arial": (_ARIAL_BOLD, 1.0),
+    "helvetica": (_ARIAL_BOLD, 1.0),
+    "arial narrow": (_ARIAL_NARROW_BOLD, 1.0),
+}
+#: An ALIASED face's bold, as a multiple of its regular prediction: Word's
+#: own bold/regular ratio, averaged over the width model's table cells
+#: (2026-12-11, `word.ruler(bold=True)`), the same mean-zeroing the alias
+#: scales use. Segoe UI is not installed here and keeps the old 1.05.
+_BOLD_SCALE = {
+    "calibri": 1.017, "cambria": 1.073, "garamond": 1.064,
+    "georgia": 1.155, "tahoma": 1.148, "verdana": 1.116,
+}
+_BOLD_DEFAULT = 1.05
 
 
 #: What a run contributes to a line, in document order: text, a hard
@@ -325,11 +368,15 @@ def _cell_extents(tc_xml: str, fallback: tuple[str, int]
             sz_m = _SZ_RE.search(rpr)
             font = font_m.group(1) if font_m else fallback[0]
             sz = int(sz_m.group(1)) if sz_m else fallback[1]
-            table, scale = _FONT_ALIASES.get(
-                font.strip().lower(), (_TIMES, 1.0))
-            factor = scale * sz * 10.0 / 1000.0   # sz half-points -> dxa/em
+            key = font.strip().lower()
+            table, scale = _FONT_ALIASES.get(key, (_TIMES, 1.0))
             if _BOLD_RE.search(rpr):
-                factor *= 1.05
+                # a face this model does not know reads as Times, so its
+                # bold reads as Times Bold
+                table, scale = _BOLD_FACES.get(key) or (
+                    (table, scale * _BOLD_SCALE.get(key, _BOLD_DEFAULT))
+                    if key in _FONT_ALIASES else (_TIMES_BOLD, 1.0))
+            factor = scale * sz * 10.0 / 1000.0   # sz half-points -> dxa/em
             if _VERT_RE.search(rpr):
                 factor *= 0.65
             for tok in _RUN_TOKEN_RE.finditer(r.group(0)):
@@ -352,12 +399,17 @@ def _cell_extents(tc_xml: str, fallback: tuple[str, int]
         while chars and chars[-1][0] in " \t":
             chars.pop()
         line = cluster = 0.0
+        said = ""
         for ch, w in chars:
             if ch == "\n":            # a hard break closes the line
                 full = max(full, line)
+                if _is_value(said):
+                    hard = max(hard, line)
                 line = cluster = 0.0
+                said = ""
                 continue
             line += w
+            said += ch
             if ch in " \t":
                 cluster = 0.0
                 continue
@@ -371,12 +423,39 @@ def _cell_extents(tc_xml: str, fallback: tuple[str, int]
                 # licensed break, or the dangling-minus wrap returns.
                 cluster = 0.0
         full = max(full, line)
+        if _is_value(said):
+            hard = max(hard, line)
         if chars:
             # the driver is quoted back to a reader, so a break reads as
             # the space it renders as rather than fusing two words
             texts.append("".join(" " if ch == "\n" else ch
                                  for ch, _ in chars))
     return hard, full, " ".join(texts)
+
+
+#: One word of a VALUE: a number with its sign, point, brackets, stars,
+#: percent or comparison; a dash for a missing one; stars alone; "to".
+_VALUE_WORD_RE = re.compile(
+    r"[(\[]?[<>≤≥]?[−–+-]?\.?\d[\d.,]*%?[)\]]?\*{0,3}[,;]?"
+    r"|[−–—-]|\*{1,3}|to")
+
+
+def _is_value(line: str) -> bool:
+    """True when a line of a cell is ONE value that spaces happen to
+    separate: "0.445 to 0.810", "-0.36 (0.004)", "1 234".
+
+    `_cell_extents` breaks a line at its spaces, so such a cell's hard
+    need was its widest number, and the column had the most `room` of
+    any bar the labels: `_divide` shaved it first and the interval
+    wrapped on every row (LI7 SIR-2, Table A7: 207 rows, 2026-12-11).
+    To a reader it is one value, and nothing about it wraps gracefully —
+    a coefficient's stars on the next line no more than half an
+    interval. A number among the words, or two dashes would be a value.
+    """
+    words = line.split()
+    return (len(words) > 1
+            and any(ch.isdigit() for ch in line)
+            and all(_VALUE_WORD_RE.fullmatch(w) for w in words))
 
 
 def _bump(needs: list[int], cols: list[int], deficit: int) -> None:
@@ -416,7 +495,9 @@ class FitReport(NamedTuple):
     """What :func:`fit_columns` did.
 
     `cramped` means even the unbreakable minima exceed the table width —
-    widths were scaled down and mid-word wraps remain. Before reaching
+    widths were scaled down and mid-word wraps remain — or, with
+    ``pin_stub=True``, that the stub could not have its one-line width
+    and a row label will wrap. Before reaching
     for a smaller font or fewer columns, check the width itself: a
     table in a LANDSCAPE section fit to the portrait text width reads
     as cramped when it merely got a page's worth less room than it has
@@ -583,6 +664,10 @@ def fit_columns(xml: str, table: Table, *, total: int | None = None,
             f"table {table.index}: total={total} - a table width must be "
             f"positive, and a width in dxa is what Word divides")
 
+    spacers = sum(w for w, f in zip(grid, filled, strict=True) if not f)
+    if sum(need_f) > total - spacers:
+        # the headers' whole lines are the first thing to give up
+        need_f = _column_needs(body, grid, side, pad, header_full=False)[1]
     pinned = (_divide_pinned(grid, need_h, need_f, filled, total)
               if pin_stub else None)
     widths, cramped = pinned or _divide(grid, need_h, need_f, filled, total)
@@ -618,12 +703,23 @@ def _side_margins(body: str) -> int:
     return one("left", "start") + one("right", "end")
 
 
-def _column_needs(body: str, grid: list[int], side: int, pad: float
+def _column_needs(body: str, grid: list[int], side: int, pad: float, *,
+                  header_full: bool = True
                   ) -> tuple[list[int], list[int], list[str], list[bool]]:
     """Measure every column: (hard needs, full needs, drivers, filled).
 
     Needs are dxa including margins and `pad`; a column no single-span
     cell writes into is unfilled (a spacer) and needs nothing.
+
+    ``header_full=False`` holds a HEADER row's cells to their hard need
+    only, as a spanning cell always is, and on the same reasoning: a
+    header wraps for one line per table, a body label for one line per
+    row. :func:`fit_columns` asks for it only when the full lines do not
+    all fit. Until 2026-12-11 a single-column header kept its whole
+    line however tight the table was, and the shortfall landed on the
+    label column: LI7 SIR-2, Table A7 — "p, wild bootstrap" (1,461 dxa)
+    over values of 676 left the term column 600 short, and its labels
+    wrapped on ~100 rows. A one-row table has no header to give up.
     """
     n = len(grid)
     fonts = Counter(_ASCII_RE.findall(body) or _HANSI_RE.findall(body))
@@ -636,7 +732,10 @@ def _column_needs(body: str, grid: list[int], side: int, pad: float
     driver = [""] * n
     filled = [False] * n
     spans: list[tuple[int, int, float]] = []
-    for _tr, tc, c, k in _cell_walk(body, n):
+    rows = rows_of(body)
+    heads = set() if header_full or len(rows) < 2 else {
+        rows[i].start() for i in _header_rows([r.group(0) for r in rows])}
+    for tr, tc, c, k in _cell_walk(body, n):
         h, f, text = _cell_extents(tc.group(0), fallback)
         if not text:
             continue
@@ -644,7 +743,7 @@ def _column_needs(body: str, grid: list[int], side: int, pad: float
             filled[c] = True
             if h > hard[c]:
                 hard[c], driver[c] = h, text
-            full[c] = max(full[c], f)
+            full[c] = max(full[c], h if tr.start() in heads else f)
         else:
             spans.append((c, k, h))
 
@@ -713,9 +812,20 @@ def _divide_pinned(grid: list[int], need_h: list[int], need_f: list[int],
                    ) -> tuple[list[int], bool] | None:
     """`_divide`, but the STUB column gets exactly its one-line need.
 
-    Returns None when pinning would leave the value columns under their
-    unbreakable minima — there the stub cannot be satisfied at all and
-    the caller keeps the ordinary division.
+    When that need does not fit beside the value columns' unbreakable
+    minima, the stub still comes first: the value columns get exactly
+    those minima, the stub everything they leave, and the division is
+    reported CRAMPED — the pin was not honoured, and a row label will
+    wrap. That case fell through to the ordinary division until
+    2026-12-11, which shaves every column toward its hard need in
+    proportion to its room — and the stub, a country name long in full
+    and short in its longest word, has the most room of any: AFI r8's
+    Table A7 stub came back at 1,197 dxa against the 1,947 "Bosnia and
+    Herzegovina" needs, with ``cramped=False``, and three names wrapped.
+
+    Returns None only when the stub cannot have even its own hard need
+    beside theirs; the caller's ordinary division then scales everything
+    and says so.
 
     Why the stub goes first: a row label broken in two costs a line on
     EVERY data row, and a column heading broken in two costs one line
@@ -731,8 +841,15 @@ def _divide_pinned(grid: list[int], need_h: list[int], need_f: list[int],
     stub, rest = live[0], live[1:]
     avail = total - sum(grid[c] for c in range(len(grid)) if not filled[c])
     budget = avail - need_f[stub]
-    if budget < sum(need_h[c] for c in rest):
-        return None
+    floor = sum(need_h[c] for c in rest)
+    if budget < floor:
+        if avail - floor < need_h[stub]:
+            return None
+        widths = list(grid)
+        widths[stub] = avail - floor
+        for c in rest:
+            widths[c] = need_h[c]
+        return widths, True
     alloc = _water_fill(budget, [need_f[c] for c in rest])
     if alloc is None:
         # every value column's full need does not fit beside the pinned

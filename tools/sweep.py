@@ -342,7 +342,7 @@ def report(failures, skipped, anomalies, timings, results, *,
 #: The audits whose findings are recorded. Each returns (kind, subject)
 #: pairs; `subject` is what the finding is ABOUT — a bookmark, a
 #: citation — so the same finding at both versions is the same pair.
-AUDITS = ("citations", "crossrefs", "lint", "house", "view")
+AUDITS = ("citations", "crossrefs", "lint", "house", "view", "refstyle")
 
 
 def findings_of(blob: bytes) -> dict[str, list[list[str]]]:
@@ -381,6 +381,15 @@ def findings_of(blob: bytes) -> dict[str, list[list[str]]]:
         # record answers it; `--diff` says which files gained or lost it.
         "view": ([["HIDDEN MARKUP", hidden]]
                  if (hidden := hygiene.hidden_markup(dict(raw))) else []),
+        # The reference list: added 2026-12-11, when the list's ORDER key
+        # changed and the routine mode above could only say how many
+        # issues each document had. The subject is the entry's own text
+        # (the snippet), not the message: an `order` message names the
+        # neighbours the entry files between, and those move with the
+        # key being measured, so the same entry would read as one
+        # finding gone and another come.
+        "refstyle": sorted([i.code, i.snippet or i.message]
+                           for i in refstyle.audit(dict(raw)).issues),
     }
 
 

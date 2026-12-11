@@ -2153,7 +2153,66 @@ def replace_with_math(para_xml: str, old: str, omml: str, *,
     out = marked
     for m, replacement in reversed(edits):
         out = out[:m.start()] + replacement + out[m.end():]
-    return out
+    return _displayed_at_own_jc(out)
+
+
+#: A paragraph's ``w:jc`` as the ``m:jc`` an equation takes. "both" and
+#: "distribute" justify LINES of text; one equation has no line to
+#: stretch, so it sits where justified text starts.
+_MATH_JC = {"left": "left", "start": "left", "both": "left",
+            "distribute": "left", "right": "right", "end": "right",
+            "center": "center"}
+
+
+def _displayed_at_own_jc(para_xml: str) -> str:
+    """A paragraph the replacement left MATHS-ONLY, set where its text sat.
+
+    A paragraph holding nothing but an ``m:oMath`` is a DISPLAY equation
+    to Word, laid out at the document's ``m:defJc`` and not at the
+    paragraph's ``w:jc``. Month_of_birth R47 (2026-12-08) replaced 19
+    right-aligned table heads ("p", "N", "h") whole, and every one moved
+    off its column's edge to the centre — Table A5's p head drawn at x
+    420-426 where the text it replaced ended at 457 — with nothing to
+    report it. So the paragraph is wrapped in display mode at the
+    justification its own ``w:jc`` states, which is where the text was.
+
+    A paragraph that states no ``w:jc`` is left alone: its alignment
+    comes from a style this function cannot see, and a whole body
+    paragraph turned into an equation is the house display case, which
+    ``m:defJc`` already centres. The ``w:jc`` inside a tracked formatting
+    change is the OLD alignment and is not read.
+
+    The wrap is :func:`equations.display`'s, written here because
+    `equations` sits above this module: the runs outside the maths (none
+    with text — that was just checked, so none of display's refusals
+    applies) are dropped, since Word demotes a display with any run
+    beside it, and the ``m:oMath`` goes into an ``m:oMathPara`` at the
+    ``m:jc``. A test holds the two byte-equal.
+    """
+    maths = list(_ONE_OMATH_RE.finditer(para_xml))
+    if (len(maths) != 1 or re.search(r"<m:oMathPara(?=[\s/>])", para_xml)
+            or visible_text(_ONE_OMATH_RE.sub("", para_xml)).strip()):
+        return para_xml
+    own = own_properties(para_xml, "pPr")
+    ppr = re.sub(r"<w:pPrChange\b.*?</w:pPrChange>", "",
+                 own[2] if own is not None else "", flags=re.DOTALL)
+    jc = re.search(r'<w:jc\b[^>]*\bw:val="(\w+)"', ppr)
+    math_jc = _MATH_JC.get(jc.group(1)) if jc is not None else None
+    if math_jc is None:
+        return para_xml
+    math = maths[0]
+    out, at = [], 0
+    for r in RUN_RE.finditer(para_xml):
+        if r.end() <= math.start() or r.start() >= math.end():
+            out.append(para_xml[at:r.start()])
+            at = r.end()
+    out.append(para_xml[at:])
+    stripped = "".join(out)
+    remade = _ONE_OMATH_RE.search(stripped)
+    assert remade is not None               # it was there a moment ago
+    return (stripped[:remade.start()] + "<m:oMathPara><m:oMathParaPr>"
+            f'<m:jc m:val="{math_jc}"/></m:oMathParaPr>{remade.group(0)}'
+            "</m:oMathPara>" + stripped[remade.end():])
 
 
 def _splice_math(run_xml: str, omml: str) -> str:

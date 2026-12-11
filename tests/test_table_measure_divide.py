@@ -85,9 +85,22 @@ def test_the_conversion_from_half_points_to_dxa_is_pinned_absolutely():
     assert full("M", sz=20) == pytest.approx(889 * 20 * 10 / 1000)
 
 
-def test_bold_costs_five_percent():
-    bold = full("Sample", extra="<w:b/>")
-    assert bold == pytest.approx(full("Sample") * 1.05)
+def test_bold_reads_the_BOLD_face_s_own_widths():
+    """Times Bold's advances, not regular x1.05 (2026-12-11): "Sample"
+    is 556+500+833+556+278+444 thousandths of an em in bold."""
+    bold = full("Sample", font="Times New Roman", extra="<w:b/>")
+    assert bold == pytest.approx(
+        (556 + 500 + 833 + 556 + 278 + 444) * 24 * 10 / 1000)
+
+
+@pytest.mark.parametrize(("font", "scale"), [("Georgia", 1.155),
+                                             ("Calibri", 1.017),
+                                             ("Segoe UI", 1.05)])
+def test_an_ALIASED_face_s_bold_is_its_measured_scale(font, scale):
+    """The aliases have no bold table: each takes Word's own bold/regular
+    ratio, and a face nobody measured keeps the old 1.05."""
+    bold = full("Sample", font=font, extra="<w:b/>")
+    assert bold == pytest.approx(full("Sample", font=font) * scale)
 
 
 @pytest.mark.parametrize("val", ["superscript", "subscript"])

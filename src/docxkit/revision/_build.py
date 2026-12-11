@@ -489,11 +489,11 @@ def build(paper: Paper, revised: str | Path, out: str | Path | None = None,
                  f"insertion with no matching deletion — its REFERENCE "
                  f"moved, and rejecting MEASURABLY empties it, so gate 5 "
                  f"will fail on it. Accepting is right.")
-        for note in (n for n in shaped if n not in emptied):
-            _say(f"footnote {note}: Compare emitted the whole note as an "
-                 f"insertion with no matching deletion — its REFERENCE "
-                 f"moved. Reject-all restores it here, so gate 5 is not "
-                 f"at risk from this one; nothing to do.")
+        # No line for a shaped note rejecting RESTORES: since 2026-12-11
+        # the shape is the WHOLE body inserted, which no XML reject gives
+        # back. The line that used to stand here ("nothing to do") was
+        # said of notes with one word added — Month_of_birth R48's false
+        # alarm — and of nothing else.
     for u in lost:
         _say(f"UNTRACKED {u}")
     if lost:

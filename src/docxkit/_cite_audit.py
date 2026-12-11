@@ -34,6 +34,7 @@ from ._cite_repair import (
 )
 from ._xml import (
     BOOKMARK_NAME_RE,
+    BOOKMARK_TAG_RE,
     DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
@@ -717,16 +718,29 @@ def _off_link_findings(parts: Parts,
     link's own paragraph is judged: one elsewhere is the misplaced-marker
     checks' question, and a link repeated in its paragraph cannot say
     which copy the marker belongs to.
+
+    A marker standing BETWEEN paragraphs is read at the start of the
+    next one, which is where Word lands a reader sent to it. It was not
+    read at all until 2026-12-11: AFI r8's `cite_gmyrek_2025` sat at body
+    level before a paragraph whose citation came 407 characters in, and
+    the audit passed — then reported it the moment Compare moved the
+    same bookmark inside the paragraph's start, where the reader lands
+    on exactly the same spot.
     """
     out: list[_Finding] = []
     for part in (DOCUMENT, *_NOTE_AT):
         xml = parts.get(part, b"").decode("utf-8")
+        prev = 0
         for i, pm in enumerate(PARA_RE.finditer(xml)):
             para = pm.group(0)
+            # the bookmark tags since the last paragraph: they open it
+            lead = "".join(m.group(0) for m in
+                           BOOKMARK_TAG_RE.finditer(xml, prev, pm.start()))
+            prev = pm.end()
             if not (links := internal_links(para)):
                 continue
             counts = Counter(anchor for anchor, _ in links)
-            marks, text = _marker_spans(para), visible_text(para)
+            marks, text = _marker_spans(lead + para), visible_text(para)
             for anchor, label in links:
                 name = _own_marker(anchor)
                 if name is None or name not in marks or counts[anchor] != 1:

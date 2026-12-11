@@ -370,6 +370,28 @@ def _note(c: _Candidate, part: str, label: str) -> str:
             f"({part})")
 
 
+def _top_id(parts: Parts, part: str, xml: str) -> int:
+    """The highest ``w:id`` in the whole PACKAGE, `part` read as `xml`.
+
+    Revision ids are unique across parts — the lint's rule 8, because
+    Word merges or drops revisions that share one — so a fresh id has
+    to clear every part, not the one being repaired. Taken over the one
+    part, a footnote replant on Month_of_birth R51 minted 144 while the
+    body already held ``w:ins w:id="144"``; the lint refused the build,
+    and every paper whose body ids run above its footnotes' would have
+    been refused the same way (2026-12-08). Every ``word/*.xml`` part is
+    read, bookmark and comment ids included: a fresh id only has to be
+    unused, and over-reaching costs nothing.
+    """
+    ids = [int(i) for i in _ID_RE.findall(xml)]
+    for name, data in parts.items():
+        if name != part and name.startswith("word/") and name.endswith(
+                ".xml"):
+            ids.extend(int(i) for i in _ID_RE.findall(
+                data.decode("utf-8", "replace")))
+    return max(ids, default=0)
+
+
 def replant_reinserted_bookmarks(parts: Parts, original: Parts) -> list[str]:
     """Set each bookmark of `original` that rejecting `parts` would lose,
     because Compare re-inserted the text it marks next to the deleted
@@ -391,7 +413,7 @@ def replant_reinserted_bookmarks(parts: Parts, original: Parts) -> list[str]:
             lost = (wanted & _names(xml)) - _names(rejected) - tried
             if not lost:
                 break
-            top = max((int(i) for i in _ID_RE.findall(xml)), default=0)
+            top = _top_id(parts, part, xml)
             fresh = iter(range(top + 1, top + 1_000_000))
             accepted = _revisions.accept(xml)
             # the exact route first: a neighbour is the fallback for a

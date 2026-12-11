@@ -111,16 +111,51 @@ def test_superscript_stars_cost_less_than_inline_stars():
     assert variant(frun("***", va="superscript")) < variant(frun("***"))
 
 
-def test_bold_costs_more_than_regular():
-    def variant(bold: bool) -> int:
-        d = doc(tbl(
-            [2000, 1000, 1000],
-            "<w:tr>" + cell(frun("Label word here"), w=2000)
-            + cell(frun("-0.250***", bold=bold), w=1000)
-            + cell(frun("0.047"), w=1000) + "</w:tr>"))
-        out, _ = fit_columns(d, read_all(d)[0])
-        return grid_of(out)[1]
-    assert variant(True) > variant(False)
+def _bold_column(text: str, bold: bool) -> int:
+    d = doc(tbl(
+        [2000, 1000, 1000],
+        "<w:tr>" + cell(frun("Label word here"), w=2000)
+        + cell(frun(text, bold=bold), w=1000)
+        + cell(frun("0.047"), w=1000) + "</w:tr>"))
+    out, _ = fit_columns(d, read_all(d)[0])
+    return grid_of(out)[1]
+
+
+def test_bold_LETTERS_cost_more_than_regular():
+    assert _bold_column("bootstrap", True) > _bold_column("bootstrap", False)
+
+
+def test_a_bold_NUMBER_costs_what_the_regular_one_does():
+    """Tabular figures: in Times, Arial and Arial Narrow a bold digit is
+    exactly as wide as a regular one, and so are the sign, the point and
+    the stars. The single x1.05 bold factor bought every bold coefficient
+    5% of room it never used (2026-12-11, read from the TTFs and held to
+    Word by `pytest -m word`)."""
+    assert _bold_column("-0.250***", True) == _bold_column("-0.250***", False)
+
+
+@pytest.mark.parametrize("font", ["Arial Narrow", "Arial",
+                                  "Times New Roman"])
+def test_a_bold_word_is_measured_from_the_BOLD_face(font):
+    """LI7 SIR-2, Table A8: "p, wild bootstrap" set as "p, wild" /
+    "bootstrap", fitted to exactly its modelled need, broke as
+    "bootstra" / "p" in Word. The bold face's own advances (Arial Narrow
+    Bold 3,777 thousandths of an em for "bootstrap" against 3,419
+    regular, x1.105) are what Word lays it out with; x1.05 was short."""
+    from docxkit._table_layout import (
+        _ARIAL_BOLD,
+        _ARIAL_NARROW_BOLD,
+        _TIMES_BOLD,
+        _cell_extents,
+    )
+    face = {"Arial Narrow": _ARIAL_NARROW_BOLD, "Arial": _ARIAL_BOLD,
+            "Times New Roman": _TIMES_BOLD}[font]
+    tc = (f'<w:tc><w:p><w:r><w:rPr><w:b/><w:rFonts w:ascii="{font}"/>'
+          '<w:sz w:val="20"/></w:rPr><w:t>bootstrap</w:t></w:r></w:p></w:tc>')
+
+    full = _cell_extents(tc, (font, 20))[1]
+
+    assert full == pytest.approx(sum(face[c] for c in "bootstrap") * 0.2)
 
 
 def test_span_header_grows_its_columns_when_they_are_too_narrow():
@@ -616,3 +651,109 @@ def test_a_table_fits_the_same_whatever_its_self_close_SPELLING(element):
     _, got = fit_columns(spaced, read_all(spaced)[0])
 
     assert [c.new for c in got.columns] == [c.new for c in want.columns]
+
+
+# --- the three LI7 / AFI fit entries (2026-12-11) ------------------------
+#
+# Totals are chosen from the fixtures' own needs so each test sits in the
+# regime it is about; `_needs` reads them, so a change to the width model
+# moves the totals with it rather than silently out of the regime.
+
+_LABEL = "Living without a partner, age 70–74"
+_HEADED = [["Term", "Estimate", "p, wild bootstrap", "p, cluster-robust"],
+           [_LABEL, "0.123", "&lt;0.001", "–"],
+           ["Age 75+", "-0.045", "0.004", "0.210"]]
+_CI = [["Term", "Estimate", "95% CI"],
+       [_LABEL, "0.123", "0.445 to 0.810"],
+       ["Age 75+", "-0.045", "−0.36 (0.004)"]]
+
+
+def _table_of(rows: list[list[str]]) -> str:
+    grid = [1000] * len(rows[0])
+    return doc(tbl(grid, *("<w:tr>" + "".join(cell(frun(t)) for t in r)
+                           + "</w:tr>" for r in rows)))
+
+
+def _needs(rows: list[list[str]], *, header_full: bool = True
+           ) -> tuple[list[int], list[int]]:
+    from docxkit._table_layout import _column_needs
+    body = _table_of(rows)
+    grid = [1000] * len(rows[0])
+    need_h, need_f, _, _ = _column_needs(body, grid, 216, 1.05,
+                                         header_full=header_full)
+    return need_h, need_f
+
+
+def test_a_long_column_HEADER_wraps_before_the_body_labels_do():
+    """LI7 SIR-2, Table A7: "p, wild bootstrap" (1,461 dxa) over values
+    of 676 kept its whole line, the shortfall landed on the term column
+    and its labels wrapped on ~100 rows. A header wraps once per table,
+    a label once per row — the spanning header's rule, for every one."""
+    want = sum(_needs(_HEADED)[1])
+    body_only = sum(_needs(_HEADED, header_full=False)[1])
+    total = (want + body_only) // 2      # the headers' lines do not fit
+    xml = _table_of(_HEADED)
+
+    out, rep = fit_columns(xml, read_all(xml)[0], total=total)
+
+    assert grid_of(out)[0] >= _needs(_HEADED)[1][0], "the label wraps"
+    assert not rep.cramped
+
+
+def test_a_long_column_header_KEEPS_its_line_when_there_is_room():
+    """The relaxation is a fallback, not a rule: with room for every
+    whole line, a header gets its own."""
+    _, need_f = _needs(_HEADED)
+    xml = _table_of(_HEADED)
+
+    out, _ = fit_columns(xml, read_all(xml)[0], total=sum(need_f) + 300)
+
+    assert all(w >= n for w, n in zip(grid_of(out), need_f, strict=True))
+
+
+def test_a_confidence_INTERVAL_keeps_its_line_when_the_table_is_shaved():
+    """LI7 SIR-2, Table A7: "0.445 to 0.810" measured as three words, so
+    its hard need was "0.445" and its column had the most room bar the
+    labels; it was shaved first and wrapped on all 207 rows. Two
+    numbers a space apart are one value to a reader."""
+    _, need_f = _needs(_CI)
+    xml = _table_of(_CI)
+
+    out, _ = fit_columns(xml, read_all(xml)[0], total=sum(need_f) - 300)
+
+    assert grid_of(out)[2] >= need_f[2]
+
+
+@pytest.mark.parametrize("text,one", [
+    ("0.445 to 0.810", True), ("−0.36 (0.004)", True),
+    ("-0.10 (0.72)", True), ("[0.12, 0.30]", True), ("1 234", True),
+    ("0.214 ***", True), ("&lt;0.001 (n.s.)", False),
+    ("Age 70 to 74", False), ("2.0", False), ("– –", False),
+    ("Total 12", False),
+])
+def test_a_cell_of_NUMBERS_is_one_unbreakable_value(text, one):
+    from docxkit._table_layout import _cell_extents
+    tc = f"<w:tc><w:p>{frun(text)}</w:p></w:tc>"
+
+    hard, full, _ = _cell_extents(tc, (FONT, 20))
+
+    assert (hard == full) is one or " " not in text
+
+
+def test_a_stub_that_cannot_have_its_line_takes_what_the_values_LEAVE():
+    """AFI r8, Table A7: with the stub's whole line past the page beside
+    the value columns' minima, the pin fell through to the ordinary
+    division, which shaved the stub hardest (it has the most room) and
+    said cramped=False: 1,197 dxa against 1,947, three names wrapped.
+    The stub now takes everything the values' minima leave, and the
+    report says a row label will wrap."""
+    need_h, need_f = _needs(_HEADED, header_full=False)
+    total = need_h[0] + sum(need_h[1:]) + (need_f[0] - need_h[0]) // 2
+    xml = _table_of(_HEADED)
+
+    out, rep = fit_columns(xml, read_all(xml)[0], total=total,
+                           pin_stub=True)
+
+    assert grid_of(out)[1:] == need_h[1:]
+    assert grid_of(out)[0] == total - sum(need_h[1:])
+    assert rep.cramped

@@ -71,8 +71,12 @@ _DIR = "revision"
 #: word for a batch that has been used, and under the forward-only rule
 #: a spent script naming an old generation is the record rather than a
 #: defect. AFI reported 134 selections with three worth reading, and
-#: about 130 of the rest were an archive of exactly this kind.
-_DOCTOR_SPENT = ("scripts/applied",)
+#: about 130 of the rest were an archive of exactly this kind. Both
+#: places, joined to `Paper.root`, which CONTAINS `revision/`: the
+#: layout every paper uses keeps them in `revision/scripts/applied`, and
+#: the root-level name alone skipped nothing on any of them
+#: (Month_of_birth 2026-12-09: 139 selections, 134 of them spent).
+_DOCTOR_SPENT = ("scripts/applied", f"{_DIR}/scripts/applied")
 
 
 #: How many rescue copies survive a promote, newest first. Five covers

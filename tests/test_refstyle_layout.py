@@ -339,6 +339,78 @@ def test_the_sort_key_files_a_single_author_entry_before_a_joint_one():
     assert not refile(parts).moved
 
 
+def test_a_shared_first_author_files_by_the_CO_AUTHOR_SURNAME():
+    """Weddings, 2026-12-09: "Aldashev, A., and A. Danzer." sat above
+    "Aldashev, A., and G. Aldashev." and refstyle called it clean,
+    because the whole-text tie-break compared the co-authors' INITIALS.
+    Author-date style files them by the second author's surname."""
+    danzer = "Aldashev, A., and A. Danzer. (2026). One. Journal."
+    aldashev = "Aldashev, A., and G. Aldashev. (2025). Two. Journal."
+    wrong = make_parts(reflist(entry(danzer, pid="00000001"),
+                               entry(aldashev, pid="00000002")))
+    right = make_parts(reflist(entry(aldashev, pid="00000001"),
+                               entry(danzer, pid="00000002")))
+    assert refile(wrong).moved
+    assert not refile(right).moved
+
+
+def test_an_INVERTED_co_author_files_by_surname_too():
+    """APA writes every author inverted — "Ellison, M." — so the
+    co-author's surname is a field of its own and the initials after it
+    are skipped. Brown before Zeller, whatever their initials say. The
+    whole-text key got this shape right by accident (the surname comes
+    first in the text); this guards it against the co-author term."""
+    zeller = "Scott, A., Zeller, A., and Brown, Q. (2020). One. Journal."
+    brown = "Scott, A., Brown, Z., and Zeller, A. (2021). Two. Journal."
+    parts = make_parts(reflist(entry(brown, pid="00000001"),
+                               entry(zeller, pid="00000002")))
+    assert not refile(parts).moved
+
+
+def test_a_co_author_inverted_WITHOUT_a_comma_files_by_surname():
+    """"Burgess, S., Propper, C., Rees H. and A. Shearer" (Tenure in
+    Europe): the initials FOLLOW the surname with no comma between, and
+    the third author filed as "h"."""
+    from docxkit.refstyle import _co_authors
+
+    assert _co_authors("Burgess, S., Propper, C., Rees H. and A. Shearer "
+                       "(2003). The class.") == (
+        "s", ("propper", "rees", "shearer"))
+
+
+def test_an_entry_with_its_year_at_the_END_gets_no_co_author_term():
+    """"Rodrik, Dani. The globalization paradox: ... 2011": the field
+    before the year is the title, and it filed the entry by "dani the
+    globalization paradox democracy" — 20 corpus findings, 2026-12-11.
+    The whole text decides instead, as before the co-author term."""
+    from docxkit.refstyle import _co_authors
+
+    assert _co_authors("Rodrik, Dani. The globalization paradox: democracy "
+                       "and the future of the world economy. WW Norton & "
+                       "Company, 2011.") == ("", ())
+
+
+def test_the_first_author_is_one_PERSON_before_any_co_author():
+    """"Smith, A., and B. Jones" and "Smith, J." are two people. The
+    person files first, so A. Smith's joint paper precedes J. Smith's
+    solo one even though a single author would otherwise lead."""
+    joint = "Smith, A., and B. Jones. (2020). One. Journal."
+    solo = "Smith, J. (2019). Two. Journal."
+    parts = make_parts(reflist(entry(joint, pid="00000001"),
+                               entry(solo, pid="00000002")))
+    assert not refile(parts).moved
+
+
+def test_same_authors_still_run_oldest_first():
+    """The co-author term must tie for the same author list, so the year
+    still decides — the ordering the whole-text tie-break gave."""
+    late = "Aldashev, A., and G. Aldashev. (2025). Two. Journal."
+    early = "Aldashev, A., and G. Aldashev. (2019). One. Journal."
+    parts = make_parts(reflist(entry(late, pid="00000001"),
+                               entry(early, pid="00000002")))
+    assert refile(parts).moved
+
+
 def test_diacritics_file_where_the_letter_files():
     parts = make_parts(reflist(entry("Mühlbach, N. (2021). A Paper. Journal.",
                                      pid="00000001"),

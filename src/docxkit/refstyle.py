@@ -1010,10 +1010,28 @@ def layout(parts: Parts, spec: Layout = HOUSE_LAYOUT, *,
     return report
 
 
-def _list_key(surname: str, text: str) -> tuple[str, str]:
-    """Where an entry files: its folded surname, then its own whole text.
+#: Where an entry files; see :func:`_list_key`.
+_ListKey = tuple[str, str, tuple[str, ...], str]
 
-    Both halves are load-bearing, and each is wrong alone.
+
+def _list_key(surname: str, text: str) -> _ListKey:
+    """Where an entry files: its folded surname, the first author's own
+    given names, the co-authors' SURNAMES, then its own whole text.
+
+    The co-authors are their own term because the whole text cannot
+    stand in for them. House style writes a co-author initials first —
+    "Aldashev, A., and A. Danzer." — so the text compared "a. danzer"
+    with "g. aldashev" and the co-author's INITIAL filed the entry;
+    author-date style (AER, Chicago, the `reference-format` skill) files
+    it by the second author's SURNAME, Aldashev and Aldashev before
+    Aldashev and Danzer. Weddings' list held them the wrong way round
+    and refstyle called it clean, and `refile` would have written that
+    order (2026-12-09). The first author's given names come before them:
+    "Smith, A., and B. Jones" and "Smith, J." are two people, and the
+    person files before the co-author. :func:`_co_authors` reads both.
+
+    The surname and the text are each load-bearing, and each is wrong
+    alone.
 
     The SURNAME decides first, folded by :func:`_fold` — diacritics
     flattened so Mühlbach files at Mu, punctuation dropped so "U.S.
@@ -1029,12 +1047,79 @@ def _list_key(surname: str, text: str) -> tuple[str, str]:
         Venkatapuram, S. (2011).  ...before...  Venkatapuram, S., and ...
 
     Same-author entries then run oldest first on their own, since the
-    year is the next thing that differs.
+    year is the next thing that differs. Both orderings survive the
+    co-author term: a single author has no co-authors, and an empty
+    tuple sorts before any other.
     """
     flat = unicodedata.normalize("NFKD", text.strip())
     whole = "".join(c for c in flat
                     if not unicodedata.combining(c)).casefold()
-    return _fold(surname), whole
+    given, co = _co_authors(text)
+    return _fold(surname), given, co, whole
+
+
+#: Where an entry's author field ends: its year, stopped by punctuation
+#: or closed by a bracket and a space ("(2016) Title"), as the
+#: reference grammar dates an entry.
+_AUTHORS_END_RE = re.compile(
+    rf"\(?\b({YEAR_PATTERN})\b(?:\)?\s*[.,]|\)\s)")
+
+
+def _is_initials(text: str) -> bool:
+    """True for initials as these lists write them — "A.", "J.-P.", or a
+    bare "J" when the year's terminator took the period. A field made
+    only of these is a name's given half, never a surname. Read by
+    `str.isupper`, so a Cyrillic initial counts as a Latin one does."""
+    letters = [t.rstrip(".") for t in re.split(r"[\s-]+", text.strip()) if t]
+    return bool(letters) and all(len(t) == 1 and t.isupper() for t in letters)
+#: The separators of an author field: a comma, "&", or the word "and".
+_AUTHOR_SEP_RE = re.compile(r",|&|\band\b")
+
+
+def _co_authors(text: str) -> tuple[str, tuple[str, ...]]:
+    """An entry's first-author given names and its co-authors' surnames,
+    both folded.
+
+    The author field is everything before the year. Its first segment
+    is the lead surname (already known) and its second the lead's given
+    names. Every later segment is a co-author in one of the two shapes
+    these lists use: initials first ("A. Danzer", house style), where
+    the surname is what follows the initials; or inverted ("Ellison,
+    M.", APA), where the surname is a segment of its own and the
+    initials after it are skipped, or follow it without a comma ("Rees
+    H."). A full given name written first ("Gani Aldashev") files by its
+    last word.
+
+    Nothing, when the field is not a list of names: an entry with its
+    year at the END ("Rodrik, Dani. The globalization paradox: ... 2011")
+    puts the title before the year, and its "given names" ran to
+    "dani the globalization paradox democracy" and filed it — 20
+    findings over the corpus (2026-12-11). Given names past three words
+    are that case; the whole text then decides, as it did before.
+    """
+    year = _AUTHORS_END_RE.search(text)
+    if year is None:
+        return "", ()
+    field = text[:year.start()].strip().rstrip(" .,")
+    parts = [p.strip() for p in _AUTHOR_SEP_RE.split(field)]
+    parts = [p for p in parts if p]
+    given = _fold(parts[1]) if len(parts) > 1 else ""
+    if len(given.split()) > 3:
+        return "", ()
+    co: list[str] = []
+    for part in parts[2:]:
+        if _is_initials(part):
+            continue
+        words = part.split()
+        lo, hi = 0, len(words)
+        while lo < hi - 1 and _is_initials(words[lo]):
+            lo += 1
+        while hi - 1 > lo and _is_initials(words[hi - 1]):
+            hi -= 1
+        name = (" ".join(words[lo:hi]) if lo or hi < len(words) else
+                words[-1] if len(words) > 1 else part)
+        co.append(_fold(name))
+    return given, tuple(co)
 
 
 def _order_findings(entries: list[Reference]) -> list[Issue]:
@@ -1151,7 +1236,7 @@ def _snippet_locator(text: str) -> str:
     return _snippet(text, m.start(), m.end()) if m else text[:60]
 
 
-def _misfiled(keys: list[tuple[str, str]]) -> list[int]:
+def _misfiled(keys: list[_ListKey]) -> list[int]:
     """Indices of the entries that have to MOVE, and no others.
 
     The smallest set, not everyone who is not where they will end up: an
@@ -1215,7 +1300,7 @@ def refile(parts: Parts, *,
                           "file under the name above them")
         return report
 
-    units: list[tuple[tuple[str, str], str]] = []
+    units: list[tuple[_ListKey, str]] = []
     at = matches[lo - 1].end() if lo else matches[lo].start()
     for r in entries:
         gap = doc[at:matches[r.index].start()]
@@ -1295,6 +1380,39 @@ _BARE_CITE_RE = re.compile(rf"({AUTHORS_PATTERN})\s+({YEAR_PATTERN})")
 #: `_compare_read.STRUCT_TAG_RE` takes, and for the same reason.
 _TBL_OPEN_RE = re.compile(r"<w:tbl\b[^>]*(?<!/)>")
 _TR_OPEN_RE = re.compile(r"<w:tr\b[^>]*(?<!/)>")
+
+
+def _table_spans(doc: str) -> list[tuple[int, int]]:
+    """The span of every table, a nested one inside its parent's."""
+    spans: list[tuple[int, int]] = []
+    for tbl in _TBL_OPEN_RE.finditer(doc):
+        try:
+            end = matching_close(doc, tbl.end(), "tbl")
+        except ValueError:          # a table that never closes: to the end
+            end = len(doc)
+        spans.append((tbl.start(), end))
+    return spans
+
+
+def _row_label(authors: str, surnames: frozenset[str],
+               common: frozenset[str]) -> bool:
+    """A table cell's "Cutoff 2015": a word and a year, not a citation.
+
+    One word, not a surname the list spells, not an acronym, and written
+    elsewhere in the paper as an ordinary lowercase word — "cutoff" in
+    the prose of a paper whose Table 3 labels its rows "Cutoff 2015"
+    (Month_of_birth R49, 2026-12-08: three `missing-ref` lines and exit
+    1). Measured over the corpus's 1,478 documents with tables: of 671
+    one-word bare cells naming no listed surname, not one cited a
+    person — "Cutoff", "Sample", "January-February", "EU-LS", "WHO".
+    The last three stay readable as citations: no lowercase twin, or an
+    acronym ("WHO" is an organisation, "who" a pronoun), so a study
+    table's "Kowalski 2021" is still cross-checked.
+    """
+    word = authors.strip()
+    return (" " not in word and not word.isupper()
+            and _fold(word) not in surnames
+            and word.lower() in common)
 
 
 def _header_rows(doc: str) -> list[tuple[int, int]]:
@@ -1646,8 +1764,14 @@ def audit(parts: Parts, style: Style = HOUSE, *,
                   for r, ks in zip(entries, answers_to, strict=True)]
     linked: list[tuple[int, str, str]] = []
 
+    # for `_row_label`: the names the list spells, and the words the
+    # paper writes in lowercase anywhere
+    folded = frozenset(_fold(s) for s in surnames)
+    common = frozenset(w for t in texts for w in re.findall(r"[\w-]+", t)
+                       if w.islower())
+
     def prose(text: str, where: str, xml: str, *,
-              in_header: bool = False) -> None:
+              in_header: bool = False, in_table: bool = False) -> None:
         cites = _trust_the_links(
             text, find_citations(text, surnames),
             _credit_links(xml, entry_anchors, where, linked))
@@ -1659,8 +1783,10 @@ def audit(parts: Parts, style: Style = HOUSE, *,
         # where `Base 1990` is a label and a reference is not cited
         # from one (backlog S4, HCW: two headers per paper, cleared
         # by a per-paper ignore list that then hides real misses).
+        # And in a body row, a row LABEL: see `_row_label`.
         if not cites and not in_header and (
-                m := _BARE_CITE_RE.fullmatch(text.strip())):
+                m := _BARE_CITE_RE.fullmatch(text.strip())) and not (
+                in_table and _row_label(m.group(1), folded, common)):
             cites = [Citation(authors=m.group(1), year=m.group(2),
                               start=0, end=len(text), narrative=False)]
         for found in cites:
@@ -1670,12 +1796,14 @@ def audit(parts: Parts, style: Style = HOUSE, *,
             key = key_for(filed_as.get(c.surname, c.surname), c.year)
             cited.setdefault(key, (where, text[c.start:c.end]))
 
+    tables = _table_spans(doc)
     for i, text in enumerate(texts):
         if head_idx is not None and head_idx <= i <= last_entry:
             continue              # the reference section is not prose
+        at = matches[i].start()
         prose(text, f"¶{i + 1}", matches[i].group(0),
-              in_header=any(a <= matches[i].start() < b
-                            for a, b in header_rows))
+              in_header=any(a <= at < b for a, b in header_rows),
+              in_table=any(a <= at < b for a, b in tables))
     for xml, text, where in _note_paragraphs(parts):
         prose(text, where, xml)
     _credit_unread(linked, entry_keys, cited)

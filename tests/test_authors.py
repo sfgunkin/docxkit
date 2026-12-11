@@ -347,6 +347,73 @@ def test_an_entry_with_NO_author_is_kept_by_what_it_says():
     assert parts["word/people.xml"].decode("utf-8").count("<w15:person") == 2
 
 
+# --- AFI r8, 2026-12-11: the Office user Compare ran as ---------------
+#
+# `tracked.build(author="Revision Agent")` credited all 1,151 changes to
+# that name, and people.xml still held a second person — the machine's
+# Office user, registered by Word's session. `read_authors` counts
+# changes, so `set_author(only=...)` built from it was handed the empty
+# set and renamed nothing.
+
+def _afi_shape() -> dict[str, bytes]:
+    p = make_parts(para(run("x "), ins("added")),
+                   comment_items=(comment(1, "why"),))
+    for name in ("word/document.xml", "word/comments.xml"):
+        p[name] = p[name].replace(b'w:author="Tester"',
+                                  b'w:author="Revision Agent"').replace(
+            b'w:author="Revision"', b'w:author="Revision Agent"')
+    p["word/people.xml"] = (PEOPLE_HEAD + person("Revision Agent", "u1")
+                            + person("Local Office User", "u1")
+                            + "</w15:people>").encode("utf-8")
+    return p
+
+
+def test_a_person_NOBODY_credits_is_dropped_from_the_registry():
+    from docxkit.authors import prune_people
+    p = _afi_shape()
+    assert set(read_authors(p)) == {"Revision Agent"}, "fixture drifted"
+
+    dropped = prune_people(p)
+
+    people = text(p, "word/people.xml")
+    assert dropped == ["Local Office User"]
+    assert "Local Office User" not in people
+    assert 'w15:author="Revision Agent"' in people
+
+
+def test_a_real_co_author_with_a_comment_keeps_their_entry():
+    """A person is dropped for crediting nothing, never for not being
+    the build's author: a co-author's comment carries their name."""
+    from docxkit.authors import prune_people
+    p = _afi_shape()
+    p["word/comments.xml"] = p["word/comments.xml"].replace(
+        b'w:author="Revision Agent"', b'w:author="Local Office User"')
+
+    assert prune_people(p) == []
+
+
+def test_the_BUILD_drops_the_session_user_among_its_repairs():
+    """Where the person comes from — Word's session — is where it goes.
+    `set_author(only=...)` keeps its promise to touch only the names it
+    is given; the build's repair is what clears the registry."""
+    import dataclasses
+
+    from docxkit import tracked
+    said: list[str] = []
+    round_ = tracked._Round(
+        parts=_afi_shape(), original={}, revised={},
+        report=tracked.BuildReport(), say=said.append, carry=(),
+        whitespace=True, classify=None, generic=None, tables="",
+        author="Revision Agent")
+    step = next(s for s in tracked.REPAIRS if s.name == "people registry")
+
+    tracked._repair(dataclasses.replace(round_), (step,))
+
+    assert text(round_.parts, "word/people.xml").count("<w15:person") == 1
+    assert any("Local Office User" in s for s in said)
+    assert not round_.report.repair_breaks
+
+
 # Argued rather than pinned, from the same run:
 #
 # * `m.group(1) == "w"`, which tells a revision's author attribute from

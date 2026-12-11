@@ -213,7 +213,8 @@ BLOCKING: tuple[tuple[str, str], ...] = (
 ADVISORY: tuple[str, ...] = (
     "suppressed", "dropped", "carried", "carried_from_baseline",
     "carried_properties", "shown_markup", "restored_glyphs",
-    "declined_glyphs", "returned_spaces",
+    "declined_glyphs", "display_lost", "accepted_extras",
+    "returned_spaces",
     "replanted_bookmarks", "hoisted_links", "deduped_comments",
     "uncommented", "repair_breaks", "phases",
 )
@@ -223,7 +224,7 @@ ADVISORY: tuple[str, ...] = (
 #: explains — rather than a note of a repair made. `phases` is timing,
 #: not a finding, and is left out.
 _WARNINGS = frozenset({"suppressed", "dropped", "declined_glyphs",
-                       "uncommented",
+                       "display_lost", "accepted_extras", "uncommented",
                        "repair_breaks"})
 
 
@@ -293,6 +294,14 @@ class BuildReport:
         #: clean copy. Refused with `accept_check`. See
         #: :func:`accepted_math`.
         self.accepted_math: list[str] = []
+        #: Display equations the accepted view no longer sets where the
+        #: clean copy does — Compare drops ``m:oMathPara``. Reported,
+        #: never refused. See :func:`display_lost`.
+        self.display_lost: list[str] = []
+        #: Bookmarks the ACCEPTED view keeps that the clean copy deleted;
+        #: never refused, because the reject side needs them. See
+        #: :func:`accepted_extras`.
+        self.accepted_extras: list[str] = []
         #: Headers and footers the ACCEPTED view prints differently from
         #: the clean copy, section by section and type by type. Refused
         #: with `accept_check`. See :func:`docxkit.hygiene.furniture_changes`.

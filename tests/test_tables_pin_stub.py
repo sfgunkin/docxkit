@@ -118,22 +118,25 @@ def test_a_stub_below_its_need_is_WIDENED_not_shaved():
     """The case proportional division gets backwards: no slack, and the
     stub is the column that must not wrap."""
     grid = [900] + [1400] * 6
-    rows = [["Country",
+    rows = [["Country", "Start", "End", "Mortality", "Change", "Gain",
+             "Points"],
+            ["Bosnia and Herzegovina", "2001", "2023", "0.018", "-17.8",
+             "2.0", "3.4"],
+            ["Albania", "2002", "2023", "0.011", "-21.1", "3.2", "5.3"],
+            ["Note",
              "Initial year of the series",
              "Final year of the series",
              "Mortality at age 60 in the initial year",
              "Percentage change in Mortality",
              "Years gained at age 60",
-             "Percentage Points gained"],
-            ["Bosnia and Herzegovina", "2001", "2023", "0.018", "-17.8",
-             "2.0", "3.4"],
-            ["Albania", "2002", "2023", "0.011", "-21.1", "3.2", "5.3"]]
+             "Percentage Points gained"]]
     xml = doc(tbl(grid, rows))
     plain, rep = fit_columns(xml, only(xml))
     pinned, _ = fit_columns(xml, only(xml), pin_stub=True)
 
-    # the headings alone want more than the page, so the plain division
-    # shaves every column — the stub with them, below its own need
+    # the BODY's lines want more than the page (a header's would give
+    # way first, since 2026-12-11), so the plain division shaves every
+    # column — the stub with them, below its own need
     assert sum(c.new for c in rep.columns) == sum(grid)
     assert widths(plain)[0] < widths(pinned)[0]
     # what the stub gained, the value columns gave, to the dxa

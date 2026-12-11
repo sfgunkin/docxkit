@@ -64,6 +64,7 @@ from ._tracked_gates import _paras as _paras
 from ._tracked_gates import _revision_gap as _revision_gap
 from ._tracked_gates import _root as _root
 from ._tracked_gates import _simulate as _simulate
+from ._tracked_gates import accepted_extras as accepted_extras
 from ._tracked_gates import accepted_losses as accepted_losses
 from ._tracked_gates import accepted_math as accepted_math
 from ._tracked_gates import accepted_view as accepted_view
@@ -72,6 +73,8 @@ from ._tracked_gates import bookmark_changes as bookmark_changes
 from ._tracked_gates import bookmark_names as bookmark_names
 from ._tracked_gates import cell_property_changes as cell_property_changes
 from ._tracked_gates import compare_collateral as compare_collateral
+from ._tracked_gates import display_lost as display_lost
+from ._tracked_gates import drop_kept_bookmarks as drop_kept_bookmarks
 from ._tracked_gates import final_paragraph_cause as final_paragraph_cause
 from ._tracked_gates import inserted_only_bookmarks as inserted_only_bookmarks
 from ._tracked_gates import package_counts as package_counts
@@ -109,7 +112,7 @@ from ._xml import (
     hoist_links_out_of_tracked,
     visible_text,
 )
-from .authors import initials_for
+from .authors import initials_for, prune_people
 from .comments import RevisionContext
 from .errors import DocumentLocked, PackageError, ScaffoldMissing
 from .lint import lint_parts
@@ -166,6 +169,7 @@ __all__ = [
     "ScaffoldMissing",
     "Unaccepted",
     "Untracked",
+    "accepted_extras",
     "accepted_losses",
     "accepted_math",
     "accepted_view",
@@ -176,6 +180,8 @@ __all__ = [
     "build",
     "cell_property_changes",
     "compare_collateral",
+    "display_lost",
+    "drop_kept_bookmarks",
     "final_paragraph_cause",
     "inserted_only_bookmarks",
     "package_counts",
@@ -1087,6 +1093,17 @@ def _step_comments(run: _Round) -> None:
                       report=run.report, say=run.say)
 
 
+def _step_people(run: _Round) -> None:
+    # Compare runs as the machine's Office user, and Word registers that
+    # user in people.xml even when every revision and comment is
+    # credited to `author` — AFI r8 (2026-12-11) shipped the local
+    # user's name that way. After the comment pass, which is the last
+    # step that can credit anyone.
+    for name in prune_people(run.parts):
+        run.say(f"  people.xml: dropped {name!r}, who is credited with "
+                f"no change or comment")
+
+
 def _step_hoist(run: _Round) -> None:
     # Compare can mark a paragraph composed from moved stretches as ONE
     # `w:moveTo` and leave a link of it as a direct child: on
@@ -1132,6 +1149,7 @@ REPAIRS: tuple[Repair, ...] = (
     Repair("replant bookmarks", _step_replant, "the words"),
     Repair("what Compare dropped", _step_dropped, "nothing"),
     Repair("comment revisions", _step_comments, "the words"),
+    Repair("people registry", _step_people, "the words"),
     Repair("hoist links", _step_hoist, "the words"),
 )
 
@@ -1465,8 +1483,20 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
         # leave a number nobody wrote — see `accepted_math`. Refused with
         # the other accept-side gate, because a wrong number in the
         # deliverable is not something to report and continue past.
-        report.accepted_math = accepted_math(run.revised,
-                                             accepted_view(run.parts))
+        accepted = accepted_view(run.parts)
+        report.accepted_math = accepted_math(run.revised, accepted)
+        # Not refused: no redline can hold display mode through the
+        # author's first save (see `display_lost`), so the build cannot
+        # fix it — it can only name each one for the repair after the
+        # verdict.
+        report.display_lost = display_lost(run.revised, accepted)
+        for note in report.display_lost:
+            say(f"  WARNING: {note}")
+        # Not refused either: a bookmark is not revisable, and the
+        # reject side needs what the accept side should not keep.
+        report.accepted_extras = accepted_extras(run.revised, accepted)
+        for note in report.accepted_extras:
+            say(f"  WARNING: {note}")
         if policy.accept_check:
             _refuse_accept_side(report, revised.name, math_only=True)
 

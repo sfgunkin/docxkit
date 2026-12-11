@@ -212,10 +212,15 @@ def test_a_SPENT_directory_can_be_declared_and_is_skipped(paper):
     assert doctor(load_paper(paper.root)) == []
 
 
-def test_scripts_applied_is_skipped_by_DEFAULT(paper):
+@pytest.mark.parametrize("spent", ["scripts/applied",
+                                   "revision/scripts/applied"])
+def test_scripts_applied_is_skipped_by_DEFAULT(paper, spent):
     """"applied" is already the protocol's word for a batch that has been
-    used, so a paper that follows the layout needs no configuration."""
-    _write(paper, "scripts/applied/r1_captions.py",
+    used, so a paper that follows the layout needs no configuration.
+    The layout keeps them under `revision/`, and the default named only
+    the root's: Month_of_birth's doctor counted 134 spent builders among
+    139 selections (2026-12-09)."""
+    _write(paper, f"{spent}/r1_captions.py",
            'P = "Report/afi_v11.docx"\n')
 
     assert doctor(paper) == []

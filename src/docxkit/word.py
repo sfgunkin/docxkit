@@ -33,9 +33,9 @@ import tempfile
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from lxml import etree
 
@@ -73,6 +73,7 @@ __all__ = [
     "DocxKitError",
     "FontMissing",
     "Location",
+    "Measure",
     "PackageError",
     "RevisionLocation",
     "WordTimeout",
@@ -747,11 +748,22 @@ def page_count(path: str | Path) -> int:
         return int(doc.ComputeStatistics(WD_STATISTIC_PAGES))
 
 
+class Measure(Protocol):
+    """What :func:`ruler` yields: widths in dxa, one per text."""
+
+    def __call__(self, font: str, texts: Sequence[str], *,  # pragma: no cover
+                 bold: bool = False) -> list[float]: ...    # a type, never run
+
+
 @contextlib.contextmanager
-def ruler(word: Any, *, size_pt: float = 10.0
-          ) -> Iterator[Callable[[str, Sequence[str]], list[float]]]:
+def ruler(word: Any, *, size_pt: float = 10.0) -> Iterator[Measure]:
     """Ask Word how wide it ACTUALLY lays text out. Yields
-    ``measure(font, texts) -> widths in dxa``.
+    ``measure(font, texts, *, bold=False) -> widths in dxa``.
+
+    ``bold=True`` measures the bold face — Word's own, which is what a
+    bold run is laid out in. The width model calibrated only the regular
+    faces until 2026-12-11, and its single bold factor was 5% short for
+    Arial Narrow Bold (BACKLOG, LI7 SIR-2).
 
     The column-width model in :mod:`docxkit.tables` approximates this;
     without a way to ask, an error in a metric table is invisible until a
@@ -793,7 +805,8 @@ def ruler(word: Any, *, size_pt: float = 10.0
         setup.PageWidth = 1584          # Word's maximum, in points
         setup.LeftMargin = setup.RightMargin = 18
 
-        def measure(font: str, texts: Sequence[str]) -> list[float]:
+        def measure(font: str, texts: Sequence[str], *,
+                    bold: bool = False) -> list[float]:
             if font not in installed:
                 raise FontMissing(
                     f"font {font!r} is not installed - Word would "
@@ -808,6 +821,7 @@ def ruler(word: Any, *, size_pt: float = 10.0
             doc.Content.Text = "\r".join(texts)
             doc.Content.Font.Name = font
             doc.Content.Font.Size = size_pt
+            doc.Content.Font.Bold = bold
             doc.Content.ParagraphFormat.LeftIndent = 0
             out: list[float] = []
             for i, text in enumerate(texts, start=1):

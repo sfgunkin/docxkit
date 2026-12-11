@@ -254,6 +254,28 @@ def test_a_gap_holding_a_bookmark_that_COVERS_text_is_left_alone():
     assert parts == before
 
 
+def test_a_fresh_id_clears_EVERY_part_not_only_the_one_repaired():
+    """Month_of_birth R51, 2026-12-08: a footnote replant minted 144 from
+    the footnotes' own maximum while the body held ``w:ins w:id="144"``,
+    and the lint refused the build. Revision ids are unique across the
+    package. Here the body is repaired and the NOTES hold the ids its
+    own maximum would mint next."""
+    notes = ('<w:footnotes xmlns:w="http://schemas.openxmlformats.org/'
+             'wordprocessingml/2006/main"><w:footnote w:id="1"><w:p>'
+             + "".join(f'<w:ins w:id="{i}" {REV}>' + run("x") + "</w:ins>"
+                       for i in range(13, 21))
+             + "</w:p></w:footnote></w:footnotes>")
+    parts = _redline(DELETED, INSERTED)
+    parts["word/footnotes.xml"] = notes.encode()
+
+    done = tracked.replant_reinserted_bookmarks(
+        parts, {DOC: ORIGINAL.encode()})
+
+    body = set(re.findall(r'<w:(?:ins|del) w:id="(\d+)"', parts[DOC].decode()))
+    assert done
+    assert not body & {str(i) for i in range(13, 21)}
+
+
 # --- the label carried AWAY from its deletion (Month_of_birth R27) --------
 # "(Imbens and Lemieux 2008; Lee and Lemieux 2010)" became "(Imbens and
 # Lemieux 2008)", and "(Lee and Lemieux 2010)" reappeared sentences later

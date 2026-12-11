@@ -21,6 +21,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Iterator
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import TypedDict
 
 from ._xml import (
@@ -40,7 +41,7 @@ from ._xml import (
 )
 from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
-from .find import heading_level
+from .find import TABLE_LABELS, caption_re, heading_level
 from .hygiene import furniture_pages, furniture_slots
 from .package import is_part_name
 from .styles import Cascade
@@ -825,13 +826,104 @@ def _media_labels(raw: Parts) -> dict[str, str]:
 
 
 def _caption(paras: list[str], i: int) -> str:
-    """The nearest paragraph with text to drawing paragraph `i`: below
-    first — where a figure's caption sits in every one of these
-    manuscripts — then above."""
+    """The caption of the figure drawing paragraph `i` belongs to.
+
+    The CAPTION, read off the document (:func:`_owners`) — not the
+    nearest text looking down. That rule rested on "a figure's caption
+    sits under it in every one of these manuscripts", which LI7 and HCW
+    contradict: their captions sit above, and on LI7's SIR-2 stage
+    (2026-12-11) 8 of 18 media labels named the NEXT figure — every
+    figure's last panel row, where the next caption fell inside the
+    two-paragraph window below. The same key pairs pictures across
+    versions, so a caption-above paper could mis-pair two panels.
+
+    A drawing no caption claims keeps the old reading: the nearest
+    paragraph with text, below first.
+    """
+    owner = _owners(tuple(paras)).get(i)
+    if owner is not None:
+        return owner
     texts = [printed_text(p).strip() for p in paras[max(0, i - 2):i + 3]]
     at = min(i, 2)
     near = [texts[at], *texts[at + 1:], *reversed(texts[:at])]
     return next((t for t in near if t), "")
+
+
+@lru_cache(maxsize=4)
+def _owners(paras: tuple[str, ...]) -> dict[int, str]:
+    """Drawing paragraph -> the caption of its figure, where one is clear.
+
+    A figure is a run of paragraphs with no text — its panel rows and
+    the blank lines between them — and its caption is the text paragraph
+    at one END of that run. Which end is the document's convention, and
+    the document states it: a run with a caption at one end only votes
+    for that side (the last figure of a captions-above paper ends at a
+    note or prose; the first of a captions-below paper starts after
+    prose). A run with a caption at BOTH ends is the ambiguous case the
+    vote settles.
+
+    A paper can give the vote nothing: every figure followed directly
+    by the next caption, and the last by a "Table 1." (LI4, le7 — the
+    pair oracle, 2026-12-11; reading down there, every figure took the
+    NEXT figure's caption and the last took the table's). Then the
+    convention is the one that leaves fewer FIGURE captions owning no
+    picture: read wrongly, "Figure 1" sits above the first figure and
+    owns nothing. A table caption owning no picture is what a table
+    caption does, so it is not counted. A tie still keeps the old
+    answer, below.
+
+    Cached because every drawing of a part asks, and the answer is the
+    part's; strings cache their hashes, so the key costs one pass.
+    """
+    texts = [printed_text(p).strip() for p in paras]
+    is_caption = caption_re()
+    blocks: list[tuple[int, int, bool, bool]] = []      # lo, hi, above, below
+    i = 0
+    while i < len(paras):
+        if texts[i] or not PICTURE_RE.search(paras[i]):
+            i += 1
+            continue
+        lo, hi = i, i
+        while lo > 0 and not texts[lo - 1]:
+            lo -= 1
+        while hi + 1 < len(paras) and not texts[hi + 1]:
+            hi += 1
+        above = lo > 0 and is_caption.match(texts[lo - 1]) is not None
+        below = (hi + 1 < len(paras)
+                 and is_caption.match(texts[hi + 1]) is not None)
+        blocks.append((lo, hi, above, below))
+        i = hi + 1
+    votes = Counter("above" if a else "below"
+                    for _, _, a, b in blocks if a != b)
+    if votes["above"] == votes["below"]:
+        votes = Counter({"above": _orphans(blocks, texts, above=False),
+                         "below": _orphans(blocks, texts, above=True)})
+    prefer_above = votes["above"] > votes["below"]
+    owners: dict[int, str] = {}
+    for lo, hi, above, below in blocks:
+        if not (above or below):
+            continue
+        at = lo - 1 if above and (prefer_above or not below) else hi + 1
+        for j in range(lo, hi + 1):
+            if PICTURE_RE.search(paras[j]):
+                owners[j] = texts[at]
+    return owners
+
+
+def _orphans(blocks: list[tuple[int, int, bool, bool]], texts: list[str],
+             *, above: bool) -> int:
+    """Figure captions at a picture run's end that own no picture when
+    every caption is read as sitting `above` its figure (else below).
+    A caption at an end only — the one on the other side — is what a
+    wrong reading strands; see :func:`_owners`."""
+    is_caption = caption_re()
+    at_end = {lo - 1 for lo, _, a, _ in blocks if a} | {
+        hi + 1 for _, hi, _, b in blocks if b}
+    owning = {(lo - 1 if above else hi + 1) for lo, hi, a, b in blocks
+              if (a if above else b)}
+    return sum(1 for j in at_end - owning
+               if (hit := is_caption.match(texts[j])) is not None
+               and hit.group(1) not in TABLE_LABELS)
 
 
 def _drawings(raw: Parts) -> Iterator[tuple[list[str], int, list[str]]]:
@@ -864,15 +956,28 @@ def drawn_media(raw: Parts) -> list[tuple[str, str]]:
     of it (Month_of_birth, 2026-11-19: an exhibit reorder left
     ``image4..13.png`` out of order, and the author's next save
     renumbered all ten). The key is what pairs a drawing across two
-    versions: its caption (the nearest text, :func:`_caption`), and its
-    place among the drawings of its paragraph, so two panels under one
-    caption stay two. A caption travels with its figure when the
-    exhibits are reordered and stays put when a picture is swapped,
-    which is the distinction POSITION cannot make (review, 2026-11-19).
+    versions: its caption (:func:`_caption`), and its place among the
+    drawings under that caption, so two panels stay two. A caption
+    travels with its figure when the exhibits are reordered and stays
+    put when a picture is swapped, which is the distinction POSITION
+    cannot make (review, 2026-11-19).
+
+    The place is counted across the figure's ROWS, not within one
+    paragraph. While the caption was the nearest text, each row of a
+    multi-row figure usually found a different paragraph and the
+    in-paragraph count kept them apart; once every row finds the same
+    caption, counting within the paragraph gives row two the keys of
+    row one, and :func:`media_pairs` drops every key that is not
+    unique.
     """
-    return [(f"{_caption(paras, i)[:200]}\x00{k}", t)
-            for paras, i, hit in _drawings(raw)
-            for k, t in enumerate(hit)]
+    out: list[tuple[str, str]] = []
+    under: Counter[str] = Counter()
+    for paras, i, hit in _drawings(raw):
+        caption = _caption(paras, i)[:200]
+        for target in hit:
+            out.append((f"{caption}\x00{under[caption]}", target))
+            under[caption] += 1
+    return out
 
 
 def _media_of(raw: Parts) -> dict[str, Media]:

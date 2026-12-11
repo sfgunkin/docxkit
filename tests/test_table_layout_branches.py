@@ -309,9 +309,19 @@ def test_the_shave_is_PROPORTIONAL_to_the_room_each_column_has():
     assert widths[1] < widths[2], "the column with more room gives more"
 
 
+def test_a_stub_whose_line_cannot_fit_takes_ALL_the_values_leave():
+    """Its whole line past the page beside the values' minima: the
+    values get exactly those minima, the stub the rest, and the
+    division says cramped. It returned None until 2026-12-11, and the
+    ordinary division shaved the stub hardest (AFI r8, Table A7)."""
+    assert _divide_pinned([3000, 2000, 2000], [800, 900, 900],
+                          [2093, 1800, 1800], [True, True, True],
+                          3000) == ([1200, 900, 900], True)
+
+
 @pytest.mark.parametrize("label,need_h,need_f,filled,total", [
-    ("the value columns would fall under their hard minima",
-     [800, 900, 900], [2093, 1800, 1800], [True, True, True], 3000),
+    ("the stub's own hard minimum does not fit beside the values'",
+     [1300, 900, 900], [2093, 1800, 1800], [True, True, True], 3000),
     ("there is no value column to divide anything over",
      [800, 400], [2093, 900], [True, False], 5000),
 ])
@@ -320,7 +330,9 @@ def test_pinning_the_stub_is_REFUSED_rather_than_forced(label, need_h,
                                                         total):
     """None, and the caller keeps the ordinary division. Pinning a stub
     at the price of a value column's unbreakable minimum trades a wrap
-    on the labels for a wrap in the numbers."""
+    on the labels for a wrap in the numbers; where the stub cannot have
+    even its own minimum, the ordinary division scales every column and
+    says cramped itself."""
     grid = [3000, 2000, 2000][:len(need_h)]
 
     assert _divide_pinned(grid, need_h, need_f, filled, total) is None, label
