@@ -14,7 +14,7 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
-### ~~S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`~~ — FIXED 12.12, `c18d5e1`
+### ~~S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`~~ — NOT A DEFECT (measured) 12.12, `c18d5e1`
 
 <!-- status: not-a-defect -->
 
