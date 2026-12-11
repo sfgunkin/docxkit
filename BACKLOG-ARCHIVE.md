@@ -14,6 +14,612 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 `revision doctor`: the default skip `scripts/applied` misses the layout's `revision/scripts/applied`~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth folder cleanup, 2026-12-09. `docxkit revision doctor` reported "139 literal selection(s) not shown";
+`--literals` put 134 of them in `revision/scripts/applied/`, the spent builders the default is meant to retire.
+`_DOCTOR_SPENT = ("scripts/applied",)` is joined to `Paper.root`, which `_config` defines as the folder that CONTAINS
+`revision/`, so the default names `<root>/scripts/applied`. The layout every paper uses has `revision/scripts/applied`,
+and no paper on this machine is known to keep scripts at the root. The default therefore skips nothing, and the
+real signal (a live script naming an old generation) sits inside a count padded by the record. With
+`[doctor] skip = ["revision/scripts/applied"]` in paper.toml the count fell to 3, all in live scripts. Suggested:
+default to `revision/scripts/applied` (or resolve the default against the `revision/` folder); test with the standard
+`revision init` layout and one spent builder naming `old.docx`. Workaround in use: the paper.toml line above.
+
+Fixed: `_DOCTOR_SPENT` is now `("scripts/applied",
+"revision/scripts/applied")`. The default skips the spent builders
+wherever the layout keeps them, and `[doctor] skip` still replaces the
+whole list.
+
+Test: `test_scripts_applied_is_skipped_by_DEFAULT[revision/scripts/applied]`
+fails at HEAD, because the builder naming `afi_v11.docx` is reported.
+The root-level case stays as the other parameter.
+
+Workaround now deletable: `[doctor] skip = ["revision/scripts/applied"]`
+in Month_of_birth's paper.toml.
+
+### ~~S4 `refstyle`: a table row label "Cutoff 2015" is read as an author-year citation~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth R49, 2026-12-08. Table 3's row labels were capitalized ("cutoff 2015" -> "Cutoff 2015"). `docxkit
+refstyle` now reports "72 reference entries, 75 works cited in text" and three `missing-ref` lines ("Cutoff 2015",
+"Cutoff 2016", "Cutoff 2017", one per table cell whose whole text is that label), and exits 1. A capitalized word
+followed by a year, alone in a table cell, is not a citation. The labels "Cutoff 2008 (grades 8-10)" in Table A4 are
+not flagged, so the trigger is the bare label. Nothing else reported it: `citations` passes (it reads links), and a
+grep for "clean" in an audit log hid the exit code for three rounds. Suggested: skip table cells (or cells whose text
+is only "<Word> <year>") when collecting citations, or require the paper's citation form (parenthesis, "et al.",
+"and"). Workaround: read refstyle's `missing-ref` lines by hand.
+
+Fixed: in a table BODY row, the whole-cell fallback
+(`_BARE_CITE_RE.fullmatch`) no longer counts a ROW LABEL
+(`_row_label`): one word, not a surname the list spells, not an acronym,
+and written elsewhere in the paper as an ordinary lowercase word.
+
+Census of the corpus (1,478 documents with tables): of 671 one-word bare
+cells naming no listed surname, none cited a person. The cells were
+"Cutoff", "Sample", "January-February", "EU-LS" and "WHO".
+
+The rule keeps three cases readable as citations:
+- no lowercase twin ("Kowalski 2021", the study-table contract of
+  2026-08-24);
+- an acronym ("WHO 2023": "who" is a pronoun);
+- the multi-author form.
+
+Corpus, missing-ref HEAD vs this commit (169 documents with a bare
+cell): gone are "Cutoff 2015/2016/2017" and "Sample 2016/2023" (16
+documents each). Nothing new.
+
+Tests:
+- `test_a_ROW_LABEL_of_a_word_and_a_year_is_not_a_missing_citation`
+  fails with the rule off.
+- `test_a_body_cell_with_NO_lowercase_twin_is_still_a_citation`
+  (Kowalski, WHO, et al.) holds both ways.
+
+Workaround now deletable: reading Month_of_birth's `missing-ref` lines by
+hand.
+
+### ~~S4 `revision ship`: "Compare emitted the whole note as an insertion" fires on a footnote whose only revision is an insertion~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth R48, 2026-12-08. Ship printed "footnote 12: Compare emitted the whole note as an insertion with no
+matching deletion — its REFERENCE moved. Reject-all restores it here, so gate 5 is not at risk from this one; nothing
+to do." The note's one revision is the word " statistically" inserted mid-sentence ("The one statistically
+significant estimate,"): 1 `w:ins`, 0 `w:del`, and no footnote reference in the body sits inside a revision. The
+check seems to read "insertions without deletions" as "the whole note inserted". A false alarm the reader must chase
+down by hand; suggested: compare the inserted text with the note's whole text, or look for the reference inside a
+`w:ins`/`w:del`, before saying the reference moved.
+
+Fixed: `moved_footnotes` now does what its docstring promised: "Footnote
+ids whose WHOLE body Compare wrapped in `w:ins`". A note is a candidate
+only if all of these hold:
+- it carries an insertion;
+- it carries no deletion;
+- it had text in the baseline;
+- nothing visible is left once its insertions (and move-tos) are taken
+  out.
+
+A note that was only ADDED to, such as R48's " statistically", keeps its
+other words on reject. It is not the shape, and nothing about it is
+printed any more.
+
+No XML reject gives back a wholly inserted note, so the two "reject-all
+restores it" lines could no longer be reached and were removed:
+- `revision build`: "… nothing to do";
+- `cli _say_footnotes`: "(… not part of this mismatch)".
+
+Only the "MEASURABLY empties it" line remains.
+
+Tests:
+- `test_a_note_with_ONE_word_inserted_is_not_a_moved_anchor` (the R48
+  shape, three positions) fails at HEAD.
+- `test_a_note_inserted_in_SEVERAL_runs_is_still_the_whole_note`
+  (guard).
+- The three tests that pinned the benign line now pin its absence:
+  build, validate and the CLI.
+
+Workaround: none was in use. The line was read by hand and ignored.
+
+### ~~S3 `docxkit citations` does not read a back-link marker that sits BETWEEN paragraphs, so a marker hundreds of characters off its link passes~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Measured 2026-12-11 on AFI r8. `cite_gmyrek_2025`, the in-text marker for the entry's back-link,
+is an empty bookmark at body level between a heading and the paragraph whose first mention of
+Gmyrek et al. (2025) comes 407 characters in. `docxkit citations` on that file: ALL CHECKS PASSED.
+After Word's Compare moved the same empty bookmark inside the paragraph's start, the audit
+reported MARKER OFF LINK (407 characters before its link). The reader lands in the same place in
+both files; only the second is reported.
+
+Fix direction: attribute a body-level bookmark to the next paragraph (as Word does when it
+navigates to it) before measuring its distance from the link. Test: the same marker between
+paragraphs and inside the paragraph's start must give the same finding.
+
+Workaround in use: AFI rebuilt the marker round its link with `rewrap_marker` after the accept.
+
+Fixed: `_off_link_findings` now reads the bookmark tags standing between
+the previous paragraph and this one as opening this paragraph, at
+visible offset 0, which is where Word lands a reader sent to them. A
+marker between paragraphs and the same marker inside the paragraph's
+start give the same MARKER OFF LINK finding.
+
+Test: `test_a_marker_BETWEEN_paragraphs_is_read_where_the_reader_lands`
+([between] fails at HEAD; [inside] is the guard).
+
+Workaround: AFI's `rewrap_marker` after the accept is still the repair.
+The audit now names the marker before Compare moves it.
+
+### ~~S2 `tracked.build` replant draws fresh revision ids from ONE part's maximum: a footnote replant can reuse a body id~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth R51, 2026-12-08. The clean edit moved a citation, with its first-mention marker `Kunuz2025txt`, from a
+table note in the body into footnote 14. `_tracked_replant.replant_reinserted_bookmarks` repaired the marker in
+`word/footnotes.xml` ("the adjacent deletion ',' holds it in the rejected view"), taking fresh ids from
+`max(_ID_RE.findall(xml)) + 1` of THAT part. Footnotes' highest w:id was 143; the body already had `w:ins w:id="144"`.
+The package lint then refused the build: "duplicate revision w:id across parts: ['144']". The lint was right and the
+build was refused, so nothing reached the author. But a paper whose footnotes need a replant fails ship every time
+its body holds revision ids above the footnotes' maximum, the usual case. `~batch.building.docx` is kept before the
+replant, so it does not show the duplicate, which makes the refusal look unfounded. Suggested: take `top` over every
+text part in `parts` (or the package's revision ids), not the part being repaired. Workaround in use: the round was
+reshaped so that no footnote bookmark needs replanting.
+
+Fixed: `_top_id` takes the highest `w:id` over the part being repaired
+AND every other `word/*.xml` part. Fresh revision ids start above all of
+them, so a footnote replant can no longer reuse a body id.
+
+Test: `test_a_fresh_id_clears_EVERY_part_not_only_the_one_repaired`
+(the footnotes hold ins ids 13–20) fails at HEAD.
+
+### ~~S2 `revision build`/`ship`: Compare drops `m:oMathPara`, and no gate checks display mode~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth R47, 2026-12-08. The clean edit had 19 maths-only cells wrapped in `m:oMathPara` with
+`m:jc right` (see the entry above). `docxkit revision ship --keep-math` PASSED, but `build/batch.docx` holds no
+`m:oMathPara` at all: each cell is `w:del` "p" plus an `m:oMath` whose run sits in `w:ins`. In the redline the
+deleted run keeps the paragraph inline, so it reads right. After accept, the cell holds only the maths again, and
+Word centres it at `m:defJc`. The accept-all gate counts `m:oMath` (132 = 132) and tables, and never asks whether an
+equation the clean edit set in display mode is still in display mode, or at which justification. Suggested: an
+accept-all check that `m:oMathPara` (count, and `m:jc` per paragraph) equals the clean edit's, and a carry step
+like the U+2212 restore that wraps the accepted view's maths-only paragraphs back. Workaround in use: T5 applies
+`display(jc="right")` to the 19 cells, untracked, after the author's verdict.
+
+Fixed, as a gate that reports: `tracked.display_lost(revised, accepted)`
+names every equation the clean copy sets in display mode (an
+`m:oMathPara` at its `m:jc`, or a maths-only paragraph at the default)
+that the accepted view sets somewhere else or inline. `tracked.build`
+prints it as a WARNING and lists it under `report.display_lost`
+(advisory).
+
+Measured in Word, 2026-12-11:
+- Compare's own shape accepts to display at centerGroup.
+- An `m:oMathPara` with `m:jc right` written beside the `w:del` opens
+  inline and accepts to display right (Justification 4).
+- Word's SaveAs2 of that redline drops the `m:oMathPara`, and the next
+  accept is centerGroup again. Reject restores the original, alignment
+  kept.
+
+So no redline carries display mode through the author's first save. The
+build cannot fix it and does not refuse. The repair is still
+`equations.display(jc=…)` after the verdict, as Month_of_birth's T5
+step does; that step stays, and it is now named by the build.
+
+Tests: `test_a_display_equation_Compare_left_maths_ONLY_is_named`, and
+the same-place, became-inline and WARNING-never-refuses cases.
+
+### ~~S2 `edit.replace_with_math` over a paragraph's whole text makes a display equation that ignores `w:jc`~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Month_of_birth R47, 2026-12-08. Table heads "p", "N", "h" (19 cells, each paragraph `w:jc right`) replaced whole
+by `replace_with_math`. The result is a paragraph holding only `m:oMath`, which Word lays out as a DISPLAY equation
+at the document's `m:defJc` (here `centerGroup`), not at the paragraph's `w:jc`. Measured in the Word PDF: Table A5's
+p head drawn at x 420-426, where the text head it replaced ended at 457 (flush with its column); N 497-505 against
+535. Nothing reported it. `math --check` says "19 maths-only paragraph(s) inside tables not counted", which is a
+count, not a finding, and `compare` has no layer for an equation's justification. Suggested: when the replacement
+leaves the paragraph maths-only, wrap it with `display(jc=<the paragraph's w:jc>)`, or refuse and say so.
+Workaround in use: `equations.display(para, jc="right")` on each such cell after the replacement (it then rendered at
+the text heads' right edge, dx <= 0.3 pt).
+
+Fixed: `replace_with_math` now keeps the paragraph's alignment when it
+leaves a paragraph maths-only, not yet in display mode, with an
+explicit `w:jc`. It sets the equation in display mode at that alignment
+with `equations.display(jc=…)`:
+- left, start, both and distribute → left;
+- right and end → right;
+- center → center.
+
+The old value inside a `w:pPrChange` is ignored. A paragraph with no
+`w:jc`, or with text left beside the maths, is not touched.
+
+Tests: `test_a_cell_replaced_WHOLE_keeps_its_paragraph_s_alignment`
+(four parameters) fails at HEAD. Guards: no alignment, maths beside
+text, and the old alignment inside a formatting change.
+
+### ~~S2 `compare` MEDIA names a figure by the caption BELOW it; on LI7 (captions above) 8 of 18 labels name the NEXT figure~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+LI7 SIR-2 structural stage, 2026-12-11. 18 images replaced, mapped to their sources by pixel match (unique, MAD
+0.7–1.3 against ≥ 6.3 for the next best) and held against the paper's own listing
+(`revision/notes/SIR-R1-figure-labels.md`). `docxkit compare prev structural` labelled image1/2 (Figure 1) "Figure
+2", image3/4 (Figure 2) "Figure 3", image9/10 (Figure 4, bottom row) "Figure 5" and image13/14 (Figure 5, bottom
+row) "Figure 6"; the other ten are right. The wrong ones are the LAST panel row of a figure, where the next
+figure's caption falls inside the two-paragraph window below; a top row finds nothing below and looks up to its
+own caption. `exhibits()` on the same file reads the side correctly (Figure 1 caption_at 300, body_at 302). Cause:
+`_compare_read._caption` looks DOWN first, and its docstring says a
+figure's caption sits under it "in every one of these manuscripts", which LI7 (and HCW, per `exhibits.py`'s own
+docstring) contradict. The same key pairs picture paragraphs across versions (`_picture_key`), so a caption-above
+paper can also mis-pair two panels. Suggested: take the caption from `exhibits.exhibits()`, which reads the side
+off the document, and fall back to the nearest text only for a drawing no exhibit claims. Workaround in use: none
+needed for the gate (the layer reported every changed part); the labels were read as off by one.
+
+Fixed: `_caption` now asks `_owners` first. That reads which end of a
+figure's run of text-less paragraphs its caption sits at, by a vote of
+the figures with a caption at one end only.
+
+When no figure votes (every figure followed directly by the next
+caption, the last by a table's), the convention is the one that leaves
+fewer FIGURE captions owning no picture. LI4 and le7 had that shape, and
+the pair oracle caught them. A tie keeps the old answer, below. The
+place in a figure is counted across its rows, so two rows under one
+caption get two keys.
+
+Tests that fail at HEAD:
+- `test_a_captions_ABOVE_paper_names_each_row_by_ITS_OWN_figure`
+- `test_two_rows_under_ONE_caption_get_two_keys`
+- `test_a_paper_where_EVERY_figure_has_two_captions_reads_its_own[above]`
+
+Guards: captions-below, and the mirror of the above case.
+
+Pair oracle (150 version pairs, media bucket): 28 pairs change. Every
+change but one is a label correction ("Note: …" → "Figure n: …"). The
+pairing changed in one pair only, MDI_UZ 03182025 → _PM: at HEAD the
+old Figure 1 was paired with the new Figure 2's first panel. Now Figure
+1 pairs with Figure 1, and Figure 2's two panels read as added. Checked
+against the documents.
+
+### ~~S2 The bold factor (×1.05) under-measures Arial Narrow Bold: a header fitted to exactly its need breaks mid-word~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Same build, Table A8. The "p, wild bootstrap" header set as "p, wild" / "bootstrap": `fit_columns(margin=58)`
+gave the column exactly its modelled hard need, 870 dxa (inner 754 dxa = 37.7 pt, `pad` 1.05 included), and
+Word's render broke the word "bootstra" / "p". So Word needs > 37.7 pt where the model, before pad, said 35.9:
+real/modelled > 1.05 for this font, and the bold factor ate the whole `pad`. The font's advance widths
+(regular 3,419 vs bold 3,777 thousandths of an em for "bootstrap") put the ratio near 1.10 — to confirm with
+`word.ruler`, which per the docstring calibrates the regular tables but not bold. Suggested: a measured bold
+factor (or bold table) per metric family; `pytest -m word` to hold it. Workaround in use: the table was given
+slack elsewhere (shorter panel-D labels), and the render checked.
+
+Fixed: bold now has its own widths, replacing the single ×1.05.
+- Bold tables `_TIMES_BOLD`, `_ARIAL_BOLD` and `_ARIAL_NARROW_BOLD`,
+  read from the installed TTFs' advance widths. Their regular TTFs agree
+  with the existing regular tables to within 2 units on every
+  character.
+- For the aliased faces, a bold scale each: Word's own bold/regular
+  ratio over the width model's cells, measured with the new
+  `word.ruler(...)(font, texts, bold=True)`. Calibri 1.017, Cambria
+  1.073, Garamond 1.064, Georgia 1.155, Tahoma 1.148, Verdana 1.116.
+- A face the model does not know reads as Times, so its bold reads as
+  Times Bold.
+
+The single factor was wrong both ways: a bold digit is exactly as wide
+as a regular one in Times, Arial and Arial Narrow, and a bold lowercase
+letter averages 1.116 in Arial. "bootstrap" in Arial Narrow Bold is
+×1.105.
+
+Tests:
+- `test_a_bold_word_is_measured_from_the_BOLD_face` (3 faces) and
+  `test_a_bold_NUMBER_costs_what_the_regular_one_does` fail at HEAD.
+- `pytest -m word`: `test_every_BOLD_character_is_within_2_5_percent_of_word`
+  (3 faces) and `test_every_alias_BOLD_scale_zeroes_the_mean_error`.
+  All 12 Word tests pass, 83 s.
+
+### ~~S2 `fit_columns` sizes a column to its single-column HEADER's whole line; only a spanning header may wrap~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Same build. "p, wild bootstrap" (full 1,461 dxa) heads a column of "–" and "<0.001" (676); with "p,
+cluster-robust" and the CI that put the sum of full needs at 14,190 against 12,960, and the shaving landed on the
+label column: Term (full 2,835, "Living without a partner, age 70–74") got 2,229 and wrapped on ~100 rows.
+`_column_needs` already relaxes a SPANNING cell to its hard minimum, on the docstring's own reasoning ("a header
+wraps for one line per TABLE where a body label wraps for one line per ROW"); a single-column header cell is the
+same trade and is held to its full line. Suggested: cells in header rows (`w:tblHeader`, or the first row)
+constrain by hard need only, like spans. Test: a long single-column header over short values beside a long label
+column; the label must stay one line. Workaround in use: explicit `w:br` in the long headers (`HEADER_BREAKS` in
+`apply_sir2.py`), which the measure reads as a line end; with that, a 58-dxa side margin and shorter labels,
+A7 and A8 went from 10 pages each to 6 (the three were not measured apart).
+
+Fixed: when the columns' full lines do not all fit, `fit_columns`
+re-measures with `_column_needs(header_full=False)`. Header-row cells
+(`w:tblHeader` rows, else the first row of a table of two or more) then
+count by their hard need only, as spanning cells always have. So a
+header's whole line is the first thing to give up. With room for every
+line, a header keeps its own.
+
+Tests:
+- `test_a_long_column_HEADER_wraps_before_the_body_labels_do` fails with
+  this fix reverted alone; the label column was 2,637 against 2,907.
+- `test_a_long_column_header_KEEPS_its_line_when_there_is_room` (guard).
+- `test_a_stub_below_its_need_is_WIDENED_not_shaved` now builds its
+  squeeze from BODY text, since long headings no longer squeeze.
+
+Workaround now deletable: `HEADER_BREAKS` in LI7's `apply_sir2.py`.
+Render once to compare page counts with the explicit breaks.
+
+Fixed with the other three `fit_columns` entries of 2026-12-11.
+
+Corpus (250 documents, 1,597 tables, HEAD vs this commit, both scored
+with this commit's ruler):
+- Body cells that would wrap: 5,656 → 4,933.
+- Header cells that would wrap: 644 → 594.
+- Stubs below their one-line need: 557 → 481.
+- 404 tables changed. The worst single table gained 2 wrapping cells,
+  in tables already cramped.
+
+With `pin_stub=True`:
+- Body wraps: 4,969 → 4,543.
+- `cramped` is reported on 300 tables instead of 112. The extra 188 are
+  stubs that cannot have their line and used to report as fine.
+
+### ~~S2 `fit_columns` reads a VALUE with an inner space ("0.445 to 0.810", "−0.36 (0.004)") as prose, shaves it first, and it wraps on every row~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+LI7 SIR-2, 2026-12-11, `revision/scripts/apply_sir2.py`, Table A7 (207 rows, landscape, total 12,960, Arial
+Narrow 10 pt). `_cell_extents` splits on ordinary spaces, so "0.445 to 0.810" has hard = "0.445" and full = the
+whole interval; the CI column then has the most `room` of any column bar the labels and `_divide` takes the
+shortfall from it in proportion. Rendered: the 95% CI on two lines in all 207 rows (PDF p. 61 of the build), and
+in Table 2 every "−0.10 (0.72)" cell split in the EU-LS column. A confidence interval or a value with its p in
+brackets is one unbreakable value to a reader; nothing about it wraps gracefully. Suggested: treat a cell whose
+tokens are all numbers, "to", or a bracketed number as unbreakable (hard = full), or classify a column whose
+cells are mostly such values as a value column. Test: a CI column beside a label column under a total that
+forces shaving; the CI must keep its full width. Workaround in use: the paper joins such cells' inner spaces with
+U+00A0 before `table()` (`nobreak` in `apply_sir2.py`).
+
+Fixed: `_cell_extents` now treats a LINE as one value when its words
+are all value words and one of them is a number, so its hard need is
+the whole line. Value words are:
+- a number with sign, point, brackets, stars, percent or comparison;
+- a dash;
+- stars alone;
+- "to".
+
+Examples: "0.445 to 0.810", "−0.36 (0.004)", "[0.12, 0.30]", "1 234",
+"0.214 ***". "Age 70 to 74" and "Total 12" stay prose.
+
+Tests:
+- `test_a_confidence_INTERVAL_keeps_its_line_when_the_table_is_shaved`
+- `test_a_cell_of_NUMBERS_is_one_unbreakable_value` (11 cases)
+
+The interval test and all six positive cases fail with this fix
+reverted alone.
+
+Workaround now deletable: `nobreak` (U+00A0 joins) in LI7's
+`apply_sir2.py`.
+
+### ~~S2 `fit_columns(pin_stub=True)` pins the stub BELOW its one-line need and reports `cramped=False`~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+AFI r8, 2026-12-11, `revision/scripts/r8_s2_build.py`, Table A7 Panel A (9 columns, 19 rows, `total=9360`,
+Arial Narrow 10 pt in every run, `tcMar` 80 a side). The stub's longest entry, "Bosnia and Herzegovina",
+measures 89.3 pt = 1,787 dxa in `ARIALN.TTF` (PIL `getlength` at 10 pt), 1,947 with the margins.
+`fit_columns(xml, t, total=9360, pin_stub=True)` returned the stub at 1,197 with `cramped=False`, and Word
+wrapped three economy names (render, PDF p. 47). The value columns meanwhile took their headers' whole
+lines ("Self-employed (%)" 1,377, "Employment rate 55–64 (%)" 1,240), so the header entry below is the
+likely route by which the pin was eaten; the docstring promises the stub "exactly the width its longest
+entry needs on one line". Suggested: honor the pin before dividing, and set `cramped` whenever the pinned
+stub plus the other columns' hard needs exceed `total`. Test: a 9-column table whose headers' full lines sum
+past the total; the stub keeps its one-line width, or the report says cramped. Workaround in use: explicit
+widths from measured needs (`set_widths` in `r8_s2_build.py`).
+
+Fixed: when the stub's whole line does not fit beside the value
+columns' hard needs, `_divide_pinned` no longer hands the table to the
+ordinary division, which shaved the stub hardest because it has the most
+room. The value columns get exactly their minima, the stub gets the
+rest, and the report says `cramped=True`. It returns None (ordinary,
+scaled, cramped) only when even the stub's hard need does not fit.
+`FitReport.cramped` documents the extended meaning.
+
+Tests:
+- `test_a_stub_that_cannot_have_its_line_takes_what_the_values_LEAVE`
+  fails with this fix reverted alone (`cramped=False`).
+- `test_a_stub_whose_line_cannot_fit_takes_ALL_the_values_leave` is the
+  unit case.
+- The old refusal case moved to a stub whose own hard need cannot fit.
+
+With the header fix beside it, AFI's Table A7 shape (headers' full
+lines as the shortfall) no longer reaches this branch at all.
+
+Workaround now deletable: `set_widths` in AFI's `r8_s2_build.py`. Check
+by rendering once.
+
+### ~~S2 `tracked.build(author=…)` leaves a `people.xml` person under the machine's Office user, and `read_authors` cannot see it~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Measured 2026-12-11 on AFI r8 (`revision/scripts/r8_redline.py`, probe output
+`revision/build/r8_redline_probe.docx`). After `tracked.build(..., author="Revision
+Agent")` every revision and comment is already "Revision Agent" (`read_authors`:
+`{'Revision Agent': 1151}`), but `word/people.xml` holds TWO persons: "Revision Agent"
+and the Office user Word's comment session ran under, both with the same
+`presenceInfo` userId. The deliverable carries the local user's name, and no gate
+reports it.
+
+The r7 pattern `set_author(parts, AUTHOR, only={n for n in read_authors(parts) if n !=
+AUTHOR})` cannot catch it: `read_authors` counts revisions, comments and properties but
+not `people.xml` names, so `only` is the EMPTY set and nothing is rewritten
+(`AuthorReport(... people=2 ...)`, both persons still there). `set_author(parts, AUTHOR)`
+without `only` merges them (`people=1`), which is what prev.docx holds.
+
+Fix direction: `build` with `author=` should leave `people.xml` naming only that author
+(or `read_authors` should report people.xml names so `only=` can see them). Test: a
+built redline's people.xml names == {author}.
+
+Workaround in use: AFI r8 calls `set_author(parts, AUTHOR)` without `only=` and asserts
+people.xml names only the author.
+
+Fixed: a new public `authors.prune_people(parts)` drops each
+`w15:person` that no change or comment credits (`read_authors` cannot
+see them). `tracked.build` runs it as the "people registry" repair,
+after "comment revisions", and names each person it drops.
+
+`set_author` does not prune: its `only=` contract leaves distinct
+reviewers distinct, and pruning there broke
+`test_distinct_reviewers_are_left_distinct`.
+
+Tests:
+- `test_a_person_NOBODY_credits_is_dropped_from_the_registry` fails at
+  HEAD.
+- `test_the_BUILD_drops_the_session_user_among_its_repairs` fails at
+  HEAD.
+- `test_a_real_co_author_with_a_comment_keeps_their_entry` (guard).
+
+Workaround now deletable: AFI r8's `set_author` call without `only=`,
+and its people.xml assertion.
+
+### ~~S2 A redline's accept-all can carry bookmarks the clean build does not, and no gate compares the two bookmark sets~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Measured 2026-12-11 on AFI r8 (`revision/scripts/r8_redline.py`: `tracked.build(prev, clean, out, …,
+policy=PROTOCOL)`, clean = `build/r8_final.docx`). The round deleted seven reference entries. Three
+of their entry bookmarks (`ref_eurofound_2025`, `ref_neumark_2019`, `ref_noone_2018`) sat OUTSIDE
+the entry paragraph in the baseline (hoisted between paragraphs). Compare deleted the entries and
+left the three bookmarkStart/End pairs standing; accept-all (docxkit's XML accept, and Word's:
+`validate` reported `accept_paths_agree: True`) keeps them. The accepted file then holds 115
+bookmarks against the clean build's 112, three covering the NEXT entries (Erreygers 2009, Nagler
+2024), with no link to any of them; `docxkit citations` reports REF WITHOUT CITE x3 on the accepted
+file and ALL CHECKS PASSED on the clean build.
+
+Nothing caught it before the author accepted: `tracked.build`'s accept side checks LOST bookmarks
+(`accepted_losses` empty), not extra ones; `docxkit compare clean accepted --expect-clean` printed
+EXPECT-CLEAN OK (STRUCTURE none, INTEGRITY clean: balanced, nothing dangling); the paper's own
+census ran on the clean build.
+
+Fix direction: in `tracked.build`, compare the accepted view's bookmark NAMES with the clean
+build's both ways and report extras (or drop them, since accept-all must equal the clean build);
+and let `compare` report a bookmark present on one side only (by name, excluding `_GoBack`/`_Toc`/
+`_Ref`/`_Hlk`) in the STRUCTURE or INTEGRITY layer. Test: a baseline whose entry bookmark sits
+between paragraphs; the clean copy deletes the entry; the accepted redline must not keep it.
+
+Workaround in use: AFI `revision/scripts/r8_accept_anchor_fix.py` removed the three after the
+accept, before the baseline.
+
+Fixed in `tracked.build`, as a report plus a named repair, not a
+refusal. A bookmark is not revisable: the REJECT side needs the deleted
+entries' bookmarks, so no redline can leave them out of the accept.
+- `accepted_extras(revised, accepted)` names each bookmark the accepted
+  view keeps that the clean copy deleted (Word's `_`-names excluded).
+  The build prints it as a WARNING (advisory, `report.accepted_extras`).
+- `tracked.drop_kept_bookmarks(parts, clean)` is the repair after the
+  verdict. It deletes them from the accepted file in place and leaves
+  any name a link or field still points at.
+
+Tests (AFI's hoisted shape):
+- `test_a_bookmark_the_ACCEPT_keeps_and_the_clean_copy_deleted_is_named`
+- `test_the_repair_after_the_verdict_drops_them_and_NOTHING_else`
+- `test_a_kept_bookmark_something_still_LINKS_to_is_left`
+- `test_accepted_extras_is_a_WARNING_the_build_never_refuses`
+
+Writer oracle `kept_bookmarks` (300 documents, each its own clean copy):
+nothing dropped.
+
+`compare` is not changed. Its edited side routinely lacks bookmarks Word
+stripped, so a one-sided bookmark layer under `--expect-clean` would
+fail ordinary ingests. The narrower question (a name only the EDITED
+side has) opens as its own S4.
+
+Workaround now replaceable: AFI's `r8_accept_anchor_fix.py` becomes
+`tracked.drop_kept_bookmarks(accepted, clean)`.
+
+### ~~S1 — refstyle orders same-first-author entries by the co-author's INITIAL, not surname~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+Found 2026-12-09 on the Weddings paper's audit (a language reviewer caught
+it; `docxkit refstyle` said "clean"). The list holds
+
+    Aldashev, A., and A. Danzer. (2026). …
+    Aldashev, A., and G. Aldashev. (2025). …
+
+in that order, and refstyle passes it. `_list_key` sorts by the folded
+first surname, then by the WHOLE entry text, so the tie is settled at
+"a. danzer" vs "g. aldashev": the co-author's first INITIAL decides.
+Author-date style (AER/Chicago, the house `reference-format` skill) files
+two-author works with the same first author by the SECOND author's
+surname: Aldashev and Aldashev before Aldashev and Danzer. `--fix` would
+write the same wrong order, so this is the silent-wrong-answer class,
+not only a missed audit finding.
+
+Fix direction: after the first surname, key on the sequence of co-author
+SURNAMES (then year), keeping the existing tie-breaks that the docstring
+defends (single author before multi-author, same author oldest first).
+Test: the pair above, plus "Scott, A. (2024)" before "Scott, A., Ellison,
+M., and …" still holding.
+
+Fixed: `_list_key` is now (folded surname, the first author's given
+names, the co-authors' SURNAMES, whole text). `_co_authors` reads the
+author field before the year in both shapes, initials first ("A.
+Danzer") and inverted ("Ellison, M.", or "Rees H." with no comma). When
+the field is not a list of names (an entry with its year at the END,
+"Rodrik, Dani. The globalization paradox: ... 2011"), the co-author term
+is empty and the whole text decides, as before. `refile` uses the same
+key, so the report and the repair agree.
+
+Tests: `test_a_shared_first_author_files_by_the_CO_AUTHOR_SURNAME` fails
+at HEAD. Guards: inverted co-authors, the first author as one person,
+same authors oldest first, "Rees H.", and the year-at-the-end case.
+
+Corpus (744 documents with any `order` finding, HEAD vs this commit):
+220 new findings and 94 gone. Reviewed by hand:
+- New: the Lokshin, De Jong Gierveld, Lehmann, Burgess, Brown and Foster
+  lists are all filed by co-author initial or by the word "and".
+- Gone: Doepke, Ravallion (MWP) and Lehmann (2000) were flagged at HEAD
+  only because "and f." sorted before "sorrenti".
+
+The writer oracle's new `refile` probe moves exactly those entries
+(80 of 565 answers).
+
+### ~~S1 `tables.by_caption("Table A4")` returns Table A3's table when a prose sentence OPENS with "Table A4"~~ — FIXED 12.12, `05e916f`
+
+<!-- status: fixed -->
+
+LI7, 2026-12-11, `revision/working.docx` (TRUTH 1fd470d1). Appendix 5 opens "Table A4 lists the data sources
+used in this paper." and the caption follows: "Table A4: Data sources used in the construction and validation of
+the index." `by_caption(doc, "Table A4")` → index 12, rows `['Shift', 'Spearman ρ, 2023']` — Table A3's table, no
+error. `by_caption(doc, "Table A4:")` → index 13, `['Variable', 'Source']`, correct. Cause: `_caption_para` takes
+the first paragraph whose text STARTS WITH the string, and the lead sentence does; `_beside` then rules out the
+table below (the real caption stands between) and returns the one above, which no caption separates from the
+lead sentence. The docstring names exactly this silent half ("let the shadowing prose sit beside an uncaptioned
+table") but only for prose that ENDS a sentence with the label; a sentence that opens with it passes the
+`startswith` filter. A caller rebuilding Table A4 with the short form (as this paper's own `apply_r2b.py` does)
+would have overwritten Table A3. Suggested: among paragraphs that start with the string, prefer one matching
+`find.caption_re` (label, number, then ":" or "." or end), or take the caption from `exhibits.exhibits()`; fall
+back to `startswith` only when no caption-form paragraph exists. Test: a lead sentence "Table A4 lists …" above
+"Table A4: …" + table, with an uncaptioned-side table above the lead. Workaround in use: the full caption
+"Table A4:".
+
+Fixed: among the paragraphs whose text starts with the asked caption,
+`_caption_para` now prefers one in CAPTION FORM whose label and number
+are the ones asked for (`_opens_as_caption`). It falls back to the old
+first-hit only when no paragraph has that form. A sentence opening "Table
+A4 reports …" and a "Table 10." caption no longer stand in for "Table
+A4"/"Table 1".
+
+Tests: `test_a_sentence_OPENING_with_the_short_caption_is_not_the_caption`
+and `test_a_short_caption_is_not_the_caption_it_PREFIXES` both fail at
+HEAD.
+
+Workaround now deletable: LI7's full "Table A4:" caption string in its
+`by_caption` calls.
+
 ### ~~S4 no tracked block insertion in `layer.Layer`: a round that adds a table reaches into `_mark`/`_find`/`_put`~~ — FIXED 08.12, `804d167`
 
 <!-- status: fixed -->
