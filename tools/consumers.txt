@@ -46,6 +46,7 @@ docxkit	write_docx
 docxkit._cite_grammar	masked_visible_text
 docxkit._cite_grammar	reference_head
 docxkit._cite_grammar	visible_text
+docxkit._cite_grammar	wrap_visible_span
 docxkit._cite_repair	field_spans
 docxkit._cite_repair	next_bookmark_id
 docxkit._cite_repair	wrap_link_in_bookmark
@@ -70,6 +71,7 @@ docxkit._xml	editable_text
 docxkit._xml	field_spans
 docxkit._xml	internal_links
 docxkit._xml	live_properties
+docxkit._xml	normalize_glyphs
 docxkit._xml	own_properties
 docxkit._xml	run_open_before
 docxkit._xml	set_para_property
@@ -95,6 +97,7 @@ docxkit.citations	IGNORED_LEADS
 docxkit.citations	audit_links
 docxkit.citations	balanced_span
 docxkit.citations	delete_bookmark
+docxkit.citations	key_for
 docxkit.citations	link_all
 docxkit.citations	link_in_para
 docxkit.citations	link_rest
@@ -116,6 +119,7 @@ docxkit.comments	add_at
 docxkit.comments	annotate
 docxkit.comments	match
 docxkit.comments	reclassify
+docxkit.comments	remove
 docxkit.compare	compare
 docxkit.console	utf8_console
 docxkit.console	utf8_stdout
@@ -155,6 +159,7 @@ docxkit.errors	AnchorError
 docxkit.errors	DocxKitError
 docxkit.errors	PackageError
 docxkit.exhibits	exhibits
+docxkit.figures	embed_image
 docxkit.find	P_RE
 docxkit.find	body_elements
 docxkit.find	edit_para
@@ -208,6 +213,7 @@ docxkit.revisions	counts
 docxkit.revisions	reject
 docxkit.revisions	text
 docxkit.save	edit_in_place
+docxkit.sections	audit
 docxkit.tables	Table
 docxkit.tables	_RUN_RE
 docxkit.tables	_SPAN_RE
@@ -217,17 +223,22 @@ docxkit.tables	_table_spans
 docxkit.tables	booktabs
 docxkit.tables	bottom_border
 docxkit.tables	by_caption
+docxkit.tables	clone_row
 docxkit.tables	fit_columns
 docxkit.tables	house
 docxkit.tables	read_all
 docxkit.tables	set_cell
 docxkit.tables	set_result
+docxkit.tables	set_row
 docxkit.tables	superscript_stars
+docxkit.tables	tables_after
 docxkit.testing	DOCUMENT
 docxkit.testing	FOOTNOTES
 docxkit.testing	latest_version
 docxkit.testing	load_xml
 docxkit.testing	read_bytes
+docxkit.tracked	PROBE
+docxkit.tracked	PROTOCOL
 docxkit.tracked	_accept
 docxkit.tracked	_reject
 docxkit.tracked	_simulate
@@ -240,3 +251,5 @@ docxkit.word	extract_flat_opc
 docxkit.word	flat_opc_to_docx
 docxkit.word	open_doc
 docxkit.word	session
+docxkit.wordcount	count
+docxkit.wordcount	words
