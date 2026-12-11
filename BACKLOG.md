@@ -61,44 +61,6 @@ only on the EDITED side. Word mints no such name itself. Suggested: report it in
 `tools/pair_oracle.py` before wiring it into `--expect-clean`. Test: the AFI shape, built side without
 `ref_x`, edited side with it.
 
-### S4 An XML accept keeps the media part of a DELETED drawing; Word's accept drops it on save, and `ingest` then reports a change nobody made
-<!-- status: open -->
-
-Measured 2026-12-11 on AFI r8 S0.1 (`revision/scripts/accept_batch.py --validated`, which
-runs `docxkit.revisions.accept` part by part). r7's redline replaced three figures, each
-tracked as a deleted old drawing plus an inserted new one. After the XML accept the
-package held 19 media relationships; the clean r7 build it reproduces holds 16. The three
-extra (`image9/14/17.png`) were the deleted drawings' images, referenced by no drawing.
-`revision validate` had reported "XML accept == Word accept" for the batch, because that
-gate compares text, maths and structure, not the package's parts. Word drops an
-unreferenced media part on its next save, so the author's first save after the accept
-would have shown up in `ingest` as a change to the package that nobody made.
-
-Fix direction: after accepting, drop each `word/media/*` part (with its relationship and
-content-type default if unused) that no remaining `r:embed`/`r:link` references; or have
-the accept-paths gate compare the media part lists too. Test: a redline that swaps one
-figure, XML-accepted, holds the clean copy's media set.
-
-Workaround in use: AFI r8 pruned the three parts by hand at S0.1 (decisions_r8.md S0.1-b).
-
-### S4 `tracked.build` reports "part LOST" for a media part Compare only RENAMED
-<!-- status: open -->
-
-Measured 2026-12-11 on AFI r8: the build prints `WARNING: Compare part LOST:
-word/media/image22.png — nothing regenerates this` and lists it in `report.dropped`. The
-clean copy holds 19 media parts (image1 … image22, with gaps), the redline 21 (Compare
-renumbers them from 1). By sha256, every media part of the baseline AND of the clean copy
-is present in the redline, and the paper's embed check finds Figure A7 (the clean copy's
-image22.png) drawn from the redline's image21.png. Nothing was lost; the warning names a
-part NAME Compare reassigned.
-
-Diagnosis: the collateral check keys parts by name. Media is the one part family Compare
-renames wholesale. Fix direction: compare `word/media/*` by content hash and report LOST
-only when no redline part carries the bytes. Test: a figure insertion that shifts the
-media numbering raises no LOST.
-
-Workaround in use: the paper hashes media itself (decisions_r8.md S7.7-e).
-
 ### S4 `_unrename_furniture` leaves the Compare part it displaces on no page, and the name-keyed parts gate fails its removal
 <!-- status: open -->
 LI7 SIR-2, 2026-12-11, `revision build` with `[batch] carry = [header1–3, footer5]`. Baseline furniture: sect 0
@@ -133,17 +95,6 @@ bookmark carries. The module documents the REPAIR of a lost in-text end; the los
 Suggested: a mention already linked to an anchor that names no bookmark, where `naming` maps this entry to that
 anchor, is adopted — write the entry bookmark under that name and wrap the mention as its twin. Workaround in
 use: `wrap_link_in_bookmark` + `marker_bookmark` + `link_in_para` by hand (`apply_sir2.py`, "the UN bookmarks").
-
-### S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`
-<!-- status: open -->
-LFP_Inflows, 2026-12-06. Moved out of the closed `insert_block` entry on 2026-12-08, where it was the second
-paragraph. `crossrefs.link` already writes a first mention inside a tracked insertion in Word's form: the link
-outside, with the `w:ins` split around it. On Box 1 that was 3 elements, and the paper's `hoist_links_out_of_ins`
-added 11 more, so Word counts 12 revisions where the unlinked file had 2 (each untracked link splits an insertion
-range). Word's Reject All on that form leaves empty `<w:hyperlink w:anchor="…"/>` shells (4: `Figure2`, `Table3`,
-`Figure3`, `Box1`). They are invisible, and `docxkit compare` lists them under HYPERLINK as `[user-only] '' x4`.
-Open: whether compare should fold an empty link shell into the noise class, or `revisions.reject` should drop it,
-as Word's own save may. Measure first: open a rejected copy in Word, save it, and count the shells that remain.
 
 ### S4 Compare re-types a citation field next to a DELETED one, and its marker is then lost on reject
 <!-- status: open -->

@@ -14,6 +14,145 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`~~ — FIXED 12.12, `c18d5e1`
+
+<!-- status: not-a-defect -->
+
+LFP_Inflows, 2026-12-06. Moved out of the closed `insert_block` entry on 2026-12-08, where it was the second
+paragraph. `crossrefs.link` already writes a first mention inside a tracked insertion in Word's form: the link
+outside, with the `w:ins` split around it. On Box 1 that was 3 elements, and the paper's `hoist_links_out_of_ins`
+added 11 more, so Word counts 12 revisions where the unlinked file had 2 (each untracked link splits an insertion
+range). Word's Reject All on that form leaves empty `<w:hyperlink w:anchor="…"/>` shells (4: `Figure2`, `Table3`,
+`Figure3`, `Box1`). They are invisible, and `docxkit compare` lists them under HYPERLINK as `[user-only] '' x4`.
+Open: whether compare should fold an empty link shell into the noise class, or `revisions.reject` should drop it,
+as Word's own save may. Measure first: open a rejected copy in Word, save it, and count the shells that remain.
+
+**Measured, not a compare defect** (2026-12-12).
+
+The fixture is a link written in `crossrefs.link`'s form inside a
+tracked insertion: an untracked `w:hyperlink` to `Figure2`, with the
+`w:ins` split around it. It was put into a Word-made blank document,
+then Reject All was run in every story. Four routes, each one counting
+the empty shells and what `compare`'s label reader makes of them:
+
+| route | partial-paragraph insertion | whole paragraph inserted (mark too, styled link run) |
+|---|---|---|
+| Word Reject All + SaveAs2 | 1 self-closing shell, `'' x0` | 1 self-closing shell, `'' x0` |
+| that file opened and saved again | the same shell, `'' x0` | the same shell, `'' x0` |
+| Word Reject All read through Flat OPC | the same shell, `'' x0` | the same shell, `'' x0` |
+| `revisions.reject` | the same bytes, `'' x0` | no shell (the paragraph goes whole), `'' x0` |
+
+Word writes the shell SELF-CLOSING, `<w:hyperlink w:anchor="Figure2"
+w:history="1"/>`, on every route. `hyperlink_labels` has skipped that
+form since 86f0f6d (2026-09-17), so no Word reject gives compare the
+`[user-only] '' x4` the entry quoted. That line came from some other
+shape, and the rejected copy no longer exists: a scan of LFP_flows finds
+no empty-label link today.
+
+Corpus: 213 documents read an empty label. Every one checked is a
+DELETED link in a redline (a `w:delText` label, element or field form),
+not a shell.
+
+Recorded, invisible: with the whole paragraph inserted, Word keeps the
+shell (merged into the next paragraph) and the XML reject drops it with
+the paragraph. No text, link-label or structure layer sees it.
+
+Test: `test_a_REJECTED_link_pass_leaves_Word_s_shell_and_compare_reads_none`
+pins both halves of the partial-paragraph measurement: the reject writes
+Word's shell, and compare reads it as no label.
+
+### ~~S4 `tracked.build` reports "part LOST" for a media part Compare only RENAMED~~ — FIXED 12.12, `c18d5e1`
+
+<!-- status: fixed -->
+
+Measured 2026-12-11 on AFI r8: the build prints `WARNING: Compare part LOST:
+word/media/image22.png — nothing regenerates this` and lists it in `report.dropped`. The
+clean copy holds 19 media parts (image1 … image22, with gaps), the redline 21 (Compare
+renumbers them from 1). By sha256, every media part of the baseline AND of the clean copy
+is present in the redline, and the paper's embed check finds Figure A7 (the clean copy's
+image22.png) drawn from the redline's image21.png. Nothing was lost; the warning names a
+part NAME Compare reassigned.
+
+Diagnosis: the collateral check keys parts by name. Media is the one part family Compare
+renames wholesale. Fix direction: compare `word/media/*` by content hash and report LOST
+only when no redline part carries the bytes. Test: a figure insertion that shifts the
+media numbering raises no LOST.
+
+Workaround in use: the paper hashes media itself (decisions_r8.md S7.7-e).
+
+Fixed: `compare_collateral` reads a `word/media/*` part by its BYTES.
+A clean-copy picture whose bytes some redline media part carries was
+renamed, not lost, and gets no `part LOST` line. Every other part is
+still keyed by name.
+
+Tests:
+- `test_a_picture_Compare_only_RENUMBERED_is_not_a_lost_part` (AFI's
+  image22 → image21 shape) fails without the fix.
+- `test_a_picture_whose_BYTES_are_gone_is_still_lost` names exactly the
+  one image whose bytes are gone, where the name check named all three.
+
+Workaround now deletable: AFI's own media hashing (decisions_r8.md
+S7.7-e).
+
+### ~~S4 An XML accept keeps the media part of a DELETED drawing; Word's accept drops it on save, and `ingest` then reports a change nobody made~~ — FIXED 12.12, `c18d5e1`
+
+<!-- status: fixed -->
+
+Measured 2026-12-11 on AFI r8 S0.1 (`revision/scripts/accept_batch.py --validated`, which
+runs `docxkit.revisions.accept` part by part). r7's redline replaced three figures, each
+tracked as a deleted old drawing plus an inserted new one. After the XML accept the
+package held 19 media relationships; the clean r7 build it reproduces holds 16. The three
+extra (`image9/14/17.png`) were the deleted drawings' images, referenced by no drawing.
+`revision validate` had reported "XML accept == Word accept" for the batch, because that
+gate compares text, maths and structure, not the package's parts. Word drops an
+unreferenced media part on its next save, so the author's first save after the accept
+would have shown up in `ingest` as a change to the package that nobody made.
+
+Fix direction: after accepting, drop each `word/media/*` part (with its relationship and
+content-type default if unused) that no remaining `r:embed`/`r:link` references; or have
+the accept-paths gate compare the media part lists too. Test: a redline that swaps one
+figure, XML-accepted, holds the clean copy's media set.
+
+Workaround in use: AFI r8 pruned the three parts by hand at S0.1 (decisions_r8.md S0.1-b).
+
+Fixed: new public `hygiene.prune_media(parts, *, was)` drops each
+picture `was` drew and `parts` no longer does, with its relationship and
+any Override (`strip_parts`). It runs at the end of `_simulate`, so
+`tracked.accepted_view` and `rejected_view` keep the media set Word's
+own save keeps.
+
+"Draws" means both halves are present: a relationship of a present part
+points at the picture, AND that part's XML carries the relationship id
+(`r:embed`, `r:link`, `r:id`). An accept removes the drawing and leaves
+the relationship.
+
+Only parts the change made unused are dropped. A picture nothing drew
+before the accept either is left alone, so a package with no drawing
+revision comes through `accepted_view` unchanged.
+
+Measured against Word itself: five corpus redlines, each accept-all and
+reject-all in every story, then SaveAs2, with media compared as byte
+multisets:
+- Aging_Well, CC_age_gap Chapter, le13_tracked, TheSoonerTheBetter and
+  Middle class.
+- All 10 views equal Word's.
+- At HEAD, 8 of the 10 kept parts Word drops; le13 kept 16 where Word
+  keeps 8.
+
+Corpus: 34 of 456 redlines with media now drop something (57 parts on
+accept, 58 on reject).
+
+Tests:
+- `test_the_ACCEPT_drops_the_picture_of_the_drawing_it_deleted` and
+  `test_the_REJECT_drops_the_picture_of_the_drawing_it_takes_out` fail
+  without the prune.
+- Guards: the same image live elsewhere in the body or in a header; a
+  redline with no drawing revision is returned unchanged.
+
+Workaround now deletable: AFI r8's hand-pruning at S0.1 (decisions_r8.md
+S0.1-b). Its `accept_batch.py` can take `tracked.accepted_view(parts)`,
+or call `hygiene.prune_media(accepted, was=redline)` after its own loop.
+
 ### ~~S4 `revision doctor`: the default skip `scripts/applied` misses the layout's `revision/scripts/applied`~~ — FIXED 12.12, `05e916f`
 
 <!-- status: fixed -->
