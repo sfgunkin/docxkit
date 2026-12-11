@@ -1886,6 +1886,125 @@ def test_an_AUTHORED_bookmark_that_goes_is_still_a_loss():
     assert any("bookmark dropped: Table6" in n for n in notes), notes
     assert any("link dropped: -> Table6" in n for n in notes), notes
 
+def test_a_picture_Compare_only_RENUMBERED_is_not_a_lost_part():
+    """AFI r8, 2026-12-11: the clean copy's media ran image1 … image22
+    with gaps, Compare renumbered them from 1, and the build printed
+    `part LOST: word/media/image22.png` while Figure A7 drew from those
+    very bytes as image21.png. A picture is its bytes, not its name."""
+    from docxkit.tracked import compare_collateral
+
+    body = make_parts("<w:p><w:r><w:t>x</w:t></w:r></w:p>")
+    before = {**body, "word/media/image3.png": b"PNG-a",
+              "word/media/image5.png": b"PNG-b",
+              "word/media/image22.png": b"PNG-c"}
+    after = {**body, "word/media/image1.png": b"PNG-a",
+             "word/media/image2.png": b"PNG-b",
+             "word/media/image3.png": b"PNG-c"}
+
+    assert compare_collateral(before, after) == []
+
+
+def test_a_picture_whose_BYTES_are_gone_is_still_lost():
+    """Renamed is not lost; gone is. Same names, one image's bytes
+    nowhere in the redline."""
+    from docxkit.tracked import compare_collateral
+
+    body = make_parts("<w:p><w:r><w:t>x</w:t></w:r></w:p>")
+    before = {**body, "word/media/image3.png": b"PNG-a",
+              "word/media/image5.png": b"PNG-b",
+              "word/media/image7.png": b"PNG-c"}
+    after = {**body, "word/media/image1.png": b"PNG-a",
+             "word/media/image2.png": b"PNG-b"}
+
+    notes = compare_collateral(before, after)
+
+    assert notes == ["part LOST: word/media/image7.png — nothing "
+                     "regenerates this; it is gone from the redline "
+                     "unless you put it back"], notes
+
+
+def _drawing(rid: str) -> str:
+    return ('<w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats'
+            '.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats'
+            f'.org/officeDocument/2006/relationships" r:embed="{rid}"/>'
+            "</w:drawing></w:r>")
+
+
+def _swapped_figure(*, also: str = "", header: bool = False
+                    ) -> dict[str, bytes]:
+    """A redline that REPLACES one figure: the old drawing (rId5,
+    image1.png) deleted, the new one (rId6, image2.png) inserted."""
+    rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/relationships">'
+            '<Relationship Id="rId5" Type="image" Target="media/image1.png"/>'
+            '<Relationship Id="rId6" Type="image" Target="media/image2.png"/>'
+            '<Relationship Id="rId7" Type="image" Target="media/image3.png"/>'
+            "</Relationships>")
+    body = ('<w:p><w:del w:id="1" w:author="A">' + _drawing("rId5")
+            + '</w:del><w:ins w:id="2" w:author="A">' + _drawing("rId6")
+            + "</w:ins></w:p>" + also)
+    extra = {"word/_rels/document.xml.rels": rels}
+    if header:
+        extra["word/header1.xml"] = (f"<w:hdr {NS}><w:p>{_drawing('rId1')}"
+                                     "</w:p></w:hdr>")
+        extra["word/_rels/header1.xml.rels"] = rels.replace(
+            '"rId5"', '"rId1"')
+    parts = make_parts(body, extra=extra)
+    parts.update({"word/media/image1.png": b"OLD",
+                  "word/media/image2.png": b"NEW",
+                  "word/media/image3.png": b"UNUSED"})
+    return parts
+
+
+def test_the_ACCEPT_drops_the_picture_of_the_drawing_it_deleted():
+    """AFI r8 S0.1, 2026-12-11: r7's redline replaced three figures, the
+    XML accept kept 19 media relationships where the clean build held
+    16, and Word would have dropped the three on the author's first
+    save — a change `ingest` reports and nobody made."""
+    from docxkit.tracked import accepted_view
+
+    accepted = accepted_view(_swapped_figure())
+
+    media = sorted(n for n in accepted if n.startswith("word/media/"))
+    rels = accepted["word/_rels/document.xml.rels"].decode()
+    assert media == ["word/media/image2.png", "word/media/image3.png"]
+    assert '"rId5"' not in rels and '"rId6"' in rels and '"rId7"' in rels
+
+
+def test_the_REJECT_drops_the_picture_of_the_drawing_it_takes_out():
+    from docxkit.tracked import rejected_view
+
+    rejected = rejected_view(_swapped_figure())
+
+    assert sorted(n for n in rejected if n.startswith("word/media/")) == [
+        "word/media/image1.png", "word/media/image3.png"]
+
+
+@pytest.mark.parametrize("still", ["body", "header"])
+def test_a_picture_ANOTHER_drawing_still_shows_is_kept(still):
+    """The picture goes with its LAST drawing: the same image live
+    elsewhere in the body, or in a header, keeps it."""
+    from docxkit.tracked import accepted_view
+
+    redline = (_swapped_figure(also=f"<w:p>{_drawing('rId5')}</w:p>")
+               if still == "body" else _swapped_figure(header=True))
+
+    assert "word/media/image1.png" in accepted_view(redline)
+
+
+def test_a_redline_with_no_drawing_revision_keeps_every_part():
+    """Only what the change made unused: image3 drew nothing before the
+    accept either, and judging it is not the accept's business."""
+    from docxkit.tracked import accepted_view
+
+    plain = _swapped_figure()
+    plain["word/document.xml"] = make_parts(
+        f"<w:p>{_drawing('rId5')}{_drawing('rId6')}</w:p>")[
+            "word/document.xml"]
+
+    assert accepted_view(plain) == plain
+
+
 # --- what Compare REWRITES, which `compare_collateral` cannot see -----
 #
 # It answers "what is missing", and neither of these is missing:

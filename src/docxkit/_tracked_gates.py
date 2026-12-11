@@ -50,13 +50,14 @@ from ._xml import (
 )
 from .citations import delete_bookmark
 from .equations import OMATH_RE
-from .hygiene import CARRIED_PROPERTIES
+from .hygiene import CARRIED_PROPERTIES, prune_media
 from .package import core_property, regenerated_by_word
 from .revisions import accept as _accept
 from .revisions import reject as _reject
 from .revisions import revision_elements
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_MEDIA = "word/media/"
 
 
 def _anchors(parts: Parts) -> tuple[set[str], set[str]]:
@@ -124,7 +125,14 @@ def compare_collateral(revised: Parts,
     them back in :func:`build` before this runs — what survives to be
     reported is what the carry could not reach.
     """
-    lost = sorted(set(revised) - set(redline))
+    # A picture is its BYTES. Compare renumbers `word/media/*` from 1, so
+    # a clean copy's image22.png is the redline's image21.png when the
+    # numbering has gaps — AFI r8 (2026-12-11) was told image22 was
+    # LOST while Figure A7 drew from its bytes under the new name.
+    carried = {blob for name, blob in redline.items()
+               if name.startswith(_MEDIA)}
+    lost = sorted(p for p in set(revised) - set(redline)
+                  if not (p.startswith(_MEDIA) and revised[p] in carried))
     notes = [f"part LOST: {p} — nothing regenerates this; it is gone from "
              f"the redline unless you put it back"
              for p in lost if not regenerated_by_word(p)]
@@ -384,12 +392,18 @@ def _simulate(parts: Parts, how: Callable[[str], str]) -> Parts:
     (Aging_Well, 2026-08-31; the same shape on the reject side for a
     note the batch ADDS). Shells only: an unreferenced definition with
     words in it is a lost footnote, and it stays here to be reported.
+
+    And the pictures, for the same reason: a deleted drawing's image is
+    one object with the drawing to Word, which drops it on save, and a
+    part of its own here (:func:`docxkit.hygiene.prune_media`, AFI r7's
+    three replaced figures, 2026-12-11).
     """
     out = dict(parts)
     for name in TEXT_PARTS:
         if name in out:
             out[name] = how(out[name].decode("utf-8")).encode("utf-8")
     _footnotes.prune_orphans(out)
+    prune_media(out, was=parts)
     return out
 
 

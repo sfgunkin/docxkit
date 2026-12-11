@@ -70,6 +70,7 @@ __all__ = [
     "furniture_slots",
     "hidden_markup",
     "keep_tracking",
+    "prune_media",
     "restore_math_glyphs",
     "restore_parts",
     "show_markup",
@@ -178,6 +179,65 @@ def strip_parts(parts: Parts,
         fixed = re.sub(r"<Relationship\b[^>]*/>", _unwire, xml)
         _put_back(parts, name, xml, fixed)
     return dropped
+
+
+_MEDIA = "word/media/"
+_REL_ID_RE = re.compile(r'\bId="([^"]+)"')
+
+
+def _rels_source(rels_name: str) -> str:
+    """The part a rels file describes: ``word/_rels/document.xml.rels``
+    describes ``word/document.xml``; the package's own, none."""
+    folder, _, base = rels_name.rpartition("_rels/")
+    return folder + base.removesuffix(".rels")
+
+
+def _media_in_use(parts: Parts) -> set[str]:
+    """Every ``word/media`` part a PRESENT part still draws.
+
+    Used means named twice: a relationship of the part points at the
+    picture, and the part's own XML carries that relationship's id —
+    ``r:embed`` for DrawingML, ``r:link``, ``r:id`` for a VML
+    ``v:imagedata``. An accept deletes the drawing and leaves the
+    relationship, so the relationship alone proves nothing.
+    """
+    used: set[str] = set()
+    for rels in (n for n in parts if _is_rels(n)):
+        source = parts.get(_rels_source(rels))
+        if source is None:
+            continue
+        text = source.decode("utf-8", "replace")
+        for entry in re.findall(r"<Relationship\b[^>]*/>",
+                                parts[rels].decode("utf-8")):
+            target, rid = _TARGET_RE.search(entry), _REL_ID_RE.search(entry)
+            if _external(entry) or target is None or rid is None:
+                continue
+            name = _resolve(rels, target.group(1))
+            if name.startswith(_MEDIA) and f'"{rid.group(1)}"' in text:
+                used.add(name)
+    return used
+
+
+def prune_media(parts: Parts, *, was: Parts) -> list[str]:
+    """Drop the pictures `was` drew and `parts` no longer does.
+
+    Mutates `parts` and returns the names removed, each with its
+    relationship and any content-type Override (:func:`strip_parts`).
+    Word drops an unreferenced media part on its next save, and an XML
+    accept does not: AFI r7's redline replaced three figures, each a
+    deleted drawing beside an inserted one, and the accepted package
+    held 19 media relationships where the clean build it reproduces
+    held 16 (2026-12-11). The author's first save would then have shown
+    in `ingest` as a change nobody made.
+
+    Only what the change from `was` made unused: a picture nothing drew
+    in `was` either is not this function's to judge.
+    """
+    if not any(n.startswith(_MEDIA) for n in parts):
+        return []
+    gone = sorted(n for n in _media_in_use(was) - _media_in_use(parts)
+                  if n in parts)
+    return strip_parts(parts, tuple(gone)) if gone else []
 
 
 def _free_rid(rels_xml: str, wanted: str) -> str:

@@ -2693,6 +2693,35 @@ def test_a_GHOST_link_does_not_lend_its_label_to_the_prose_after_it():
     assert hyperlink_labels(xml) == {"Smith (2020)": 1}
 
 
+def test_a_REJECTED_link_pass_leaves_Word_s_shell_and_compare_reads_none():
+    """Backlog S4 (LFP_Inflows Box 1, 2026-12-06): Reject All of a link
+    `crossrefs.link` wrote inside a tracked insertion — the link
+    untracked, the `w:ins` split around it — leaves an empty link shell.
+    Measured in Word 2026-12-12: Reject All + save, a second open and
+    save, and Flat OPC all write it SELF-CLOSING,
+    `<w:hyperlink w:anchor="Figure2" w:history="1"/>`, and
+    `revisions.reject` writes those same bytes. So the shell is Word's
+    and the reject keeps it, and this layer reads it as no label — the
+    `[user-only] '' x4` the entry quoted is not what a Word reject
+    gives it."""
+    from docxkit import revisions
+    from docxkit._compare_diff import hyperlink_labels
+
+    ins = 'w:author="R" w:date="2026-12-06T00:00:00Z"'
+    xml = (f'<w:p><w:ins w:id="11" {ins}><w:r><w:t xml:space="preserve">'
+           "As </w:t></w:r></w:ins>"
+           '<w:hyperlink w:anchor="Figure2" w:history="1">'
+           f'<w:ins w:id="12" {ins}><w:r><w:t>Figure 2</w:t></w:r></w:ins>'
+           "</w:hyperlink>"
+           f'<w:ins w:id="13" {ins}><w:r><w:t xml:space="preserve"> shows.'
+           "</w:t></w:r></w:ins></w:p>")
+
+    rejected = revisions.reject(xml)
+
+    assert '<w:hyperlink w:anchor="Figure2" w:history="1"/>' in rejected
+    assert hyperlink_labels(rejected) == {}
+
+
 def test_a_bookmark_written_NAME_FIRST_is_a_target_its_links_reach():
     """The part's own bookmark names were read as an optional `w:name`
     straight after `w:id`, so a start written name-first (97 in 7 corpus
