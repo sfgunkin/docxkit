@@ -169,6 +169,7 @@ docxkit.find	internal_links
 docxkit.find	page_break_before
 docxkit.find	para_slice
 docxkit.find	paragraphs
+docxkit.find	table_spans
 docxkit.find	text_of
 docxkit.footnotes	add
 docxkit.footnotes	find_all
@@ -237,6 +238,7 @@ docxkit.testing	FOOTNOTES
 docxkit.testing	latest_version
 docxkit.testing	load_xml
 docxkit.testing	read_bytes
+docxkit.tracked	CARRIED_PARTS
 docxkit.tracked	PROBE
 docxkit.tracked	PROTOCOL
 docxkit.tracked	_accept
