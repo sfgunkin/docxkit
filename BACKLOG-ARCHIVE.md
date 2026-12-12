@@ -14,6 +14,258 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 Compare re-types a citation field next to a DELETED one, and its marker is then lost on reject~~ — FIXED 12.12, `1f92dc5`
+
+<!-- status: fixed -->
+
+Month_of_birth R51, 2026-12-08 (second build). Table 7's note ended "(Kun.uz 2025; UzDaily 2026)", two
+`HYPERLINK \l` fields each inside its `<key>txt` marker. The clean edit deleted the first field and "; ", leaving
+"(UzDaily 2026)" byte for byte. Word's Compare deleted "Kun.uz 2025; UzDaily 2026" and inserted "UzDaily 2026", so
+`UzDaily2026txt` sat only on the inserted copy, and validate failed: "STRUCTURE bookmarkStart: lost
+'UzDaily2026txt'". The replant could not help: "no deletion touches the insertion, or the label is not a run of its
+own". The cause named is right; what is missing is the shape. Deleting the first of two adjacent citation fields
+is a common edit (dropping one source from a group). Suggested: extend the replant to a field-form label (the marker
+spanning fldChar begin..end), over both copies when the deleted copy holds the same field result; or have the build
+say up front that a deleted field next to a kept one will make Compare re-type the kept one. Workaround in use: the
+group was left untouched and the sentence reworded so that the citation it held fits it.
+
+Fixed: the replant now handles a marker that wraps the inserted copy
+from OUTSIDE. Measured in Word on the R51 shape (2026-12-12): "(Kun.uz
+2025; UzDaily 2026)", both `HYPERLINK \l` fields inside their markers,
+clean side without the first field and "; ". Compare wrote
+`del[field1 ; field2] <start UzDaily2026txt> ins[field2] <end>`. The end
+sat after the `w:ins`, so `_pull` found no end and no candidate was
+formed, and the build gave its "no deletion touches the insertion"
+refusal.
+
+`_pull` now also takes the one bookmark tag directly on the insertion's
+far side (an end after it when the deletion comes first, a start before
+it when the insertion does). It pulls that tag to the insertion's edge
+and widens the candidate's span over it. The R19 interleave then splits
+the deletion at the field. A field label needed nothing new: it is a run
+sequence like any other. Word's Accept All and Reject All on the repaired
+redline both kept the bookmark over 'UzDaily 2026', with the paragraph
+right and one field and two respectively.
+
+Tests:
+- `test_the_KEPT_field_of_a_pair_loses_its_marker_on_reject` (the
+  premise, in Word's form).
+- `test_a_marker_WRAPPING_the_inserted_field_is_set_over_both_copies`
+  fails without the fix, and checks the pulled end is not left behind
+  twice.
+- `test_a_marker_STARTING_before_an_insertion_that_comes_first_too` (the
+  mirror) fails without the far start, or without reading its name.
+
+Workaround now deletable: none in a paper. Month_of_birth left the group
+untouched and reworded the sentence instead. Dropping one source from a
+citation group can now be done as a clean edit.
+
+### ~~S4 `link_all` cannot ADOPT an in-text link whose entry bookmark is missing: it removes the back-link, or mints a second name~~ — FIXED 12.12, `1f92dc5`
+
+<!-- status: fixed -->
+
+Same build. The "(UN 2019b)" mention is a `w:hyperlink` to `UN2019b`; no bookmark of that name exists (the entry
+had none; the link had reached it through a mis-spanned `UN2022`). (1) `link_all(only=[key_for("United Nations",
+"2019b")])` as is: "already linked 1", entry bookmark `UN2019b` written, then "back-link UN2019b: its in-text
+mention was not wrapped, so UN2019btxt does not exist — back-link removed". (2) With `UN2019btxt` wrapped round the
+link first (`wrap_link_in_bookmark`): "'UN2019b' is already taken by another anchor — minted instead", the entry
+becomes `UnitedNations2019b`, and the back-link is removed again, leaving the in-text link pointing at a name no
+bookmark carries. The module documents the REPAIR of a lost in-text end; the lost ENTRY end is the mirror case.
+Suggested: a mention already linked to an anchor that names no bookmark, where `naming` maps this entry to that
+anchor, is adopted — write the entry bookmark under that name and wrap the mention as its twin. Workaround in
+use: `wrap_link_in_bookmark` + `marker_bookmark` + `link_in_para` by hand (`apply_sir2.py`, "the UN bookmarks").
+
+Fixed: `_bookmark_names` gets an adoption step (`_adopted`) between a
+link-demanded name and the convention. When the paper's `naming` gives an
+entry a name that a link already reaches for, and no bookmark holds that
+name, the entry takes it and its twin is DEMANDED. `_Mentions` then wraps
+the surviving link as the twin instead of calling it `already`, and the
+back-link is kept. The twin may already exist (wrapped by hand): it is
+this pair's own half, not a collision. A name some bookmark holds, or one
+over Word's cap, is not adopted.
+
+Tests (LI7's "(UN 2019b)" shape):
+- `test_a_mention_linked_to_the_conventions_name_is_ADOPTED` fails without
+  the fix: the entry got `UN2019b`, the mention read as `already`, and the
+  back-link was removed. It now checks the repair and that a second run is
+  a no-op.
+- `test_with_its_twin_WRAPPED_by_hand_the_name_is_still_adopted` fails
+  without the fix: the entry was minted `UnitedNations2019b`.
+- `test_a_name_some_BOOKMARK_already_holds_is_not_adopted` and
+  `test_a_name_over_words_CAP_is_not_adopted` each fail with their clause
+  removed.
+
+LI7's working.docx, document-wide under its own naming: the report is
+identical before and after (its UN pair was already repaired by hand).
+
+Workaround now deletable: `wrap_link_in_bookmark` + `marker_bookmark` +
+`link_in_para` by hand for the UN pair (LI7 `apply_sir2_links.py`, "the
+UN bookmarks").
+
+### ~~S4 `_unrename_furniture` leaves the Compare part it displaces on no page, and the name-keyed parts gate fails its removal~~ — FIXED 12.12, `1f92dc5`
+
+<!-- status: fixed -->
+
+LI7 SIR-2, 2026-12-11, `revision build` with `[batch] carry = [header1–3, footer5]`. Baseline furniture: sect 0
+even/default/first footers = footer1 (empty) / footer2 (PAGE) / footer3 (empty), headers 1–3 empty; sect 1
+default/first = footer4 (PAGE) / footer5 (empty); `evenAndOddHeaders` off. Compare's raw output: sect 0
+default/first = footer1 (PAGE) / footer2 (empty), sect 1 default/first = footer3 (PAGE) / footer4 (empty), no
+headers. After the carry, sect 1 default is footer4 (the source's bytes, `_unrename_furniture` — correct) and
+first is footer5 (restored — correct), but footer3, Compare's copy of the sect-1 PAGE footer, keeps its
+relationship (rId29) and its content type with no `w:footerReference` anywhere. Measured: `docxkit compare
+clean.docx accept(batch)` reports one REAL change, `[PART ADDED] (footer3) «F:PAGE»` plus a `[user-only]
+'«F:PAGE»'` hyperlink-layer line; FURNITURE (none); everything else (none). Removing footer3 with
+`hygiene.strip_parts` (relationship and override patched, every section's printed furniture asserted unchanged)
+makes that compare all-zero, but `revision validate` then FAILS: `== parts == 1 in the baseline and NOT in the
+batch: LOST word/footer3.xml`. The gate matches parts by NAME, and the baseline's footer3 (sect 0's empty first
+footer) is now served by footer2, so the gate is green only while the orphan holds the name. So a paper can have a
+clean package or a green gate, not both. Two defects: (1) the displaced part should leave with its reference,
+inside `restore_parts`; (2) the parts gate should pair header/footer parts by section and type
+(`_furniture_map`), not by file name, which also stops it from passing a package where a name survives in a
+different role. Test: the fixture above; after `restore_parts` no header/footer part is unreferenced, and the
+gate passes. Workaround in use: the orphan is kept; it is on no page (FURNITURE (none)). Not measured: whether
+the author's next Word save drops it.
+**Seen again, AFI r10, 2026-12-12** (`tracked.build(..., carry=CARRIED_PARTS + paper.carry)`, carry = header1–3,
+footer16–17, which the author's Word save had added; 9 sections). Compare renumbered every footer; after the carry
+`footer12.xml` (Compare's copy of the s7 PAGE footer, text "47") and `footer13.xml` (empty) are referenced by no
+section. Same signature: `docxkit compare clean accept(batch)` = one REAL change, `[PART ADDED] (footer12)
+«F:PAGE»`; FURNITURE (none); `docxkit pages --check` identical to the baseline's. Also unmeasured before: on a
+build WITHOUT the carry, `revision validate` fails `== parts ==` with the five LOST although FURNITURE is (none)
+— the author-added parts were explicit copies of inherited furniture. Same workaround (orphans kept).
+
+Fixed, both halves.
+
+(1) `restore_parts` records which headers and footers a section reached
+before the repair. One that no section reaches afterwards, and that it
+did not restore itself, leaves with its relationship and content-type
+override (`strip_parts`). A displaced part with relationships of its own
+(a picture) is left, as `_unrename_furniture` declines the same case.
+
+(2) `validate`'s parts gate keeps pairing parts by name. A header or
+footer missing by name is no longer LOST when every slot the baseline
+gives it (section by position, kind, type, inherited slots included)
+prints the same in the batch under another name. A slot the batch lacks
+prints nothing, as `furniture_changes` reads a slot the source lacks. The
+new `hygiene.renumbered_furniture` does this. A slot that prints
+otherwise keeps the part LOST, as does a part the baseline places nowhere
+or a section gained or lost. Not a role check for names the batch still
+has: the build's `furniture_changes` asks that against the clean copy,
+and against the baseline a deliberate footer edit is a real difference.
+
+Measured on AFI r10 (2026-12-12), read-only:
+- The two builds without the carry: LOST by name footer16–17 and
+  header1–3. All five now pair by slot. footer16–17 are served under
+  other names; header1–3 are empty, stated in section 1, and Compare
+  kept no header.
+- The carry (header1–3, footer16–17) applied in memory to the no-carry
+  redline, as `tracked.build` applies it: HEAD leaves footer12 and
+  footer13 on no page, the 21:58 build's orphans. With the fix, none, and
+  the baseline's footer12–13 pair by slot. `furniture_changes` against
+  the clean copy is empty both ways.
+
+Tests (the LI7 SIR-2 fixture, footers only):
+- `test_the_footer_a_restored_one_DISPLACES_leaves_with_its_reference`
+  fails without (1).
+- `test_validate_does_not_call_a_RENUMBERED_footer_lost` fails without
+  (2). It asserts `validate` reached the gate.
+- `..._served_slot_for_slot_under_ANOTHER_name_is_not_lost`,
+  `..._prints_OTHERWISE_...`, `..._LACKS_keeps_a_footer_that_PRINTS_lost`,
+  `test_an_EMPTY_footer_whose_slot_the_batch_LACKS_is_not_lost` (AFI's
+  headers), `..._places_NOWHERE_...` and `..._section_GAINED_...` each fail
+  with their clause removed.
+
+Workarounds now deletable: LI7 keeping the orphan footer3 and AFI keeping
+footer12–13 (the next build's carry drops them, and the gate stays
+green). AFI's `[batch] carry` of header1–3 and footer16–17 too, if it was
+there only for the parts gate: a build without it now passes that gate
+with FURNITURE (none).
+
+### ~~S4 `compare --expect-clean` passes a file holding a named bookmark the built side does not have~~ — FIXED 12.12, `1f92dc5`
+
+<!-- status: fixed -->
+
+Split from the closed S2 "A redline's accept-all can carry bookmarks the clean build does not" (2026-12-11).
+`docxkit compare clean.docx accepted.docx --expect-clean` printed EXPECT-CLEAN OK on AFI r8, while the accepted
+file held three entry bookmarks (`ref_eurofound_2025` …) the clean build had deleted. `tracked.build` now names
+them (`accepted_extras`) and `tracked.drop_kept_bookmarks` removes them. But a file reached some other way is
+still compared as clean. Why not in the S2 fix: the EDITED side routinely LACKS bookmarks Word stripped, and the
+build restores them (compare's own docstring), so a two-way bookmark layer would fail ordinary ingests. The
+narrower one-way question still stands: a name that is not Word's own (`_GoBack`/`_Toc`/`_Ref`/`_Hlk`), present
+only on the EDITED side. Word mints no such name itself. Suggested: report it in INTEGRITY, and measure it over
+`tools/pair_oracle.py` before wiring it into `--expect-clean`. Test: the AFI shape, built side without
+`ref_x`, edited side with it.
+
+Fixed: `compare` adds an INTEGRITY line, and so fails `--expect-clean`,
+for a bookmark the EDITED side holds and the built side does not. Word's
+own names are left out: its `_` reserve (`_xml.word_minted`) and the
+`OLE_LINKn` a paste leaves. One way only: the edited side LACKING a
+bookmark is the routine Word strip the build restores.
+
+Measured before it gated, over every version pair `tools/pair_oracle.py`
+draws (1,516). 376 pairs have a later file holding such a name, and 318 an
+earlier one (the two directions a comparison can be run in). Of those 690
+comparisons, none passed `--expect-clean` without this line, so it adds no
+failure to any pair in the corpus. The names are other papers' link
+schemes (`Author_text`, `table3`, `Eq1`) a build added, plus `OLE_LINK1/2`
+(excluded).
+
+Tests:
+- `test_a_bookmark_only_the_EDITED_side_holds_fails_expect_clean` (the
+  AFI shape) fails without the fix.
+- `test_a_name_WORD_mints_on_the_edited_side_is_not_flagged` (`_GoBack`,
+  `_Ref…`, `OLE_LINK1`) and
+  `test_a_bookmark_only_the_BUILT_side_holds_is_not_flagged` each fail with
+  their clause removed.
+
+Workaround now deletable: none in a paper. `tracked.build`'s
+`accepted_extras` already names the AFI case at build time; this covers
+a file reached some other way.
+
+### ~~S4 `crossrefs.link` refuses an exhibit whose forward link Word dropped when the caption's back-link survived as a FIELD~~ — FIXED 12.12, `1f92dc5`
+
+<!-- status: fixed -->
+
+LI7 H4 (2026-12-12): the author reworded the paragraph that held the first mention of Table A5, and Word's save
+dropped the forward link `TableA5` and the `TableA5txt` marker under it. The caption kept its `TableA5` bookmark
+and its back-link, which the save rewrote from an element into `HYPERLINK \l "TableA5txt"` (every surviving
+back-link in that save changed form). `crossrefs.link(xml, only=["TableA5"], other_parts=[foot])` returned
+`linked 0, already linked 0` and `ALREADY LINKED BY A WORD FIELD … check for a doubled link: TableA5`. The
+half-linked repair (crossrefs.py ~1074) needs the FORWARD link to survive (`cap.name in reaches | fielded`). The
+field refusal (~1094) then fires on `fielded & {name, mention_name}` = `{TableA5txt}`, which is the caption's OWN
+back-link: no second scheme would be stacked. This is the ordinary author-round shape: Word rewrites a reworded
+paragraph and converts element links into fields on save. Suggested: when the only field target is
+`mention_name` and that field sits in the caption, link the first mention forward and write the marker, and
+skip the back-link step. Test: a caption with its bookmark and a field back-link, a plain mention, no marker;
+expect one forward link and the marker, with no second back-link. Workaround in use: `link_in_para` +
+`wrap_link_in_bookmark` by hand (LI7 `revision/scripts/fix_h4_ingest.py`).
+
+Fixed: the field refusal in `crossrefs.link` no longer fires when the one
+field is the caption's OWN back-link. The caption is bookmarked and a field
+reaches `<name>txt` from inside it, so the back step is already done (it
+runs only when `mention_name` is unreached or the caption bookmark is
+missing). The forward link and its marker are the whole repair, and no
+field covers that direction, so nothing is doubled. A field to the marker
+from anywhere else, or a forward link that survived, is still refused.
+
+Tests:
+- `test_a_caption_whose_FORWARD_link_Word_dropped_is_linked_forward` (the
+  LI7 H4 shape) fails without the fix, and checks `link(link(x))` is a
+  fixed point.
+- `test_a_field_to_the_marker_OUTSIDE_the_caption_is_still_refused` and
+  `test_a_forward_link_that_SURVIVED_is_not_linked_again` each fail with
+  their clause removed. `test_a_FIELD_over_a_missing_bookmark_is_reported_not_doubled`
+  pins `have_cap`.
+
+Corpus (2,103 documents, HEAD against the fix): 30 change, all fixed
+points. In about 12 an exhibit is now linked (CC_age_gap Table 1 across
+its builds and redlines, mb6_audit Figure 5, TJK Figure 1). The rest stop
+saying "ALREADY LINKED BY A WORD FIELD" and say "no in-text mention",
+which is accurate: standalone table files and appendices whose mentions
+are in another file.
+
+Workaround now deletable: `link_in_para` + `wrap_link_in_bookmark` by hand
+in LI7 `revision/scripts/fix_h4_ingest.py`.
+
 ### ~~S4 Reject All of a link pass over a tracked insertion leaves empty `w:hyperlink` shells; `compare` lists them as `[user-only] '' xN`~~ — NOT A DEFECT (measured) 12.12, `c18d5e1`
 
 <!-- status: not-a-defect -->

@@ -48,67 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S4 `compare --expect-clean` passes a file holding a named bookmark the built side does not have
-<!-- status: open -->
-Split from the closed S2 "A redline's accept-all can carry bookmarks the clean build does not" (2026-12-11).
-`docxkit compare clean.docx accepted.docx --expect-clean` printed EXPECT-CLEAN OK on AFI r8, while the accepted
-file held three entry bookmarks (`ref_eurofound_2025` …) the clean build had deleted. `tracked.build` now names
-them (`accepted_extras`) and `tracked.drop_kept_bookmarks` removes them. But a file reached some other way is
-still compared as clean. Why not in the S2 fix: the EDITED side routinely LACKS bookmarks Word stripped, and the
-build restores them (compare's own docstring), so a two-way bookmark layer would fail ordinary ingests. The
-narrower one-way question still stands: a name that is not Word's own (`_GoBack`/`_Toc`/`_Ref`/`_Hlk`), present
-only on the EDITED side. Word mints no such name itself. Suggested: report it in INTEGRITY, and measure it over
-`tools/pair_oracle.py` before wiring it into `--expect-clean`. Test: the AFI shape, built side without
-`ref_x`, edited side with it.
-
-### S4 `_unrename_furniture` leaves the Compare part it displaces on no page, and the name-keyed parts gate fails its removal
-<!-- status: open -->
-LI7 SIR-2, 2026-12-11, `revision build` with `[batch] carry = [header1–3, footer5]`. Baseline furniture: sect 0
-even/default/first footers = footer1 (empty) / footer2 (PAGE) / footer3 (empty), headers 1–3 empty; sect 1
-default/first = footer4 (PAGE) / footer5 (empty); `evenAndOddHeaders` off. Compare's raw output: sect 0
-default/first = footer1 (PAGE) / footer2 (empty), sect 1 default/first = footer3 (PAGE) / footer4 (empty), no
-headers. After the carry, sect 1 default is footer4 (the source's bytes, `_unrename_furniture` — correct) and
-first is footer5 (restored — correct), but footer3, Compare's copy of the sect-1 PAGE footer, keeps its
-relationship (rId29) and its content type with no `w:footerReference` anywhere. Measured: `docxkit compare
-clean.docx accept(batch)` reports one REAL change, `[PART ADDED] (footer3) «F:PAGE»` plus a `[user-only]
-'«F:PAGE»'` hyperlink-layer line; FURNITURE (none); everything else (none). Removing footer3 with
-`hygiene.strip_parts` (relationship and override patched, every section's printed furniture asserted unchanged)
-makes that compare all-zero, but `revision validate` then FAILS: `== parts == 1 in the baseline and NOT in the
-batch: LOST word/footer3.xml`. The gate matches parts by NAME, and the baseline's footer3 (sect 0's empty first
-footer) is now served by footer2, so the gate is green only while the orphan holds the name. So a paper can have a
-clean package or a green gate, not both. Two defects: (1) the displaced part should leave with its reference,
-inside `restore_parts`; (2) the parts gate should pair header/footer parts by section and type
-(`_furniture_map`), not by file name, which also stops it from passing a package where a name survives in a
-different role. Test: the fixture above; after `restore_parts` no header/footer part is unreferenced, and the
-gate passes. Workaround in use: the orphan is kept; it is on no page (FURNITURE (none)). Not measured: whether
-the author's next Word save drops it.
-
-### S4 `link_all` cannot ADOPT an in-text link whose entry bookmark is missing: it removes the back-link, or mints a second name
-<!-- status: open -->
-Same build. The "(UN 2019b)" mention is a `w:hyperlink` to `UN2019b`; no bookmark of that name exists (the entry
-had none; the link had reached it through a mis-spanned `UN2022`). (1) `link_all(only=[key_for("United Nations",
-"2019b")])` as is: "already linked 1", entry bookmark `UN2019b` written, then "back-link UN2019b: its in-text
-mention was not wrapped, so UN2019btxt does not exist — back-link removed". (2) With `UN2019btxt` wrapped round the
-link first (`wrap_link_in_bookmark`): "'UN2019b' is already taken by another anchor — minted instead", the entry
-becomes `UnitedNations2019b`, and the back-link is removed again, leaving the in-text link pointing at a name no
-bookmark carries. The module documents the REPAIR of a lost in-text end; the lost ENTRY end is the mirror case.
-Suggested: a mention already linked to an anchor that names no bookmark, where `naming` maps this entry to that
-anchor, is adopted — write the entry bookmark under that name and wrap the mention as its twin. Workaround in
-use: `wrap_link_in_bookmark` + `marker_bookmark` + `link_in_para` by hand (`apply_sir2.py`, "the UN bookmarks").
-
-### S4 Compare re-types a citation field next to a DELETED one, and its marker is then lost on reject
-<!-- status: open -->
-Month_of_birth R51, 2026-12-08 (second build). Table 7's note ended "(Kun.uz 2025; UzDaily 2026)", two
-`HYPERLINK \l` fields each inside its `<key>txt` marker. The clean edit deleted the first field and "; ", leaving
-"(UzDaily 2026)" byte for byte. Word's Compare deleted "Kun.uz 2025; UzDaily 2026" and inserted "UzDaily 2026", so
-`UzDaily2026txt` sat only on the inserted copy, and validate failed: "STRUCTURE bookmarkStart: lost
-'UzDaily2026txt'". The replant could not help: "no deletion touches the insertion, or the label is not a run of its
-own". The cause named is right; what is missing is the shape. Deleting the first of two adjacent citation fields
-is a common edit (dropping one source from a group). Suggested: extend the replant to a field-form label (the marker
-spanning fldChar begin..end), over both copies when the deleted copy holds the same field result; or have the build
-say up front that a deleted field next to a kept one will make Compare re-type the kept one. Workaround in use: the
-group was left untouched and the sentence reworded so that the citation it held fits it.
-
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
 
