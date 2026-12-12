@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from conftest import make_parts, para, run
 
-from docxkit.citations import link_all
+from docxkit.citations import key_for, link_all
 
 
 def SURNAME_YEAR(surname: str, year: str) -> str:
@@ -147,3 +147,95 @@ def test_only_REPORTS_a_name_that_selects_no_entry():
     report = link_all(parts, only=["Linden2015", "Nobody1999"])
 
     assert report.skipped == ["only: 'Nobody1999' names no reference entry"]
+
+
+# --- ADOPT: a mention linked to the convention's name, with no entry end --
+
+def UN_NAMING(surname: str, year: str) -> str:
+    """LI7's convention: the United Nations is `UN<year>`."""
+    return f"UN{year}" if surname == "United Nations" else surname + year
+
+
+def _un(*, twin: bool = False, elsewhere: str = "",
+        anchor: str = "UN2019b") -> dict[str, bytes]:
+    """LI7 SIR-2 (2026-12-11): "(UN 2019b)" links to `UN2019b`, and no
+    bookmark of that name exists; the entry never had one."""
+    link = (f'<w:hyperlink w:anchor="{anchor}">' + run("UN 2019b")
+            + "</w:hyperlink>")
+    if twin:
+        link = (f'<w:bookmarkStart w:id="5" w:name="{anchor}txt"/>' + link
+                + '<w:bookmarkEnd w:id="5"/>')
+    body = (
+        "<w:p>" + run("Populations age everywhere (") + link
+        + run("), and loneliness follows (Kanbur 2007).") + "</w:p>",
+        elsewhere,
+        para(run("References")),
+        para(run("Kanbur, R. (2007). Poverty and distribution. "
+                 "Journal of Development Economics.")),
+        para(run("United Nations. (2019b). World Population Prospects "
+                 "2019. New York: United Nations.")),
+    )
+    return make_parts("".join(body))
+
+
+def _un_link_all(parts: dict[str, bytes], naming=UN_NAMING):
+    return link_all(parts, naming=naming, aliases={"UN": "United Nations"},
+                    only=[key_for("United Nations", "2019b")])
+
+
+def _anchors(parts: dict[str, bytes]) -> list[str]:
+    import re
+    return re.findall(r'w:anchor="([^"]+)"',
+                      parts["word/document.xml"].decode("utf-8"))
+
+
+def test_a_mention_linked_to_the_conventions_name_is_ADOPTED():
+    """The entry takes the name the link reaches for, and the link is
+    wrapped as its twin. It read as `already` linked, the twin was never
+    written, and the back-link was removed as dangling."""
+    parts = _un()
+
+    report = _un_link_all(parts)
+
+    assert report.skipped == [], report.format()
+    assert report.repaired == ["UN2019b @ ¶1"], report.format()
+    assert {"UN2019b", "UN2019btxt"} <= _bookmarks(parts)
+    assert sorted(_anchors(parts)) == ["UN2019b", "UN2019btxt"]
+    again = dict(parts)
+    second = _un_link_all(again)
+    assert again == parts, second.format()
+
+
+def test_with_its_twin_WRAPPED_by_hand_the_name_is_still_adopted():
+    """The twin is this pair's own half, not a collision. Read as one,
+    the entry was minted `UnitedNations2019b` and the mention's link
+    still reached nothing."""
+    parts = _un(twin=True)
+
+    report = _un_link_all(parts)
+
+    assert report.skipped == [], report.format()
+    assert not any(n.startswith("UnitedNations") for n in _bookmarks(parts))
+    assert sorted(_anchors(parts)) == ["UN2019b", "UN2019btxt"]
+
+
+def test_a_name_some_BOOKMARK_already_holds_is_not_adopted():
+    """The link reaches a bookmark, so it is not dangling, and the name is
+    someone else's: the entry is minted, as before."""
+    held = ('<w:p><w:bookmarkStart w:id="7" w:name="UN2019b"/>'
+            + run("Box 1: Ageing.") + '<w:bookmarkEnd w:id="7"/></w:p>')
+    parts = _un(elsewhere=held)
+
+    _un_link_all(parts)
+
+    assert "UnitedNations2019b" in _bookmarks(parts)
+
+
+def test_a_name_over_words_CAP_is_not_adopted():
+    """Word truncates it on save, so the link would orphan again."""
+    long = "UN_" + "x" * 40 + "_2019b"
+    parts = _un(anchor=long)
+
+    _un_link_all(parts, naming=lambda s, y: "UN_" + "x" * 40 + "_" + y)
+
+    assert long not in _bookmarks(parts)

@@ -275,6 +275,46 @@ def test_a_dangling_anchor_is_an_integrity_flag_on_the_built_doc(tmp_path):
     assert any("dangling" in str(e).lower() for e in report["integrity"])
 
 
+def _marked(name: str, text: str = "Eurofound (2025). Report.") -> str:
+    return para(f'<w:bookmarkStart w:id="31" w:name="{name}"/>' + run(text)
+                + '<w:bookmarkEnd w:id="31"/>')
+
+
+def test_a_bookmark_only_the_EDITED_side_holds_fails_expect_clean(tmp_path):
+    """AFI r8 (2026-12-11): the accepted redline held three entry
+    bookmarks the clean build had deleted, and `compare --expect-clean`
+    printed OK. Word mints no such name itself, so the file reached the
+    author with links that could land on the wrong entry."""
+    plain = para(run("Eurofound (2025). Report."))
+    a, b = docs(tmp_path, plain, _marked("ref_eurofound_2025"))
+
+    report = compare(a, b)
+
+    assert any("ref_eurofound_2025" in i for i in report["integrity"]), \
+        report["integrity"]
+    assert render(report, True) == 1
+
+
+@pytest.mark.parametrize("name", ["_GoBack", "_Ref211944524", "OLE_LINK1"])
+def test_a_name_WORD_mints_on_the_edited_side_is_not_flagged(tmp_path, name):
+    """`_` names are Word's own and re-minted on save; `OLE_LINKn` is the
+    mark Word leaves on a paste."""
+    plain = para(run("Eurofound (2025). Report."))
+    a, b = docs(tmp_path, plain, _marked(name))
+
+    assert compare(a, b)["integrity"] == []
+
+
+def test_a_bookmark_only_the_BUILT_side_holds_is_not_flagged(tmp_path):
+    """The routine direction: Word strips bookmarks from the author's save
+    and the build restores them, so a two-way check would fail every
+    ordinary ingest."""
+    plain = para(run("Eurofound (2025). Report."))
+    a, b = docs(tmp_path, _marked("ref_eurofound_2025"), plain)
+
+    assert compare(a, b)["integrity"] == []
+
+
 def test_an_unbalanced_bookmark_is_an_integrity_flag(tmp_path):
     unbalanced = para(
         '<w:bookmarkStart w:id="7" w:name="orphan_start"/>'

@@ -3150,6 +3150,24 @@ def test_validate_fails_on_a_part_the_batch_lost(tmp_path):
     assert not report.ok
 
 
+def test_validate_does_not_call_a_RENUMBERED_footer_lost(tmp_path):
+    """LI7 SIR-2 (2026-12-11): with the orphan removed, the gate said
+    `LOST word/footer3.xml`, because the baseline's footer3 is served by
+    Compare's footer2. It paired parts by name, so the package could be
+    clean or the gate green, not both."""
+    from test_parts_gaps import _carried
+
+    source, batch = _carried()
+    baseline_path = write(tmp_path / "prev.docx", source)
+    batch_path = write(tmp_path / "batch.docx", batch)
+
+    report = revision.validate(batch_path, baseline_path, use_word=False)
+
+    assert report.lint == [] and report.reject_matches_baseline is not None, \
+        "validate stopped before the parts gate"
+    assert report.lost_parts == [], report.lost_parts
+
+
 def test_validate_reject_all_counts_the_LINKS(tmp_path):
     """A link can go with its words still there, and the text arms of
     the gate cannot see that. Parental Style T4(3) came back 227 links

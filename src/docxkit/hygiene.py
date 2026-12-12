@@ -71,6 +71,7 @@ __all__ = [
     "hidden_markup",
     "keep_tracking",
     "prune_media",
+    "renumbered_furniture",
     "restore_math_glyphs",
     "restore_parts",
     "show_markup",
@@ -295,6 +296,8 @@ def restore_parts(parts: Parts, source: Parts,
                      and n not in parts)
     if not missing:
         return []
+    shown = {n for n in parts
+             if _HDR_FTR_RE.match(n) and _section_bound(parts, n)}
     for name in missing:
         parts[name] = source[name]
     # Compare's surviving header or footer can sit under a name the
@@ -344,6 +347,22 @@ def restore_parts(parts: Parts, source: Parts,
         parts[rels_name] = rels.encode("utf-8")
 
     _restore_section_references(parts, source, missing, rid_for)
+
+    # The part a restored one DISPLACED leaves with its reference. The
+    # repair above takes a section's slot back for the source's part and
+    # drops the stale reference; the part it pointed at kept its
+    # relationship and its content type and went on no page. LI7 SIR-2
+    # (2026-12-11): Compare's copy of section 2's PAGE footer stayed as
+    # footer3, `compare` reported it as a part ADDED, and removing it by
+    # hand failed the name-keyed parts gate (`validate`'s
+    # `renumbered_furniture` now pairs those by slot). A part with
+    # relationships of its own is left: its media would need carrying
+    # out too, as `_unrename_furniture` declines the same case.
+    displaced = sorted(n for n in shown if n not in missing
+                       and not _section_bound(parts, n)
+                       and _part_rels(n) not in parts)
+    if displaced:
+        strip_parts(parts, tuple(displaced))
 
     # A restored part nothing REFERENCES is a part Word ignores — the
     # same outcome as the loss, now invisible to every parts gate
@@ -588,6 +607,51 @@ def furniture_changes(parts: Parts, source: Parts) -> list[str]:
                 out.append(f"section {at + 1}: {kind_type} {kind} prints "
                            f"{now!r} ({name}), the source's prints "
                            f"{then!r} ({held or 'none'})")
+    return out
+
+
+def renumbered_furniture(parts: Parts, baseline: Parts) -> list[str]:
+    """Headers and footers missing by NAME whose every slot `parts` prints.
+
+    The parts gate (:func:`docxkit.package.missing_parts`) pairs parts by
+    file name, and Compare renumbers the headers and footers it keeps
+    (:func:`_unrename_furniture`). So a baseline part can be served in
+    the batch, slot for slot, by a part under another name, and the gate
+    calls it LOST. LI7 SIR-2 (2026-12-11): the baseline's footer3 (the
+    empty first footer of section 1) was served by Compare's footer2,
+    and the gate stayed green only while an orphan on no page held the
+    name. A paper could have a clean package or a green gate, not both.
+
+    A name is returned when the baseline places it somewhere and every
+    such slot (section by position, kind, type; inherited slots
+    included, :func:`_inherited`) prints the same in `parts`
+    (:func:`_furniture_print`). A slot `parts` lacks prints nothing, as
+    :func:`furniture_changes` reads a slot the source lacks: AFI r10
+    (2026-12-12) stated three EMPTY headers in section 1, Compare kept
+    none, and the gate called all three LOST over pages that printed the
+    same. A slot that prints otherwise keeps the part LOST, and so does
+    a part the baseline places nowhere. With a section gained or lost no
+    slot pairs, so nothing is returned.
+
+    Not a role check for the names `parts` still has: the build's
+    :func:`furniture_changes` asks that against the clean copy, the
+    witness for what the batch should print. Against the baseline a
+    deliberate footer edit is a real difference, not a defect.
+    """
+    ours = _inherited(_furniture_map(parts))
+    theirs = _inherited(_furniture_map(baseline))
+    if len(ours) != len(theirs):
+        return []
+    out: list[str] = []
+    for name in sorted(n for n in baseline
+                       if _HDR_FTR_RE.match(n) and n not in parts):
+        then = _furniture_print(baseline[name])
+        slots = [(at, key) for at, refs in enumerate(theirs)
+                 for key, held in refs.items() if held == name]
+        if slots and all(
+                _furniture_print(parts.get(ours[at].get(key) or "", b""))
+                == then for at, key in slots):
+            out.append(name)
     return out
 
 

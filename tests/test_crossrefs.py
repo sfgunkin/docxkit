@@ -3042,6 +3042,73 @@ def test_a_caption_whose_back_link_is_a_FIELD_gets_no_SECOND_one():
     assert 'w:anchor="Figure2txt"' not in caption, caption
 
 
+def _forward_link_dropped(back_in_caption: bool = True) -> str:
+    """LI7 H4 (2026-12-12): the author reworded the paragraph holding the
+    first mention, and Word's save dropped its link and the `Figure2txt`
+    marker. The caption kept its bookmark and its back-link, which the
+    save rewrote as a HYPERLINK field."""
+    back = _hyperlink_field("Figure2txt", "back")
+    return doc(
+        para(run("As Figure 2 shows, the gap widens.")),
+        para(run("The text cites it again here.")
+             + ("" if back_in_caption else back)),
+        para('<w:bookmarkStart w:id="1" w:name="Figure2"/>'
+             + run("Figure 2: The gap over time.")
+             + (back if back_in_caption else "")
+             + '<w:bookmarkEnd w:id="1"/>'),
+    )
+
+
+def test_a_caption_whose_FORWARD_link_Word_dropped_is_linked_forward():
+    """The field refusal is for a SECOND scheme. Here the only field is
+    the caption's own back-link: the back step is done (the caption is
+    bookmarked and a field links home from it), so the forward link and
+    its marker are the whole repair, and nothing gets doubled. It
+    answered "ALREADY LINKED BY A WORD FIELD" and repaired nothing."""
+    xml = _forward_link_dropped()
+
+    out, report = crossrefs.link(xml, labels=("Figure",))
+
+    assert report.linked == ["Figure2"], report.format()
+    assert report.field_form == []
+    mention = paragraph_holding(out, "As Figure 2 shows")
+    assert 'w:anchor="Figure2"' in mention, mention
+    assert out.count('w:name="Figure2txt"') == 1
+    caption = paragraph_holding(out, "Figure 2: The gap over time.")
+    assert 'w:anchor="Figure2txt"' not in caption, "no second back-link"
+    assert caption.count("HYPERLINK") == 1
+    again, second = crossrefs.link(out, labels=("Figure",))
+    assert second.already_linked == ["Figure2"] and again == out
+
+
+def test_a_field_to_the_marker_OUTSIDE_the_caption_is_still_refused():
+    """The field must be the caption's own back-link. One elsewhere is a
+    link this module did not write and cannot read the role of, so the
+    exhibit is reported, as before."""
+    xml = _forward_link_dropped(back_in_caption=False)
+
+    out, report = crossrefs.link(xml, labels=("Figure",))
+
+    assert report.field_form == ["Figure2"], report.format()
+    assert out == xml
+
+
+def test_a_forward_link_that_SURVIVED_is_not_linked_again():
+    """`cap.name not in reaches`. The forward link is still there, as a
+    REF field the marker repair cannot wrap (it names its bookmark
+    bare), so the forward step would put an element link over a field
+    one. Without that clause the caption's field back-link waved it
+    through."""
+    xml = _forward_link_dropped().replace(
+        run("As Figure 2 shows, the gap widens."),
+        run("As ") + _ref_field("Figure2") + run(" shows, the gap widens."))
+
+    out, report = crossrefs.link(xml, labels=("Figure",))
+
+    assert report.field_form == ["Figure2"], report.format()
+    assert 'w:anchor="Figure2"' not in out
+
+
 # --- rehoming a marker: which mentions count, and what stops the walk --
 
 def _marked(anchor: str, text: str, mark: str, bid: int) -> str:

@@ -514,6 +514,38 @@ def _targeted_heads(entries: list[Reference],
     return out
 
 
+def _adopted(r: Reference, convention: Callable[[str, str], str] | None,
+             taken: set[str], targeted: set[str] | None) -> str | None:
+    """The convention's name for `r`, when a link already reaches for it.
+
+    The mirror of the half-linked repair. There, Word took the in-text
+    bookmark and left the link; here the ENTRY never had its bookmark,
+    and a mention links to the name the paper's convention gives the
+    work. That link names no bookmark, so nothing reaches the entry; the
+    name is free, and it is the only one that can be right.
+
+    Read as anything else it went wrong both ways (LI7 SIR-2, 2026-12-11,
+    "(UN 2019b)" linked to `UN2019b`). Taken as a fresh convention name,
+    the mention read as `already` linked, its `UN2019btxt` was never
+    written, and the back-link was removed as dangling. With that twin
+    wrapped by hand first, the twin made the name a COLLISION, the entry
+    was minted `UnitedNations2019b`, and the mention's link still
+    reached nothing.
+
+    So the name is adopted and its twin is DEMANDED, which makes
+    :class:`_Mentions` wrap the surviving link rather than call it done.
+    The twin may already exist: it is this pair's own half, not
+    another's.
+    """
+    if convention is None or not targeted:
+        return None
+    proposed = convention(r.surname, r.year)
+    if proposed in targeted and proposed not in taken \
+            and len(proposed) <= _NAME_BUDGET:
+        return proposed
+    return None
+
+
 def _bookmark_names(entries: list[Reference],
                     paras: list[re.Match[str]],
                     gaps: dict[int, str], *,
@@ -589,10 +621,11 @@ def _bookmark_names(entries: list[Reference],
         demanded = _entry_of(asked, rule) if asked is not None else None
         if demanded in taken:
             demanded = None              # already somebody else's bookmark
-        names[r.index] = (own_names.get(r.index) or demanded
+        adopted = _adopted(r, naming, taken, targeted)
+        names[r.index] = (own_names.get(r.index) or demanded or adopted
                           or _named(r, naming, taken, report))
         twin_name[names[r.index]] = asked or _twin_of(names[r.index], rule)
-        if asked is not None:
+        if asked is not None or names[r.index] == adopted:
             demanded_twin.add(names[r.index])
         taken.add(names[r.index])
     return names, twin_name, demanded_twin

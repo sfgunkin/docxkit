@@ -77,6 +77,7 @@ a layering that will not hold.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import Counter
 
@@ -118,6 +119,7 @@ from ._compare_read import load_parts as load_parts
 from ._compare_read import mask_volatile_fields as mask_volatile_fields
 from ._compare_read import pair_parts as pair_parts
 from ._compare_render import render as render
+from ._xml import word_minted
 
 __all__ = [
     "BUCKETS",
@@ -241,7 +243,30 @@ def compare_docs(a: Doc, b: Doc) -> Report:
         # on any package this reads.
         label = "BUILT" if part.label == "body" else f"BUILT/{part.label}"
         report["integrity"] += integrity(part.xml, label, names)
+
+    # ONE way only. The EDITED side routinely LACKS bookmarks Word
+    # stripped (above), so a two-way layer would fail ordinary ingests;
+    # a name it HOLDS that the built side does not is another matter.
+    # Word mints no such name itself, bar its `_` names and the
+    # `OLE_LINKn` a paste leaves. AFI r8 (2026-12-11): an accepted redline
+    # held three entry bookmarks the clean build had deleted and this
+    # printed EXPECT-CLEAN OK. Measured before it gated: of 690 version
+    # pairs in the corpus whose later file holds such a name, none passed
+    # `--expect-clean` without it (2026-12-12).
+    edited = (set().union(*(bookmark_names(p.xml) for p in b.parts))
+              if b.parts else set())
+    extra = sorted(n for n in edited - names
+                   if not word_minted(n) and not _OLE_LINK_RE.match(n))
+    if extra:
+        report["integrity"].append(
+            f"EDITED: bookmark(s) the built side does not have {extra} — "
+            f"after a redline's accept, tracked.drop_kept_bookmarks")
     return report
+
+
+#: The mark Word leaves on a paste-link: not Word's `_` reserve, and not
+#: the author's (`_cite_audit` reads it the same way).
+_OLE_LINK_RE = re.compile(r"OLE_LINK\d+$")
 
 
 def main() -> None:

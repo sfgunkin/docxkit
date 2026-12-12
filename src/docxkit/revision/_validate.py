@@ -110,7 +110,9 @@ class ValidateReport:
     #: letting a green structure gate claim a check it could not make.
     bookmarks_judged: bool | None = None
     #: Whole PARTS the baseline has and the batch does not. See
-    #: :func:`docxkit.package.missing_parts`.
+    #: :func:`docxkit.package.missing_parts`; a header or footer the batch
+    #: serves slot for slot under another name is not one
+    #: (:func:`docxkit.hygiene.renumbered_furniture`).
     lost_parts: list[str] = field(default_factory=list)
     accept_paths_agree: bool | None = None
     #: Was this batch built on the baseline it is being validated
@@ -501,7 +503,11 @@ def validate(path: str | Path, baseline: str | Path | None = None,
         # The PACKAGE, before its text: the reject-all gate below proves
         # the words round-trip, and a part that is not there has no words
         # for it to read.
-        report.lost_parts = package.missing_parts(parts, base)
+        # by NAME, except a header or footer Compare renumbered: it is
+        # lost only if a slot the baseline gives it prints otherwise now
+        moved = set(_hygiene.renumbered_furniture(parts, base))
+        report.lost_parts = [n for n in package.missing_parts(parts, base)
+                             if n not in moved]
         was, now = _links(base), _links(rejected)
         body_now, body_was = _glyph(_root(rejected)), _glyph(_root(base))
         notes_now = _glyph(_root(rejected, FOOTNOTES))

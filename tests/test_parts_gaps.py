@@ -3185,6 +3185,152 @@ def _typed_footers(mapping: dict[str, str]) -> dict[str, bytes]:
     return parts
 
 
+def _two_sections(first: dict[str, str], second: dict[str, str],
+                  says: dict[str, str]) -> dict[str, bytes]:
+    """Two sections, each giving footer N the named type; `says` is what
+    footer N prints ("" for an empty one)."""
+    def refs(mapping: dict[str, str]) -> str:
+        return "".join(f'<w:footerReference w:type="{t}" '
+                       f'r:id="rId{int(n) + 3}"/>' for n, t in mapping.items())
+    sect = ('<w:sectPr xmlns:r="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships">')
+    parts = make_parts(f"<w:p><w:pPr>{sect}{refs(first)}</w:sectPr>"
+                       f"</w:pPr>{run('one')}</w:p>{para(run('two'))}"
+                       f"{sect}{refs(second)}</w:sectPr>")
+    for n, said in says.items():
+        parts[f"word/footer{n}.xml"] = (
+            f"<w:ftr>{para(run(said)) if said else '<w:p/>'}</w:ftr>"
+            ).encode()
+    parts["[Content_Types].xml"] = (
+        "<Types>" + "".join(f'<Override PartName="/word/footer{n}.xml" '
+                            'ContentType="footer"/>' for n in says)
+        + "</Types>").encode()
+    parts["word/_rels/document.xml.rels"] = (
+        '<Relationships><Relationship Id="rId1" Target="styles.xml"/>'
+        + "".join(f'<Relationship Id="rId{int(n) + 3}" '
+                  f'Target="footer{n}.xml"/>' for n in says)
+        + "</Relationships>").encode()
+    return parts
+
+
+def _li7_sir2() -> tuple[dict[str, bytes], dict[str, bytes]]:
+    """LI7 SIR-2 (2026-12-11), footers only. The baseline's section 1
+    has an inert even footer, the PAGE default and an empty first one;
+    section 2 its own PAGE default and empty first. Compare's raw output
+    renumbers what it keeps and drops footer5."""
+    source = _two_sections({"1": "even", "2": "default", "3": "first"},
+                           {"4": "default", "5": "first"},
+                           {"1": "", "2": "page", "3": "", "4": "page",
+                            "5": ""})
+    batch = _two_sections({"1": "default", "2": "first"},
+                          {"3": "default", "4": "first"},
+                          {"1": "page", "2": "", "3": "page", "4": ""})
+    return source, batch
+
+
+def _unreferenced_footers(parts: dict[str, bytes]) -> list[str]:
+    from docxkit.hygiene import furniture
+    shown = {s.part for s in furniture(parts)}
+    return sorted(n for n in parts if re.fullmatch(r"word/footer\d+\.xml", n)
+                  and n not in shown)
+
+
+def test_the_footer_a_restored_one_DISPLACES_leaves_with_its_reference():
+    """After the carry, section 2's default is footer4 with the source's
+    bytes and its first is footer5, both right. Compare's own copy of
+    the section-2 PAGE footer, footer3, kept its relationship and its
+    content type with no section referencing it: on no page, and a
+    `[PART ADDED] (footer3) «F:PAGE»` in every compare after."""
+    from docxkit.hygiene import furniture_changes
+
+    source, batch = _li7_sir2()
+
+    restore_parts(batch, source, prefixes=("word/footer5.xml",))
+
+    assert _unreferenced_footers(batch) == []
+    assert "word/footer3.xml" not in batch
+    assert b"footer3.xml" not in batch["word/_rels/document.xml.rels"]
+    assert b"/word/footer3.xml" not in batch["[Content_Types].xml"]
+    assert furniture_changes(batch, source) == []
+
+
+def _carried() -> tuple[dict[str, bytes], dict[str, bytes]]:
+    source, batch = _li7_sir2()
+    restore_parts(batch, source, prefixes=("word/footer5.xml",))
+    return source, batch
+
+
+def test_a_footer_served_slot_for_slot_under_ANOTHER_name_is_not_lost():
+    """The baseline's footer3 (section 1's empty first footer) is now
+    Compare's footer2, in the same slot and printing the same."""
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+
+    assert renumbered_furniture(batch, source) == ["word/footer3.xml"]
+
+
+def test_a_slot_that_prints_OTHERWISE_keeps_the_footer_lost():
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+    batch["word/footer2.xml"] = f"<w:ftr>{para(run('draft'))}</w:ftr>".encode()
+
+    assert renumbered_furniture(batch, source) == []
+
+
+def _first_slot_dropped(batch: dict[str, bytes]) -> None:
+    doc = batch["word/document.xml"].decode()
+    batch["word/document.xml"] = re.sub(
+        r'<w:footerReference w:type="first" r:id="rId5"/>', "", doc,
+        count=1).encode()
+
+
+def test_a_slot_the_batch_LACKS_keeps_a_footer_that_PRINTS_lost():
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+    source["word/footer3.xml"] = (
+        f"<w:ftr>{para(run('first page'))}</w:ftr>").encode()
+    _first_slot_dropped(batch)
+
+    assert renumbered_furniture(batch, source) == []
+
+
+def test_an_EMPTY_footer_whose_slot_the_batch_LACKS_is_not_lost():
+    """A slot with no part prints nothing, which is what an empty part
+    prints. AFI r10 (2026-12-12): three empty headers stated in section
+    1, none kept by Compare, and the gate called all three LOST."""
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+    _first_slot_dropped(batch)
+
+    assert renumbered_furniture(batch, source) == ["word/footer3.xml"]
+
+
+def test_a_footer_the_baseline_places_NOWHERE_stays_lost():
+    """Nothing to pair it by: the name is all the gate has."""
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+    source["word/footer9.xml"] = b"<w:ftr><w:p/></w:ftr>"
+
+    assert "word/footer9.xml" not in renumbered_furniture(batch, source)
+
+
+def test_with_a_section_GAINED_no_footer_pairs():
+    from docxkit.hygiene import renumbered_furniture
+
+    source, batch = _carried()
+    doc = batch["word/document.xml"].decode()
+    batch["word/document.xml"] = doc.replace(
+        para(run("two")), f"<w:p><w:pPr><w:sectPr/></w:pPr>{run('two')}"
+        "</w:p>", 1).encode()
+
+    assert renumbered_furniture(batch, source) == []
+
+
 def _footer_types(parts: dict[str, bytes]) -> dict[str, str]:
     """part name -> the section type it is referenced under."""
     doc = parts["word/document.xml"].decode("utf-8")

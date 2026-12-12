@@ -47,6 +47,19 @@ followed directly by its own end), which cover no text. The gap goes back
 on the side that leaves its accepted position as it was: in front of the
 pair when the deletion comes first, after it when the insertion does.
 
+**A marker wrapping the insertion from OUTSIDE** (Month_of_birth R51,
+2026-12-08, backlog S4). "(Kun.uz 2025; UzDaily 2026)" lost its first
+citation field and "; ". Compare deleted both fields and inserted the kept
+one, writing ``UzDaily2026txt``'s start between the pair and its end AFTER
+the ``w:ins``::
+
+    del[field1 ; field2] <start> ins[field2] <end>
+
+So the one tag on the insertion's far side is pulled to its edge as well,
+and the R19 interleave splits the deletion at the field. Measured in Word
+on that shape (2026-12-12): Accept All and Reject All both kept the
+bookmark over ``'UzDaily 2026'``, with one field and two respectively.
+
 **The label carried AWAY from its deleted copy** (Month_of_birth R27,
 2026-11-20, backlog S2). A restructure moved ``(Lee and Lemieux 2010)``
 four sentences on, and Compare wrote the deleted copy early and the
@@ -267,11 +280,21 @@ def _is_points(tags: list[str]) -> bool:
 
 
 def _pull(gap: list[str], ins_body: str, name: str, *,
-          ins_first: bool) -> tuple[str, list[str]] | None:
-    """`ins_body` with `name`'s half from the gap moved to the edge of the
-    insertion it touches, and what stays in the gap; None when the rest of
-    the gap is not point bookmarks or the half is on the wrong side."""
-    tags = gap + _TAG_RE.findall(ins_body)
+          ins_first: bool, far: str = ""
+          ) -> tuple[str, list[str], bool] | None:
+    """`ins_body` with `name`'s halves outside it moved to its edges, what
+    stays in the gap, and whether `far` was used; None when the rest of the
+    gap is not point bookmarks or a half is on the wrong side.
+
+    A half can be in the gap (the R23 shape), or be `far`: the one tag
+    directly on the insertion's OTHER side, after it when the deletion
+    comes first. Month_of_birth R51 (2026-12-08): "(Kun.uz 2025; UzDaily
+    2026)" lost its first citation field, and Compare deleted both fields
+    and inserted the kept one with ``UzDaily2026txt``'s start in the gap
+    and its end after the ``w:ins``. The bookmark held inserted text only,
+    and rejecting dropped it.
+    """
+    tags = gap + _TAG_RE.findall(ins_body) + ([far] if far else [])
     starts = [t for t in tags if t.startswith("<w:bookmarkStart")
               and f'w:name="{name}"' in t]
     bid = _ID_RE.search(starts[0]) if len(starts) == 1 else None
@@ -282,14 +305,19 @@ def _pull(gap: list[str], ins_body: str, name: str, *,
     if len(ends) != 1:
         return None
     moved = [t for t in (starts[0], ends[0]) if t in gap]
+    used = bool(far) and far in (starts[0], ends[0])
     rest = [t for t in gap if t not in moved]
     if len(moved) > 1 or not _is_points(rest):
         return None
+    if used:
+        # `_far_tag` reads only the half that edge can take: a start in
+        # front when the insertion comes first, an end behind when not
+        ins_body = far + ins_body if ins_first else ins_body + far
     if not moved:
-        return ins_body, rest
+        return ins_body, rest, used
     if moved[0] is starts[0]:           # a start before the insertion
-        return None if ins_first else (moved[0] + ins_body, rest)
-    return (ins_body + moved[0], rest) if ins_first else None  # an end after
+        return None if ins_first else (moved[0] + ins_body, rest, used)
+    return (ins_body + moved[0], rest, used) if ins_first else None
 
 
 def _neighbour_candidates(xml: str, lost: set[str],
@@ -324,13 +352,17 @@ def _candidates(xml: str, lost: set[str],
     for pattern, ins_first in ((_DEL_INS_RE, False), (_INS_DEL_RE, True)):
         for m in pattern.finditer(xml):
             gap = _TAG_RE.findall(m.group("gap"))
+            far = _far_tag(xml, m.start(), m.end(), ins_first=ins_first)
+            # the far tag too: before an insertion that comes first it is
+            # a START, the only half that carries the name
             names = [n for n in BOOKMARK_NAME_RE.findall(
-                         m.group("ib") + m.group("gap")) if n in lost]
+                         m.group("ib") + m.group("gap") + far) if n in lost]
             dele = _children(m.group("db")) if names else None
             if dele is None:
                 continue
             for name in dict.fromkeys(names):
-                pulled = _pull(gap, m.group("ib"), name, ins_first=ins_first)
+                pulled = _pull(gap, m.group("ib"), name, ins_first=ins_first,
+                               far=far)
                 ins = _children(pulled[0]) if pulled else None
                 if pulled is None or ins is None:
                     continue
@@ -339,7 +371,27 @@ def _candidates(xml: str, lost: set[str],
                 if new is not None:
                     rest = "".join(pulled[1])
                     new = new + rest if ins_first else rest + new
-                    yield _Candidate(name, m.start(), m.end(), new)
+                    start, end = m.start(), m.end()
+                    if pulled[2]:
+                        start -= len(far) if ins_first else 0
+                        end += 0 if ins_first else len(far)
+                    yield _Candidate(name, start, end, new)
+
+
+#: One bookmark tag, read at the far edge of an insertion.
+_END_AT_RE = re.compile(r"<w:bookmarkEnd\b[^>]*/>")
+_START_BEFORE_RE = re.compile(r"<w:bookmarkStart\b[^>]*/>\Z")
+
+
+def _far_tag(xml: str, start: int, end: int, *, ins_first: bool) -> str:
+    """The bookmark tag directly on the insertion's far side of a pair at
+    ``xml[start:end]``: an end right after it when the deletion comes
+    first, a start right before it when the insertion does; else ""."""
+    if ins_first:
+        m = _START_BEFORE_RE.search(xml, max(0, start - 400), start)
+    else:
+        m = _END_AT_RE.match(xml, end)
+    return m.group(0) if m else ""
 
 
 def _names(xml: str) -> set[str]:

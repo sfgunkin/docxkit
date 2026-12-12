@@ -1085,21 +1085,33 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
             # taken out by the author, nothing here can tell; a paper
             # that keeps a caption without one says so with `only=`.
 
+        # Re-find the caption: earlier edits have shifted every offset.
+        current = next((c for c in find_captions(xml, labels=labels)
+                        if c.name == cap.name), None)
+        if current is None:                     # pragma: no cover - defensive
+            continue
+
         # A field already points here and the marker it needs is NOT
         # there, so linking would stack a second scheme on the same
         # caption. Say so; do not silently double it. An exhibit whose
         # markers are both present is past this: `reaches` holds every
         # field target, so a direction still reached by a field is not
         # one of the directions below.
+        #
+        # Except when the one field is the caption's OWN back-link and
+        # the caption is bookmarked: the back step is then done (it runs
+        # only when `mention_name` is unreached or the caption bookmark
+        # is missing), and the forward link and its marker are the whole
+        # repair, with no field in that direction to double. That is the
+        # ordinary author round: Word drops the link of a reworded
+        # paragraph and rewrites every surviving back-link as a field on
+        # save (LI7 H4, 2026-12-12).
+        back_only = (have_cap and cap.name not in reaches
+                     and cap.mention_name
+                     in field_targets(xml[current.start:current.end]))
         if fielded & {cap.name, cap.mention_name} and not (
-                have_cap and have_txt):
+                have_cap and have_txt) and not back_only:
             report.field_form.append(cap.name)
-            continue
-
-        # Re-find the caption: earlier edits have shifted every offset.
-        current = next((c for c in find_captions(xml, labels=labels)
-                        if c.name == cap.name), None)
-        if current is None:                     # pragma: no cover - defensive
             continue
 
         # Can the caption take its back-link? Asked BEFORE the forward

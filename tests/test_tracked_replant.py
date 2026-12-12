@@ -239,6 +239,75 @@ def test_an_END_after_an_insertion_that_comes_first_is_pulled_in_too():
     assert _marked(rej) == _marked(acc) == "Chen and Park 2021"
 
 
+# --- the kept field of a pair whose first field was deleted ---------------
+#
+# Month_of_birth R51 (2026-12-08), measured in Word 2026-12-12 on the same
+# shape: "(Kun.uz 2025; UzDaily 2026)" lost its first citation field and
+# "; ". Compare deleted both fields and inserted the kept one, with its
+# marker's START between the deletion and the insertion and its END after
+# the insertion: a bookmark over inserted text only, which rejecting drops.
+
+KUN = '<w:bookmarkStart w:id="4" w:name="Kun2025txt"/>'
+GROUP = (f'<w:del w:id="10" {REV}>' + _field("Kun2025", "Kun.uz 2025",
+                                             deleted=True)
+         + '<w:bookmarkEnd w:id="4"/>' + _drun("; ")
+         + _field("Chen2021", "Chen and Park 2021", deleted=True) + "</w:del>")
+KEPT_FIELD = (f'<w:ins w:id="11" {REV}>'
+              + _field("Chen2021", "Chen and Park 2021")
+              + "</w:ins>")
+PAIR_ORIGINAL = document(
+    '<w:p>' + run("Mixed (", preserve=True) + KUN
+    + _field("Kun2025", "Kun.uz 2025") + '<w:bookmarkEnd w:id="4"/>'
+    + run("; ", preserve=True) + MARK.format(i=5)
+    + _field("Chen2021", "Chen and Park 2021") + END.format(i=5)
+    + run(").") + "</w:p>")
+
+
+def _kept_field(*, ins_first: bool = False) -> dict[str, bytes]:
+    if ins_first:
+        return _redline(run(" (", preserve=True), KUN, MARK.format(i=12),
+                        KEPT_FIELD, END.format(i=12), GROUP, run(")."))
+    return _redline(run(" (", preserve=True), KUN, GROUP, MARK.format(i=12),
+                    KEPT_FIELD, END.format(i=12), run(")."))
+
+
+def test_the_KEPT_field_of_a_pair_loses_its_marker_on_reject():
+    """The premise, in the form Word wrote it."""
+    acc, rej = _views(_kept_field())
+
+    assert _marked(acc) == "Chen and Park 2021"
+    assert _marked(rej) == "LOST"
+
+
+def test_a_marker_WRAPPING_the_inserted_field_is_set_over_both_copies():
+    """Its end, outside the insertion, is pulled to the insertion's edge,
+    and the deletion is split at the field. Word's Accept All and Reject
+    All on that redline both kept the marker over the citation."""
+    parts = _kept_field()
+    acc0, rej0 = _views(parts)
+
+    done = tracked.replant_reinserted_bookmarks(
+        parts, {DOC: PAIR_ORIGINAL.encode()})
+
+    acc, rej = _views(parts)
+    assert [d.split(":")[0] for d in done] == ["bookmark 'Chen2021txt'"]
+    assert _marked(rej) == _marked(acc) == "Chen and Park 2021"
+    assert visible_text(acc) == visible_text(acc0)
+    assert visible_text(rej) == visible_text(rej0)
+    assert parts[DOC].decode().count(END.format(i=12)) == 1, \
+        "the end it pulled in is not left behind as well"
+
+
+def test_a_marker_STARTING_before_an_insertion_that_comes_first_too():
+    parts = _kept_field(ins_first=True)
+
+    tracked.replant_reinserted_bookmarks(parts, {DOC: PAIR_ORIGINAL.encode()})
+
+    acc, rej = _views(parts)
+    assert _marked(rej) == _marked(acc) == "Chen and Park 2021"
+    assert parts[DOC].decode().count(MARK.format(i=12)) == 1
+
+
 def test_a_gap_holding_a_bookmark_that_COVERS_text_is_left_alone():
     """Moving a start whose end is elsewhere would move the range it
     covers, which neither view's text can show — so the pair is not
