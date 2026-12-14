@@ -1572,7 +1572,7 @@ def test_the_scaffold_is_seeded_on_the_FIRST_revision():
     assert doc.ranges == [revs[0].Range], doc.added
 
 
-def test_a_comment_Word_REFUSES_seeds_nothing_and_says_why():
+def test_a_comment_Word_REFUSES_seeds_nothing_and_says_why(monkeypatch):
     """Word busy or the range gone: the count says 0, so `_resolve_math`
     does not report a scaffold the XML pass will look for in vain, and
     the note carries Word's own words to the report."""
@@ -1583,7 +1583,7 @@ def test_a_comment_Word_REFUSES_seeds_nothing_and_says_why():
     def refuse(rng: Any, text: str) -> None:
         raise RuntimeError("call was rejected by callee")
 
-    doc.Comments.Add = refuse
+    monkeypatch.setattr(doc.Comments, "Add", refuse)
     notes: list[str] = []
 
     assert _seed_scaffold(doc, lambda ctx: "R", None, notes) == 0
