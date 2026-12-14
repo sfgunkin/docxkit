@@ -77,6 +77,7 @@ from docxkit import (
     revisions,
     tables,
     tracked,
+    wordcount,
 )
 from docxkit.console import utf8_stdout
 from docxkit.testing import read_bytes
@@ -182,6 +183,12 @@ def routines(blob: bytes) -> dict[str, Routine]:
         # to a part the package lacks.
         "hygiene.furniture": lambda: _furniture_size(dict(raw)),
         "probe": lambda: _probe_size(dict(raw)),
+        # The journal-cap buckets. Reached by no oracle until its zone
+        # rules changed (BACKLOG S2, 2026-12-14): an appendix opened by a
+        # sentence and exhibits read as references moved 788 of 2,042
+        # documents, measured by a scratch script this line replaces.
+        "wordcount.count": lambda: tuple(
+            wordcount.count(dict(raw)).as_dict().values()),
     }
 
 

@@ -52,6 +52,46 @@ APPENDIX_RE = re.compile(
 # the shared caption definition, plus the abbreviated form
 _CAPTION_RE = caption_re((*DEFAULT_LABELS, "Fig."))
 
+# What follows the appendix WORD in a heading's label form: an optional
+# identifier and then a separator — "Appendix 2. Estimation of …",
+# "Appendix A, en dash, Background", "Appendix:". A hyphen counts only with
+# space before it: "Appendix-based estimates" is a sentence.
+_LABEL_TAIL_RE = re.compile(r"(?:\s+[^\W_][\w.]*)?(?:\s*[.:–—]|\s+-)")
+# A sentence end: the stop, any closing quote or bracket, then a space or
+# the end. A heading has none; the prose that opens on "Appendix" does.
+_SENTENCE_END_RE = re.compile(r"[.!?…][\"”’)\]]*(?:\s|$)")
+# A table-of-contents line reads exactly like the heading it lists
+# ("Annex A Detailed statistical tables 38") and sits before the text.
+_TOC_STYLE_RE = re.compile(r'<w:pStyle w:val="TOC\d*"')
+
+
+def _opens_appendix(frag: str, text: str, m: re.Match[str]) -> bool:
+    """Is a paragraph that `appendix_re` matched the appendix's HEADING?
+
+    Not every paragraph that opens on the word. AFI's body paragraph
+    "Appendix Table A3 reports all three thresholds — 50, 55 and 60 — …",
+    made its own paragraph by a break on 2026-12-13, opened the zone in
+    the middle of Data and Methodology, and 4,447 words of Results and
+    Discussion counted as appendix with no word changed.
+
+    Measured on 2,041 corpus documents (2026-12-14): 1,817 paragraphs
+    match the pattern. 1,370 carry a heading style. Of the 447 that do
+    not, every heading either has the label form (`_LABEL_TAIL_RE`) or
+    no sentence end at all ("APPENDIX TABLES", "Appendix B Perceptions
+    of catastrophes and beliefs about climate change …", 18 words), and
+    every sentence of prose ("Appendix 3 contains …", "Appendix 5,
+    Table A4 lists …") has a sentence end and no label separator. A cap
+    on the length would have been wrong both ways: headings run to 19
+    words, and "Annex B provides some examples …" is 12.
+    """
+    if _TOC_STYLE_RE.search(frag):
+        return False
+    if heading_level(frag) is not None:
+        return True
+    if _LABEL_TAIL_RE.match(text, m.end()):
+        return True
+    return _SENTENCE_END_RE.search(text) is None
+
 
 @dataclass(frozen=True)
 class Counts:
@@ -119,10 +159,28 @@ def count(parts: Parts, *,
 
     Zones are switched by heading TEXT (`references_re`, `appendix_re`
     against the stripped paragraph), not by style: the papers' reference
-    headings are reliable words and unreliable styles. Once a zone opens
-    it runs to the next zone switch or the end — inside references or
+    headings are reliable words and unreliable styles. The appendix
+    pattern is anchored at the start only, so a paragraph it matches must also
+    read as a heading (:func:`_opens_appendix`); `references_re` is
+    anchored at both ends and needs no such test. Once a zone opens it
+    runs to the next zone switch or the end — inside references or
     appendix everything (tables, captions, math) counts into that zone's
     bucket, because that is how journal exclusions are phrased.
+
+    With one exception: a CAPTION ends the references zone. The house
+    style puts the main tables and figures after the reference list, and
+    read as references they disappeared from every cap that excludes
+    "references" while including "tables and figures" — AFI's Tables 1 to 5
+    counted 0 in `tables` (2026-12-14). A reference list holds no
+    caption, so `total(exclude=["references"])` keeps meaning
+    "everything but the reference list". The notes under such an exhibit
+    count as prose, as they do when the exhibit stands in the text.
+
+    A caption, and not a table: WB_Legacies sets its whole reference list
+    in a table, 23 versions of it in the corpus, and ending the zone at
+    the first table moved 4,386 words of entries into `tables`. The
+    exhibits that follow a list are captioned above, as the house style
+    sets a table, so the caption is reached first.
 
     There is deliberately no abstract bucket: abstracts have no reliable
     terminator, and a bucket that guesses would be trusted. Papers that
@@ -144,8 +202,11 @@ def count(parts: Parts, *,
             continue
         if references_re.match(text):
             zone = "references"
-        elif appendix_re.match(text):
+        elif ((m := appendix_re.match(text)) is not None
+              and _opens_appendix(frag, text, m)):
             zone = "appendix"
+        elif zone == "references" and _CAPTION_RE.match(text):
+            zone = None                          # exhibits after the list
         prose, math = _para_words(frag)
         if zone is not None:
             tally[zone] += prose + math

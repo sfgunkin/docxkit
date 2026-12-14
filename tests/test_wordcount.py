@@ -99,6 +99,118 @@ def test_tables_inside_the_appendix_count_as_appendix():
     assert counts.tables == 2           # only the main-text table
 
 
+# --- the appendix zone opens at a HEADING (AFI, 2026-12-14) ---------------
+
+@pytest.mark.parametrize("sentence", [
+    # AFI's: a cross-reference made its own paragraph by a break
+    "Appendix Table A3 reports all three thresholds — 50, 55 and 60 — "
+    "for the sorting gaps.",
+    "Appendix 3 contains a detailed diagnosis for Romania.",
+    "Appendix 5, Table A4 lists the sources.",
+    "Annex B provides some examples.",
+    "Appendix-based estimates agree.",
+])
+def test_a_sentence_opening_on_Appendix_stays_in_the_main_text(sentence):
+    """On AFI one such paragraph, mid-way through Data and Methodology,
+    sent the Results and the Discussion into `appendix`: 4,447 words
+    moved by a paragraph break, no word changed."""
+    body = p("Four words of prose.") + p(sentence) + p("Results follow here.")
+
+    counts = count(make_parts(body))
+
+    assert counts.appendix == 0
+    assert counts.prose == 4 + len(sentence.split()) + 3
+
+
+@pytest.mark.parametrize("heading", [
+    "Appendix",
+    "APPENDIX TABLES",
+    "Appendix:",
+    "Appendix 2. Estimation of the short-term elasticity between NO2 "
+    "emissions and economic activity: The case of China",
+    "Appendix A – Background information on four disasters",
+    "Appendix A - Background",
+    "Appendix: List WW2 losses as % of population, by country.",
+    # 18 words and no separator, but no sentence end either
+    "Appendix B Perceptions of catastrophes and beliefs about climate "
+    "change and willingness to pay taxes to combat effects",
+])
+def test_an_unstyled_appendix_HEADING_still_opens_the_zone(heading):
+    """The corpus's unstyled appendix headings (2026-12-14): each has
+    the label form — the word, an identifier, a separator — or no
+    sentence end. A length cap would have refused the long ones."""
+    body = p("Body text.") + p(heading) + p("Three appendix words.")
+
+    counts = count(make_parts(body))
+
+    assert (counts.prose, counts.appendix) == (2, len(heading.split()) + 3)
+
+
+def test_a_STYLED_heading_opens_the_zone_whatever_it_says():
+    body = (p("Body text.")
+            + p("Appendix tables are reported below.", style="Heading1")
+            + p("Three appendix words."))
+
+    assert count(make_parts(body)).appendix == 5 + 3
+
+
+def test_a_table_of_contents_line_does_not_open_the_zone():
+    """A TOC entry reads like the heading it lists, page number glued on,
+    and sits before the text: "Annex ADetailed statistical tables38"
+    opened the zone at the top of the FBiH basket report, and 12,036
+    words of main text counted as annex."""
+    body = (p("Annex ADetailed statistical tables38", style="TOC1")
+            + p("Four words of prose.")
+            + p("Annex A. Detailed statistical tables")
+            + p("Annex words."))
+
+    counts = count(make_parts(body))
+
+    assert counts.prose == 4 + 4         # the TOC line is a prose line
+    assert counts.appendix == 5 + 2
+
+
+# --- exhibits after the reference list (house style) ----------------------
+
+EXHIBITS_AT_END = (
+    p("Two plain sentences here.")                    # prose: 4
+    + p("References")                                 # references: 1
+    + p("Author, A. 2020. A cited work.")             # references: 6
+    + p("Table 1. Summary statistics")                # captions: 4
+    + tbl("Country", "Value")                         # tables: 2
+    + p("Notes: Five words of notes.")                # prose: 5
+    + p("Figure 1. A trend")                          # captions: 4
+    + p("Appendix A. Extra material")                 # appendix: 4
+    + p("Table A1. More")                             # appendix: 3
+    + tbl("appendix", "table", "cells")               # appendix: 3
+)
+
+
+def test_exhibits_after_the_reference_list_are_not_references():
+    """The house style puts the main tables and figures after the list.
+    Read as references they vanished from the cap AFI's journal sets,
+    10,000 words "including tables, figures and footnotes":
+    `total(exclude=["references"])` dropped exactly the exhibits it was
+    meant to count."""
+    counts = count(make_parts(EXHIBITS_AT_END))
+
+    assert counts == Counts(prose=4 + 5, captions=8, tables=2,
+                            references=7, appendix=10)
+    assert counts.total(exclude=["references"]) == 9 + 8 + 2 + 10
+
+
+def test_a_reference_list_SET_IN_A_TABLE_stays_references():
+    """A caption ends the list, a table does not: WB_Legacies sets its
+    entries in a table (23 versions in the corpus), and ending the zone
+    at a table moved 4,386 words of entries into `tables`."""
+    body = (p("Body text.") + p("References")
+            + tbl("Besley, T. 2020. Values.", "Smith, J. 2019. Work."))
+
+    counts = count(make_parts(body))
+
+    assert (counts.references, counts.tables) == (1 + 8, 0)
+
+
 def test_russian_zone_headings_switch_too():
     body = p("Текст статьи.") + p("Литература") + p("Иванов 2020")
     counts = count(make_parts(body))
