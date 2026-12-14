@@ -835,11 +835,12 @@ def test_both_link_forms_count_as_mentions():
 
 
 def test_relinking_an_unlinked_run_leaves_one_rstyle():
-    """unlink_by_anchor leaves run properties alone by design, so a
-    wipe-and-rebuild round re-links a run that still carries the
-    Hyperlink style. Two rStyle children is an rPr Word's schema
-    rejects — 24 of them on Parental Style's R2 pass, and only lint
-    could see it.
+    """unlink_by_anchor left run properties alone by design until
+    2026-12-14, so a wipe-and-rebuild round re-linked a run that still
+    carried the Hyperlink style. It takes the style off now, but a run
+    some other tool left styled can still arrive here. Two rStyle
+    children is an rPr Word's schema rejects — 24 of them on Parental
+    Style's R2 pass, and only lint could see it.
     """
     from docxkit.crossrefs import _with_hyperlink_style
 

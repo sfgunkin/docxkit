@@ -1304,9 +1304,17 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     of its links as ``fldChar HYPERLINK`` fields (the reference entries,
     on Parental Style), and an element-only pass leaves those in place,
     where they silently veto :func:`link_all`'s entry back-links.
-    Returns ``(xml, links_unwrapped, bookmarks_removed)``. Run
-    properties are left as they are — stripping a legacy link's explicit
-    colouring is a formatting decision, not a linking one.
+    Returns ``(xml, links_unwrapped, bookmarks_removed)``.
+
+    **The label loses the link's STYLE with the link.** ``Hyperlink`` /
+    ``FollowedHyperlink`` is what the link looked like, not formatting
+    of the words, and left on them it prints them blue and underlined,
+    linking nowhere — and :func:`docxkit.edit.replace_in_para` refuses
+    them as a link's label, so the re-cite that follows an unlink could
+    not run (LI7 SIR-4, 2026-12-13; until then this said run properties
+    were "left as they are"). Explicit ``w:color`` / ``w:u`` on a run are
+    still left alone: stripping a legacy link's own colouring is a
+    formatting decision, not a linking one.
     """
     anchor_re = re.compile(pattern)
     from ._xml import (
@@ -1316,6 +1324,7 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
         INSTR_ANCHOR_RE,
         INSTR_RE,
     )
+    from .edit import _drop_link_style
     unwrapped = 0
 
     def _unwrap(m: re.Match[str]) -> str:
@@ -1323,7 +1332,7 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
         if not anchor_re.search(html.unescape(m.group(1))):
             return m.group(0)
         unwrapped += 1
-        return m.group(2)
+        return _drop_link_style(m.group(2))
 
     def _drop_ghost(m: re.Match[str]) -> str:
         # a self-closing empty hyperlink: nothing visible, pure junk
@@ -1356,7 +1365,7 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
                         else rm.group(0)),
             xml[s:e])
         out.append(xml[pos:s])
-        out.append(span)
+        out.append(_drop_link_style(span))
         pos = e
         unwrapped += 1
     out.append(xml[pos:])

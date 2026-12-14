@@ -1522,9 +1522,45 @@ def _label_spans(para_xml: str, anchor: str) -> list[tuple[int, int]]:
 #: tolerant, per CONTRIBUTING's second trap: `<w:rStyle w:val="Hyperlink"/>`
 #: written the other way round is the same element, and a pattern that
 #: spells one order leaves the blue underline on words that no longer
-#: link anywhere.
+#: link anywhere. `FollowedHyperlink` is the same look after a click —
+#: Word writes it into the run when the author follows the link and
+#: saves — so it is the link's too, and goes with it.
 _HYPERLINK_STYLE_RE = re.compile(
-    r'<w:rStyle\b[^>]*\bw:val="Hyperlink"[^>]*/>')
+    r'<w:rStyle\b[^>]*\bw:val="(?:Followed)?Hyperlink"[^>]*/>')
+
+
+def _drop_link_style(span_xml: str) -> str:
+    """Every run in `span_xml` without the link's own character style.
+
+    For words whose link has gone and which stay: the ``Hyperlink`` (or
+    ``FollowedHyperlink``) style is what the link LOOKED like, and left
+    behind it prints the words blue and underlined, linking nowhere —
+    and :func:`replace_in_para` then refuses them as a link's label,
+    which is the next step of every unlink-then-recite repair (LI7
+    SIR-4, 2026-12-13). Explicit ``w:color`` / ``w:u`` stay: those are
+    the run's own formatting, whoever wrote them.
+
+    Only the LIVE properties are touched: a tracked formatting change's
+    snapshot of the old ones is a record, and keeps what it recorded. A
+    run whose only property was the style loses the emptied ``w:rPr``
+    as well; a run without the style is returned byte for byte.
+    """
+    def unstyled(m: re.Match[str]) -> str:
+        run = m.group(0)
+        own = own_properties(run, "rPr")
+        if own is None:
+            return run
+        lo, hi, inner = own
+        live = live_properties(inner)
+        bare = _HYPERLINK_STYLE_RE.sub("", live)
+        if bare == live:
+            return run
+        rest = inner[len(live):]
+        if not (bare + rest).strip(XML_WS):
+            return run[:lo] + run[hi:]
+        opened = run.index(">", lo) + 1
+        return run[:opened] + bare + rest + run[hi - len("</w:rPr>"):]
+    return RUN_RE.sub(unstyled, span_xml)
 
 
 def _renders_nothing(run_xml: str) -> bool:
