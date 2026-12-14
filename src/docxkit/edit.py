@@ -1417,18 +1417,51 @@ def _insert_between_labels(para_xml: str, runs: list[re.Match[str]],
                     f"text can say. Anchor so the marker is outside `old`, "
                     f"or pass allow_notes=True (the words then go after "
                     f"it).")
-    # the face the words take: the nearest PLAIN run, before them if
-    # there is one — prose the sentence already has, never a label
-    in_label = {i for lab in labels for i in range(lab.first, lab.last + 1)}
-    plain = [i for i, (lo, hi) in enumerate(spans)
-             if lo < hi and i not in in_label]
-    before = [i for i in plain if spans[i][1] <= at]
-    source = before[-1] if before else (plain[0] if plain else None)
-    rpr = _live_rpr(runs[source].group(0)) if source is not None else ""
+    rpr = _plain_look(runs, spans, labels, at)
     space = ' xml:space="preserve"' if words != words.strip() else ""
     return insert_in_para(
         para_xml, place,
         f"<w:r>{rpr}<w:t{space}>{escape(words)}</w:t></w:r>")
+
+
+#: What makes a label LOOK like a link, beyond its style: the underline
+#: and the colour Word writes beside the style, or instead of it.
+_LINK_LOOK_RE = re.compile(
+    r'<w:rStyle\b[^>]*\bw:val="(?:Followed)?Hyperlink"[^>]*/>'
+    r"|<w:u\b[^>]*/>|<w:color\b[^>]*/>")
+
+
+def _plain_look(runs: list[re.Match[str]], spans: list[tuple[int, int]],
+                labels: list[_Label], at: int) -> str:
+    """The look new words take at offset `at`, as a whole ``w:rPr``, or "".
+
+    The nearest PLAIN run's — before the words if there is one, else the
+    first after — because that is prose the sentence already has, and in
+    a manuscript whose house style puts the face and size on every run a
+    run with no properties prints in the style's size instead: AFI's
+    exhibit source lines are 10 pt run by run in a 12 pt style, and
+    ", and Eurostat (2026)" went in at 12 pt in 18 of them (r15,
+    2026-12-14). Never a label's as it stands: a link's look on words
+    that link nowhere is a false signal no text gate sees.
+
+    With no plain run at all — a source line that is one linked
+    citation — the nearest label's look WITHOUT the link (style,
+    underline, colour), which still carries the face and size.
+    `spans` and `at` must count in the same offsets; which offsets is
+    the caller's business. Live properties only (:func:`_live_rpr`).
+    """
+    in_label = {i for lab in labels for i in range(lab.first, lab.last + 1)}
+    shown = [i for i, (lo, hi) in enumerate(spans) if lo < hi]
+    plain = [i for i in shown if i not in in_label]
+    pool = plain or shown
+    if not pool:
+        return ""
+    before = [i for i in pool if spans[i][1] <= at]
+    rpr = _live_rpr(runs[before[-1] if before else pool[0]].group(0))
+    if plain or not rpr:
+        return rpr
+    inner = _LINK_LOOK_RE.sub("", rpr[len("<w:rPr>"):-len("</w:rPr>")])
+    return f"<w:rPr>{inner}</w:rPr>" if inner.strip(XML_WS) else ""
 
 
 class _Link(NamedTuple):
@@ -1868,7 +1901,8 @@ def _outside(runs: list[re.Match[str]], span: tuple[int, int],
 
 def insert_in_para(para_xml: str, at: int, content: str, *,
                    allow_hyperlink: bool = False,
-                   allow_bookmark: bool = False) -> str:
+                   allow_bookmark: bool = False,
+                   rpr: str | None = None) -> str:
     """Splice `content` into a paragraph at VISIBLE offset `at`.
 
     The other half of :func:`replace_in_para`, and it did not exist:
@@ -1894,6 +1928,21 @@ def insert_in_para(para_xml: str, at: int, content: str, *,
     `content` goes in as XML when it starts with ``<`` — a run, an
     ``m:oMath``, a whole hyperlink — and is wrapped in a run otherwise,
     escaped, with ``xml:space="preserve"`` when it has edge whitespace.
+
+    **Plain text takes the look of the words around it.** `rpr` is that
+    run's properties: ``None`` (the default) for the look of the run it
+    lands inside, or — between runs — of the nearest plain run, before
+    it if there is one (:func:`_plain_look`); a whole
+    ``<w:rPr>…</w:rPr>`` for an explicit look; ``""`` for a run with no
+    properties. Until 2026-12-14 the run had none, and the house style
+    puts the face and size on every run, so new words printed in the
+    paragraph STYLE's size: ", and Eurostat (2026)" at 12 pt inside 18
+    exhibit source lines set at 10 pt on AFI (r15), and two figure
+    notes before it (r9). Every gate passed both, and so did the
+    author's accept; a Word render found the first by eye. A caller
+    passing text means words that look like their neighbours, which is
+    what `replace_in_para` and `replace_with_runs` already wrote.
+    `rpr` with XML `content` is refused: the XML carries its own look.
 
     At a run boundary nothing is split. INSIDE a run the run is REBUILT
     as two through :func:`set_run_text` — never spliced — so its
@@ -1947,10 +1996,19 @@ def insert_in_para(para_xml: str, at: int, content: str, *,
         raise AnchorError(
             f"insert_in_para: offset {at} is outside the paragraph's "
             f"{end} visible characters")
+    words: str | None = None
     if not content.lstrip().startswith("<"):
         tag = ('<w:t xml:space="preserve">'
                if content != content.strip() else "<w:t>")
-        content = f"<w:r>{tag}{escape(content)}</w:t></w:r>"
+        words = f"{tag}{escape(content)}</w:t></w:r>"
+    elif rpr is not None:
+        raise AnchorError(
+            f"insert_in_para: rpr= sets the look of plain TEXT, and "
+            f"{content.lstrip()[:40]!r} is XML, which carries its own")
+    if rpr and _WHOLE_RPR_RE.fullmatch(rpr) is None:
+        raise AnchorError(
+            f"insert_in_para: rpr must be a whole <w:rPr>…</w:rPr>, '' or "
+            f"None, not {rpr[:40]!r}")
 
     protected = (
         ([(m.start(), m.end())
@@ -1970,8 +2028,18 @@ def insert_in_para(para_xml: str, at: int, content: str, *,
          "a tracked revision — the content would join it"),
     )
 
-    if (inside := next(((i, s) for i, (s, e) in enumerate(spans)
-                        if s < at < e), None)) is not None:
+    inside = next(((i, s) for i, (s, e) in enumerate(spans) if s < at < e),
+                  None)
+    if words is not None:
+        # INSIDE a run the words join it, so they take its look — a
+        # label's too, when `allow_hyperlink` lets them in; between runs,
+        # the prose's (`_plain_look`).
+        look = (rpr if rpr is not None
+                else _live_rpr(runs[inside[0]].group(0)) if inside is not None
+                else _plain_look(runs, spans,
+                                 _label_spans_in(para_xml, runs, spans), at))
+        content = f"<w:r>{look}{words}"
+    if inside is not None:
         return _split_run(para_xml, runs[inside[0]], at - inside[1], content,
                           protected=protected,
                           allow_hyperlink=allow_hyperlink, at=at)
