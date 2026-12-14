@@ -28,6 +28,7 @@ from .._xml import (
     FOOTNOTES,
     INSTR_ANCHOR_RE,
     NOTE_DEF_RE,
+    NOTE_REF_RE,
     WORD_ANCHOR,
     Parts,
     internal_links,
@@ -1129,15 +1130,24 @@ def moved_footnotes(parts: Parts,
     only added a word to was the shape too, and `ship` said its
     reference moved (Month_of_birth R48, 2026-12-08: footnote 12, one
     inserted " statistically", the rest of the note untouched).
+
+    "New in this batch" is read off the REFERENCE, not the id: a note
+    whose every reference sits inside an insertion goes when its
+    reference goes, so it did not move — it was added. The id alone
+    misses it whenever the batch renumbers: Aging_Well R155 (2026-12-14)
+    added note 10 and pushed the old 10-15 to 11-16, the new note took
+    over an id the baseline used, and the build said rejecting emptied
+    it.
     """
     was = {int(m.group(1)): visible_text(m.group(2))
            for m in _MOVED_NOTE_RE.finditer(
                baseline.get(FOOTNOTES, b"").decode("utf-8"))}
+    added = _added_notes(parts)
     out: list[int] = []
     for m in _MOVED_NOTE_RE.finditer(
             parts.get(FOOTNOTES, b"").decode("utf-8")):
         nid, body = int(m.group(1)), m.group(2)
-        if nid < 1 or not was.get(nid, "").strip():
+        if nid < 1 or nid in added or not was.get(nid, "").strip():
             continue                    # separators, and notes that are new
         # Either name in any spelling: asked for `<w:ins ` and `<w:del `,
         # an insertion whose name a tab or a newline ended was none.
@@ -1179,6 +1189,17 @@ def emptied_footnotes(rejected: Parts,
     So: reject, and compare the note's own words against the baseline's.
     What comes back is the condition the message describes — a
     definition rejecting would empty — and nothing else.
+
+    **Which baseline note is "the note's own" is read off the reference
+    order** when both bodies reference the same number of notes: Word
+    numbers notes by where their references stand, and a batch that adds
+    one renumbers every note after it. Paired by id, Aging_Well R155
+    (2026-12-14) set the rejected view's id 10 — which no longer exists,
+    its reference rejected with the note — against the baseline's ASCOT
+    note 10, which had come back word for word as id 11. A candidate no
+    reference to which survives the reject is a note the reject removes
+    whole, reference and all; nothing is left to be empty. Where the
+    counts differ the pairing cannot hold, and the id is what is left.
     """
     def words(parts: Parts) -> dict[int, str]:
         return {int(m.group(1)): visible_text(m.group(2)).strip()
@@ -1186,7 +1207,39 @@ def emptied_footnotes(rejected: Parts,
                     parts.get(FOOTNOTES, b"").decode("utf-8"))}
 
     was, now = words(baseline), words(rejected)
-    return [nid for nid in candidates if now.get(nid, "") != was.get(nid, "")]
+    order_now, order_was = _note_order(rejected), _note_order(baseline)
+    paired = (dict(zip(order_now, order_was, strict=True))
+              if order_now and len(order_now) == len(order_was) else None)
+    out: list[int] = []
+    for nid in candidates:
+        if paired is None:
+            own = nid
+        elif nid in paired:
+            own = paired[nid]
+        else:
+            continue
+        if now.get(nid, "") != was.get(own, ""):
+            out.append(nid)
+    return out
+
+
+def _note_order(parts: Parts) -> list[int]:
+    """The body's footnote ids in the order their references stand."""
+    body = parts.get("word/document.xml", b"").decode("utf-8")
+    return [int(i) for i in NOTE_REF_RE["footnote"].findall(body)]
+
+
+def _added_notes(parts: Parts) -> set[int]:
+    """Footnotes every reference to which sits inside an insertion.
+
+    Rejecting takes the reference and the note with it: a note the batch
+    ADDED, whatever id it was given. A note the body does not reference
+    at all is not one — nothing says where it stands.
+    """
+    body = parts.get("word/document.xml", b"").decode("utf-8")
+    kept = set(NOTE_REF_RE["footnote"].findall(_INSERTED_RE.sub("", body)))
+    return {int(i) for i in NOTE_REF_RE["footnote"].findall(body)
+            if i not in kept}
 
 
 def _shown(text: str, *, limit: int = 12) -> str:

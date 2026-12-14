@@ -858,7 +858,9 @@ def section_properties(parts: Parts) -> list[dict[str, str]]:
         sect = _SECTPR_CHANGE_RE.sub("", doc[lo:hi])
         props: dict[str, str] = {}
         for tag, attrs in _SECTION_PROPS:
-            m = re.search(rf"<w:{tag}\b([^>]*?)/?>", sect)
+            # Its attributes, of either form: the slash captured, since
+            # every one of these is written empty and nothing is paired.
+            m = re.search(rf"<w:{tag}\b([^>]*?)(/?)>", sect)
             if m is None:
                 continue
             for attr in attrs:
