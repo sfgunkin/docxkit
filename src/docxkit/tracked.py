@@ -488,13 +488,8 @@ def _seed_scaffold(doc: Any, classify: Classifier | None,
     try:
         if not doc.Revisions.Count:
             return 0
-        rng = doc.Revisions(1).Range
-    except Exception as exc:
-        notes.append(f"no comment scaffold could be seeded ({exc}) — the "
-                     "XML pass has nothing to clone and will refuse")
-        return 0
-    try:
-        doc.Comments.Add(rng, generic or _comments.SCAFFOLD)
+        doc.Comments.Add(doc.Revisions(1).Range,
+                         generic or _comments.SCAFFOLD)
     except Exception as exc:
         # NOT cosmetic: the build fails later with ScaffoldMissing, a long
         # way from this

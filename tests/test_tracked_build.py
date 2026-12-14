@@ -1572,6 +1572,26 @@ def test_the_scaffold_is_seeded_on_the_FIRST_revision():
     assert doc.ranges == [revs[0].Range], doc.added
 
 
+def test_a_comment_Word_REFUSES_seeds_nothing_and_says_why():
+    """Word busy or the range gone: the count says 0, so `_resolve_math`
+    does not report a scaffold the XML pass will look for in vain, and
+    the note carries Word's own words to the report."""
+    from docxkit.tracked import _seed_scaffold
+
+    doc = _SeedDoc([_Rev("first"), _Rev("second"), _Rev("third")])
+
+    def refuse(rng: Any, text: str) -> None:
+        raise RuntimeError("call was rejected by callee")
+
+    doc.Comments.Add = refuse
+    notes: list[str] = []
+
+    assert _seed_scaffold(doc, lambda ctx: "R", None, notes) == 0
+    assert len(notes) == 1
+    assert "call was rejected by callee" in notes[0]
+    assert "will refuse" in notes[0]
+
+
 def _once(reason: str) -> Any:
     """A paper classifier that hands its reason out ONCE — AFI r10/r11's
     `once()`, the usual way to stop one reason stacking on twenty
