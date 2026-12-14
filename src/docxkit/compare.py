@@ -52,6 +52,10 @@ Layers reported
              header and footer — which part, and whether even pages or
              titlePg are on. TEXT diffs the parts; this says which part a
              page prints. Reported, not gated (added 2026-11-28)
+  SECTIONS   each section's page size, orientation, margins, start,
+             numbering and different-first-page switch, attribute by
+             attribute. Gated (added 2026-12-14, after AFI r14's last
+             section lost its titlePg with every gated layer clean)
 
 Usage
   docxkit compare BUILT.docx USER_EDITED.docx
@@ -91,6 +95,7 @@ from ._compare_diff import compare_figures as compare_figures
 from ._compare_diff import compare_furniture as compare_furniture
 from ._compare_diff import compare_media as compare_media
 from ._compare_diff import compare_paras as compare_paras
+from ._compare_diff import compare_sections as compare_sections
 from ._compare_diff import edge_diff as edge_diff
 from ._compare_diff import fmt_diff as fmt_diff
 from ._compare_diff import fmt_diff_edited as fmt_diff_edited
@@ -143,6 +148,7 @@ __all__ = [
     "compare_furniture",
     "compare_media",
     "compare_paras",
+    "compare_sections",
     "drawn_media",
     "edge_diff",
     "figure_key",
@@ -205,6 +211,7 @@ def compare_docs(a: Doc, b: Doc) -> Report:
     compare_comments(a, b, report)
     compare_media(a, b, report)
     compare_furniture(a, b, report)
+    compare_sections(a, b, report)
 
     # Hyperlink-label diff: a link whose visible text differs between the
     # built and user docs (a content-fix that bled prose into a link grows

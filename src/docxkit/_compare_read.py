@@ -42,9 +42,14 @@ from ._xml import (
 from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
 from .find import TABLE_LABELS, caption_re, heading_level
-from .hygiene import furniture_pages, furniture_slots
+from .hygiene import furniture_pages, furniture_slots, section_properties
 from .package import is_part_name
 from .styles import Cascade
+
+#: An equation's text node spelled as a prose one, so that
+#: :func:`printed_text` reads prose and maths in the order they print
+#: (`Para.edges`).
+_MT_AS_WT_RE = re.compile(r"<m:t\b[^>]*>([^<]*)</m:t>")
 
 # ------------------------------------------------------------- extraction
 #: The paragraph walk, and it is `_xml.PARA_RE` — not a spelling of its
@@ -553,8 +558,18 @@ class Para:
         # kept beside the text, and `matched` compares them. A blank
         # paragraph has none: a lone space prints as an empty line
         # either way.
-        self.edges = ((raw[:len(raw) - len(raw.lstrip())],
-                       raw[len(raw.rstrip()):]) if self.text else ("", ""))
+        #
+        # Read off the page ORDER, not off `raw`: `raw` puts the maths
+        # after the prose wherever it sat, so a paragraph holding an
+        # equation and ending in a space "ended" on the equation's last
+        # character. LI7 H4 (2026-12-12): turning two typed α back into
+        # `m:oMath` reported `EDGE trailing: ' ' -> ''` over a final run
+        # byte-identical in both files — and the same line made a real
+        # trailing-space change in such a paragraph invisible.
+        page = printed_text(_MT_AS_WT_RE.sub(r"<w:t>\1</w:t>", xml))
+        self.edges = ((page[:len(page) - len(page.lstrip())],
+                       page[len(page.rstrip()):]) if self.text
+                      else ("", ""))
         self.wtext_f, self.fmt = _char_fmt(xml, cascade)
         self.ppr = _para_props(
             xml, cascade if cascade is not None else Cascade())
@@ -1058,7 +1073,8 @@ def figure_key(paras: list[str], i: int) -> str:
 class Doc:
     """A package as the comparison sees it: parts, comments, and media."""
 
-    __slots__ = ("comments", "drawn", "furniture", "media", "parts", "path")
+    __slots__ = ("comments", "drawn", "furniture", "media", "parts", "path",
+                 "sections")
 
     path: str
     parts: list[Part]
@@ -1077,11 +1093,16 @@ class Doc:
     header and footer (:func:`hygiene.furniture_pages`). Blank throughout
     when the caller's parts held no document rels to resolve through."""
 
+    sections: list[dict[str, str]]
+    """Each section's page geometry and switches, in body order
+    (:func:`hygiene.section_properties`)."""
+
     def __init__(self, path: str, parts: list[Part],
                  comments: list[tuple[str, str, str]],
                  media: dict[str, Media] | None = None,
                  drawn: list[tuple[str, str]] | None = None, *,
-                 furniture: list[dict[tuple[str, str], str]] | None = None
+                 furniture: list[dict[tuple[str, str], str]] | None = None,
+                 sections: list[dict[str, str]] | None = None
                  ) -> None:
         self.path = path
         self.parts = parts
@@ -1089,6 +1110,7 @@ class Doc:
         self.media = media or {}
         self.drawn = drawn or []
         self.furniture = furniture or []
+        self.sections = sections or []
 
 
 def _rank(name: str) -> tuple[int, str]:
@@ -1116,7 +1138,8 @@ def load_parts(raw: Parts, path: str = "") -> Doc:
              for n in sorted(raw, key=_rank) if TEXT_PART_RE.match(n)]
     return Doc(path, parts, _read_comments(raw), _media_of(raw),
                drawn_media(raw),
-               furniture=furniture_pages(_masked_furniture(raw)))
+               furniture=furniture_pages(_masked_furniture(raw)),
+               sections=section_properties(raw))
 
 
 def _masked_furniture(raw: Parts) -> Parts:

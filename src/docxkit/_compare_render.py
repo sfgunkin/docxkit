@@ -132,6 +132,19 @@ def _media(report: Report) -> int:
     return len(report["media"])
 
 
+def _sections(report: Report) -> int:
+    _head("SECTIONS  (page size, orientation, margins, start, numbering, "
+          "different first page)")
+    print("  Per section, by position, attribute by attribute. What each "
+          "page PRINTS in its header and footer is FURNITURE's, below.")
+    for s in report.get("sections", []):
+        print(f"  section {s['at']} of {s['of']}: {s['from'] or '∅'} -> "
+              f"{s['to'] or '∅'}")
+    if not report.get("sections"):
+        print("  (none)")
+    return len(report.get("sections", []))
+
+
 def _review(report: Report) -> None:
     """The layers that inform without gating."""
     _head("HYPERLINK  (link-label differences — REVIEW; not gated)")
@@ -214,7 +227,7 @@ def render(report: Report, expect_clean: bool) -> int:
     utf8_stdout()
     real = _structure(report) + _text(report)
     real += _formula(report) + _formula_format(report) + _format(report)
-    real += _paragraph(report) + _media(report)
+    real += _paragraph(report) + _media(report) + _sections(report)
     _review(report)
 
     print("\n" + "-" * 72)

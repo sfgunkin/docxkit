@@ -1498,13 +1498,15 @@ def test_the_math_scan_with_NO_math_accepts_nothing_and_seeds_nothing(
 
 
 def test_the_math_pass_SEEDS_the_scaffold_when_no_comment_exists():
-    """...and only then: a math comment already is one."""
+    """...and only then: a math comment already is one. The seed is the
+    marker, not the classifier's reason — the XML pass decides that
+    (`test_a_ONCE_classifier_gives_revision_1_its_reason`)."""
     from docxkit import tracked as T
 
     doc = _SeedDoc([_Rev("prose")])
     T._math_pass(doc, lambda ctx: "R1", None, resolve_math=False,
                  comment_math=True, report=T.BuildReport(), say=print)
-    assert doc.added == ["R1"]
+    assert doc.added == [T._comments.SCAFFOLD]
 
     doc = _SeedDoc([_Rev("prose")])
     doc.Comments.Count = 1
@@ -1525,6 +1527,7 @@ class _SeedDoc:
 
     def __init__(self, revisions):
         self.added: list[str] = []
+        self.ranges: list[Any] = []
         self.Revisions = _Count(revisions)
         outer = self
 
@@ -1533,6 +1536,7 @@ class _SeedDoc:
 
             def Add(self, rng, text):
                 outer.added.append(text)
+                outer.ranges.append(rng)
 
         self.Comments = _Comments()
 
@@ -1561,10 +1565,60 @@ def test_the_scaffold_is_seeded_on_the_FIRST_revision():
     comment, so it must be one Word will still have when it runs."""
     from docxkit.tracked import _seed_scaffold
 
-    doc = _SeedDoc([_Rev("first"), _Rev("second"), _Rev("third")])
+    revs = [_Rev("first"), _Rev("second"), _Rev("third")]
+    doc = _SeedDoc(revs)
 
     assert _seed_scaffold(doc, lambda ctx: ctx.text, None, []) == 1
-    assert doc.added == ["first"], doc.added
+    assert doc.ranges == [revs[0].Range], doc.added
+
+
+def _once(reason: str) -> Any:
+    """A paper classifier that hands its reason out ONCE — AFI r10/r11's
+    `once()`, the usual way to stop one reason stacking on twenty
+    revisions — and counts how often it was asked."""
+    asked: list[int] = []
+
+    def classify(ctx: Any) -> str | None:
+        asked.append(1)
+        return reason if len(asked) == 1 else None
+
+    classify.asked = asked  # type: ignore[attr-defined]
+    return classify
+
+
+@pytest.mark.parametrize(("generic", "seeded"), [
+    (None, tracked._comments.SCAFFOLD), ("Revision", "Revision")])
+def test_the_seed_does_NOT_ask_the_classifier(generic, seeded):
+    """The XML pass re-decides this balloon with the context Word cannot
+    give; asking here too put revision 1 to the classifier twice."""
+    classify = _once("A")
+    doc = _SeedDoc([_Rev("first"), _Rev("second")])
+
+    assert tracked._seed_scaffold(doc, classify, generic, []) == 1
+
+    assert classify.asked == []
+    assert doc.added == [seeded]
+
+
+def test_a_ONCE_classifier_gives_revision_1_its_reason():
+    """AFI r11 (2026-12-12): "comments: 49 added", validate PASS, and the
+    abstract's revision — Word's revision 1 — had no balloon. The seed
+    spent the one answer and the XML pass, asked again, got None and
+    removed the balloon. Seed then pass, one classifier, as `build`
+    runs them."""
+    classify = _once("A: the abstract")
+    doc = _SeedDoc([_Rev("added")])
+    tracked._seed_scaffold(doc, classify, None, [])
+    parts, baseline = _built_redline(doc.added[0])
+
+    tracked._comment_pass(parts, classify, generic=None, tables="coalesce",
+                          author="A", inputs=(baseline,),
+                          report=tracked.BuildReport(),
+                          say=lambda _line: None)
+
+    texts = re.findall(r"<w:t>([^<]*)</w:t>",
+                       parts["word/comments.xml"].decode())
+    assert "A: the abstract" in texts, texts
 
 
 # ------------------------------------------------------------- verify ----

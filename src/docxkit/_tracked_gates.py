@@ -28,6 +28,11 @@ if TYPE_CHECKING:
 
 from . import footnotes as _footnotes
 from . import revisions as _revisions
+from ._compare_diff import BUCKETS as _BUCKETS
+from ._compare_diff import compare_figures as _compare_figures
+from ._compare_diff import compare_paras as _compare_paras
+from ._compare_read import load_parts as _load_compare
+from ._compare_read import pair_parts as _pair_parts
 from ._xml import (
     BOOKMARK_NAME_RE,
     COMMENT_ID_RE,
@@ -50,7 +55,7 @@ from ._xml import (
 )
 from .citations import delete_bookmark
 from .equations import OMATH_RE
-from .hygiene import CARRIED_PROPERTIES, prune_media
+from .hygiene import CARRIED_PROPERTIES, prune_media, section_properties
 from .package import core_property, regenerated_by_word
 from .revisions import accept as _accept
 from .revisions import reject as _reject
@@ -712,6 +717,138 @@ def cell_property_changes(base: Parts, view: Parts) -> list[str]:
     return [f"cell properties: {len(moved)} cell(s) differ — {where}{more}"]
 
 
+def paragraph_property_changes(base: Parts, view: Parts) -> list[str]:
+    """Paragraphs whose resolved properties `view` does not reproduce
+    from `base`: indent, spacing, alignment, keep-with-next, style.
+
+    Every other reject-side comparison reads characters, links, bookmarks
+    or counts, and a format-only round changes none of them. AFI r13
+    (2026-12-13) changed 34 paragraphs' ``w:pPr`` — notes justified,
+    Source lines losing their indent — and Compare wrote 33
+    ``w:pPrChange`` records. The one it left out was the body's LAST
+    paragraph, so Reject All kept that paragraph's new indent, and
+    `tracked.build` published the redline and `revision validate` said
+    PASS. Only `docxkit compare --expect-clean` on an XML reject saw it.
+
+    So this is that comparison — compare's PARAGRAPH layer, resolved
+    through the style cascade, with a picture paragraph paired by its
+    caption — rather than a second reading of ``w:pPr``: two readings of
+    "what does this paragraph look like" would disagree on the same
+    redline, and the one people check by hand is compare's. Paragraphs
+    whose TEXT differs are the text gates' to report, and are left out.
+    """
+    a, b = _load_compare(base), _load_compare(view)
+    report: dict[str, list[dict[str, object]]] = {k: [] for k in _BUCKETS}
+    for pa, pb in _pair_parts(a.parts, b.parts):
+        if pa is not None and pb is not None:
+            _compare_paras(pa.paras, pb.paras, report, pa.label,
+                           surviving=frozenset())
+            _compare_figures(pa, pb, report)
+    moved = report["paragraph"]
+    if not moved:
+        return []
+
+    def said(entry: dict[str, object]) -> str:
+        where = entry.get("part")
+        return (f"{entry['context']!r}{f' ({where})' if where else ''}: "
+                f"{entry['from'] or '(none)'} -> {entry['to'] or '(none)'}")
+
+    listed = "; ".join(said(e) for e in moved[:4])
+    more = f" and {len(moved) - 4} more" if len(moved) > 4 else ""
+    return [(f"paragraph properties: {len(moved)} paragraph(s) differ — "
+            f"{listed}{more}")]
+
+
+def section_changes(base: Parts, view: Parts) -> list[str]:
+    """Sections whose page geometry or switches `view` does not reproduce
+    from `base` (:func:`docxkit.hygiene.section_properties`).
+
+    A section's size, orientation, margins and "different first page"
+    are not characters, counts or paragraph properties, so every other
+    comparison here passed AFI r14 (2026-12-13): its redline's last
+    section kept a first-page flag the clean copy had dropped, in both
+    views, and `docxkit compare` showed it only as an ungated FURNITURE
+    line. Compared by position; a view with a section more or fewer is
+    left to the structure counts, which count the ``w:sectPr``.
+    """
+    was, now = section_properties(base), section_properties(view)
+    if len(was) != len(now):
+        return []
+    out = []
+    for at, (a, b) in enumerate(zip(was, now, strict=True)):
+        moved = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+        if moved:
+            said = ", ".join(f"{k} {a.get(k, '(none)')} -> "
+                             f"{b.get(k, '(none)')}" for k in moved)
+            out.append(f"section {at + 1} of {len(was)}: {said}")
+    return [f"section properties: {line}" for line in out]
+
+
+def title_page_cause(structure: list[str]) -> str:
+    """Why a section's "different first page" cannot round-trip, when
+    that is what the structure gate refused.
+
+    Word does not track ``w:titlePg``: wherever a redline holds the flag
+    — the live properties, Compare's ``w:sectPrChange`` snapshot, or
+    both — Word gives the section a different first page as opened,
+    after Accept All and after Reject All (AFI r14, four variants
+    measured, 2026-12-13). So a round that switches it on or off for a
+    section is wrong in one of the two views whatever the markup, and
+    no repair of the redline can fix that.
+    """
+    if not any("section properties:" in s and "titlePg" in s
+               for s in structure):
+        return ""
+    return ("A section's \"different first page\" (w:titlePg) differs "
+            "between the original and the revision, and Word does not "
+            "track that switch: whatever the redline holds, Word applies "
+            "it in BOTH views, so accept or reject will be wrong. Keep the "
+            "flag as the original has it, and make the change a FOOTER "
+            "change instead — point the section's first-page footer at "
+            "the part that prints what the revision wants (AFI r14's "
+            "build_r14.py did this), which Compare tracks.")
+
+
+_EXTENT_RE = re.compile(r"<wp:extent\b([^>]*)/>")
+_CX_RE = re.compile(r'\bcx="(\d+)"')
+_CY_RE = re.compile(r'\bcy="(\d+)"')
+
+
+def _extents(xml: str) -> list[tuple[str, str]]:
+    """Every drawing's size, in document order. By attribute, not by
+    spelling: ``cy`` before ``cx`` is the same extent."""
+    out = []
+    for m in _EXTENT_RE.finditer(xml):
+        cx, cy = _CX_RE.search(m.group(1)), _CY_RE.search(m.group(1))
+        out.append((cx.group(1) if cx else "", cy.group(1) if cy else ""))
+    return out
+
+
+def extent_changes(base: Parts, view: Parts) -> list[str]:
+    """Drawings whose SIZE `view` does not reproduce from `base`.
+
+    A resized picture is not a character, a count or a paragraph
+    property, so every other comparison here passes it. On AFI r13 the 16
+    resizes came through as picture deletion + insertion pairs, which a
+    reject undoes; this is for the redline where one does not. Compared
+    by position over the body; a view with a drawing more or fewer is
+    left to the structure counts, which already say so.
+    """
+    was = _extents(base.get(DOCUMENT, b"").decode("utf-8"))
+    now = _extents(view.get(DOCUMENT, b"").decode("utf-8"))
+    if len(was) != len(now):
+        return []
+    moved = [i for i, (x, y) in enumerate(zip(was, now, strict=True))
+             if x != y]
+    if not moved:
+        return []
+    where = ", ".join(f"drawing {i + 1} {was[i][0]}x{was[i][1]} -> "
+                      f"{now[i][0]}x{now[i][1]}" for i in moved[:4])
+    more = f" and {len(moved) - 4} more" if len(moved) > 4 else ""
+    return [(f"drawing extents: {len(moved)} drawing(s) resized — "
+            f"{where}{more}")]
+
+
 _GRID_W_RE = re.compile(r'<w:gridCol\b[^>]*\bw:w="(\d+)"')
 _TCW_W_RE = re.compile(r'<w:tcW\b[^>]*\bw:w="(\d+)"')
 _CELL_TEXT_RE = re.compile(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>")
@@ -1114,7 +1251,10 @@ def reject_structure(base: Parts, rejected: Parts,
                            structure_counts(rejected),
                            skip=("bookmarkStart",))
             + bookmark_changes(base, rejected, carried)
-            + cell_property_changes(base, rejected))
+            + cell_property_changes(base, rejected)
+            + paragraph_property_changes(base, rejected)
+            + extent_changes(base, rejected)
+            + section_changes(base, rejected))
 
 
 def reject_causes(structure: list[str], redline: Parts, rejected: Parts,
@@ -1128,7 +1268,43 @@ def reject_causes(structure: list[str], redline: Parts, rejected: Parts,
     again. A new cause goes here, and both ladders say it.
     """
     return [c for c in (inserted_only_bookmarks(structure, redline),
-                        final_paragraph_cause(rejected, base, clean)) if c]
+                        final_paragraph_cause(rejected, base, clean),
+                        final_format_cause(structure, rejected, base),
+                        title_page_cause(structure))
+            if c]
+
+
+def final_format_cause(structure: list[str], rejected: Parts,
+                       original: Parts) -> str:
+    """Why a paragraph-property change survives the reject, when the
+    paragraph is the body's LAST one.
+
+    Compare writes a ``w:pPrChange`` for every paragraph whose properties
+    changed except that one: AFI r13 (2026-12-13) had 34 changed and 33
+    recorded, the missing one directly before the body's final
+    ``w:sectPr``. The refusal alone names the paragraph; this says it is
+    Compare's gap rather than the round's, and what the paper did.
+    Returns ``""`` unless `structure` holds a paragraph-property finding
+    and the last body paragraph is one of them.
+    """
+    if not any("paragraph properties:" in s for s in structure):
+        return ""
+    was = [p for p in _load_compare(original).parts if p.label == "body"]
+    now = [p for p in _load_compare(rejected).parts if p.label == "body"]
+    if not was or not now or not was[0].paras or not now[0].paras:
+        return ""
+    last, kept = was[0].paras[-1], now[0].paras[-1]
+    if last.text != kept.text or (last.ppr == kept.ppr
+                                  and last.pstyle == kept.pstyle):
+        return ""
+    return (f"The body's LAST paragraph ({last.text[:50]!r}) changed its "
+            f"properties and Compare recorded no w:pPrChange for it — "
+            f"measured on AFI r13, where it wrote one for every other "
+            f"changed paragraph. Reject All keeps the new look. The paper's "
+            f"repair was to give it the w:pPrChange Compare wrote on a "
+            f"sibling with the same old properties, then prove both views: "
+            f"`docxkit compare` on the XML reject and accept, and Word's "
+            f"Reject All.")
 
 
 def final_paragraph_cause(rejected: Parts, original: Parts,

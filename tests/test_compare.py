@@ -1915,6 +1915,9 @@ def _entry(bucket: str) -> object:
         # compare_furniture: kind, at, from, to
         "furniture": {"kind": "footer", "at": [f"2 {mark}-at"],
                       "from": f"{mark}-from", "to": f"{mark}-to"},
+        # compare_sections: at, of, from, to
+        "sections": {"at": 2, "of": 3, "from": [f"{mark}-from"],
+                     "to": [f"{mark}-to"]},
         "integrity": mark,                     # a plain string, not a dict
         "stripped_fields": {"context": mark, "lost": [f"{mark}-lost"]},
     }[bucket]
@@ -1977,9 +1980,11 @@ def test_an_integrity_flag_alone_fails_the_gate():
 
 
 @pytest.mark.parametrize("sizes", [
-    (1, 1, 1, 1, 1, 1, 1), (1, 3, 1, 1, 2, 0, 1), (3, 1, 4, 1, 1, 2, 0),
-    (0, 2, 0, 1, 0, 0, 0), (2, 0, 1, 0, 3, 1, 2), (0, 0, 0, 0, 1, 0, 0),
-    (0, 0, 0, 0, 0, 4, 0), (0, 0, 0, 0, 0, 0, 3),
+    (1, 1, 1, 1, 1, 1, 1, 1), (1, 3, 1, 1, 2, 0, 1, 0),
+    (3, 1, 4, 1, 1, 2, 0, 5), (0, 2, 0, 1, 0, 0, 0, 0),
+    (2, 0, 1, 0, 3, 1, 2, 7), (0, 0, 0, 0, 1, 0, 0, 0),
+    (0, 0, 0, 0, 0, 4, 0, 0), (0, 0, 0, 0, 0, 0, 3, 0),
+    (0, 0, 0, 0, 0, 0, 0, 3),
 ])
 def test_the_headline_total_is_every_gated_layer_summed(sizes):
     """The number a reader acts on is the sum of all of them, not of the
@@ -2164,7 +2169,7 @@ _SECTION_HEADING = {
     "formula_format": "FORMULA TYPOGRAPHY", "format": "FORMAT",
     "paragraph": "PARAGRAPH", "media": "MEDIA", "hyperlinks": "HYPERLINK",
     "comments": "COMMENTS", "stripped_fields": "FIELD DIFFERENCES",
-    "furniture": "FURNITURE",
+    "furniture": "FURNITURE", "sections": "SECTIONS",
 }
 
 #: The buckets that are NOT a section of their own with a "(none)" of

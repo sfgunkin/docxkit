@@ -47,6 +47,7 @@ from ._xml import (
     MATH_OBJECTS,
     PARA_RE,
     PRINTED_CHILDREN,
+    SECTPR_ORDER,
     delta_text,
     matching_close,
     used_prefixes,
@@ -1302,8 +1303,11 @@ def _apply_property_changes(root: _Element, mode: str,
                 continue
             if tag == "tblGridChange":
                 regridded.append(parent)
+            title = tag == "sectPrChange" and _title_page(parent, change)
             if mode == FINAL:
                 parent.remove(change)      # the live properties stay
+                if title:
+                    _keep_title_page(parent)
                 continue
             names, side = _OUTSIDE_SNAPSHOT.get(tag, ((), "last"))
             carried = [c for c in parent if c is not change
@@ -1329,7 +1333,49 @@ def _apply_property_changes(root: _Element, mode: str,
                     parent.insert(i, child)
                 else:
                     parent.append(child)
+            if title:
+                _keep_title_page(parent)
     return regridded
+
+
+_OFF_VALUES = ("0", "false", "off")
+
+
+def _title_page(sect: _Element, change: _Element) -> bool:
+    """Does Word give this section a different first page, reading the
+    live properties AND the snapshot a ``w:sectPrChange`` keeps?
+
+    Word does not track ``w:titlePg``. Measured on AFI r14 (2026-12-13),
+    four variants of one Compare redline, each read as opened, after
+    Accept All and after Reject All: with the flag in the live
+    properties only, in the snapshot only, or in both, Word reported a
+    different first page in all three views; with it in neither, in
+    none. So the flag is ON when either place says so, in BOTH views —
+    and a simulation that put the snapshot back on reject dropped a flag
+    Word keeps, and disagreed with it about which footer page 1 prints.
+    """
+    snapshot = change.find(W + "sectPr")
+    places = [c for c in sect if c is not change]
+    places += list(snapshot) if snapshot is not None else []
+    return any(c.tag == W + "titlePg"
+               and c.get(W + "val", "1").lower() not in _OFF_VALUES
+               for c in places)
+
+
+def _keep_title_page(sect: _Element) -> None:
+    """Put an ON ``w:titlePg`` in `sect`, in its schema slot, replacing
+    any it holds (:func:`_title_page` says why it must be there)."""
+    for old in sect.findall(W + "titlePg"):
+        sect.remove(old)
+    flag = sect.makeelement(W + "titlePg", {})
+    rank = SECTPR_ORDER.index("titlePg")
+    for i, child in enumerate(sect):
+        name = (child.tag.rsplit("}", 1)[-1] if isinstance(child.tag, str)
+                else "")
+        if name in SECTPR_ORDER and SECTPR_ORDER.index(name) > rank:
+            sect.insert(i, flag)
+            return
+    sect.append(flag)
 
 
 def _simulate(xml: str, mode: str, where: Where | None = None) -> str:

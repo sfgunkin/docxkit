@@ -92,6 +92,10 @@ EXEMPT: dict[str, str] = {
         "presets of the switches build_replay passes one by one, so that "
         "a base from before BuildPolicy still replays; "
         "tests/test_tracked_stages.py pins each"),
+    "docxkit._compare_render:_sections": (
+        "prints the SECTIONS bucket; the bucket itself is filled by "
+        "`compare_sections`, which pair_oracle reaches, and "
+        "tests/test_compare.py renders every bucket from fixtures"),
     "docxkit.moves": "a tracked move is made by Word; the oracles start "
                      "no Word",
     "docxkit.pages": "reads a render Word exports",

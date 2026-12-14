@@ -74,6 +74,7 @@ __all__ = [
     "renumbered_furniture",
     "restore_math_glyphs",
     "restore_parts",
+    "section_properties",
     "show_markup",
     "smarten",
     "smarten_parts",
@@ -799,6 +800,76 @@ def furniture_pages(parts: Parts) -> list[dict[tuple[str, str], str]]:
                 page[kind, kind_type] = (blank if name is None
                                          else _prints_of(parts, name))
         out.append(page)
+    return out
+
+
+#: What a section states about its PAGES, read per attribute: the
+#: element, and the attributes of it that change what prints. `docGrid`
+#: and `printerSettings` are left out — Word rewrites the first on save
+#: and the second names a driver, and neither moves a word.
+_SECTION_PROPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("type", ("val",)),
+    ("pgSz", ("w", "h", "orient")),
+    ("pgMar", ("top", "right", "bottom", "left", "header", "footer",
+               "gutter")),
+    ("pgNumType", ("start", "fmt")),
+    ("cols", ("num", "space")),
+    ("vAlign", ("val",)),
+)
+
+#: Values that print the same as not stating them, folded to absent.
+#: Measured before the SECTIONS layer gated (2026-12-14, 240 version
+#: pairs): 5 of the 11 pairs it flagged differed only by Word writing
+#: these out on a save — `cols space 720` and `pgMar gutter 0` on three
+#: sections of one model, `orient portrait` stated in one version and
+#: not the next. A section that does not state them gets these.
+_SECTION_DEFAULTS = {
+    "type val": "nextPage", "pgSz orient": "portrait",
+    "pgMar gutter": "0", "pgMar header": "720", "pgMar footer": "720",
+    "cols num": "1", "cols space": "720", "vAlign val": "top",
+    "pgNumType fmt": "decimal",
+}
+
+
+def section_properties(parts: Parts) -> list[dict[str, str]]:
+    """Every section's page geometry and switches, in body order:
+    ``{"pgSz w": "11906", "pgSz orient": "landscape", "titlePg": "on",
+    ...}``, attribute by attribute, rId-free.
+
+    What `compare`'s SECTIONS layer and the redline gates read. A
+    section's size, orientation, margins, start, numbering and first-page
+    switch are none of them characters, so until 2026-12-14 no gate saw
+    one change: AFI r14 built a redline whose last section's "different
+    first page" was wrong in both views, and `tracked.build` and
+    `revision validate` passed it (backlog S1). The header and footer
+    REFERENCES are left to :func:`furniture_pages`, which says what they
+    print; a reference names a part, and Word renames parts on save.
+
+    A value equal to what Word assumes when nothing is stated is folded
+    to absent (:data:`_SECTION_DEFAULTS`): Word writes several of them
+    out on a save, and reporting ``orient portrait`` against nothing
+    reports a page that did not change. The old properties a
+    ``w:sectPrChange`` keeps are not read; an accepted or rejected view
+    has none left.
+    """
+    doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
+    out: list[dict[str, str]] = []
+    for lo, hi in _section_spans(doc):
+        sect = _SECTPR_CHANGE_RE.sub("", doc[lo:hi])
+        props: dict[str, str] = {}
+        for tag, attrs in _SECTION_PROPS:
+            m = re.search(rf"<w:{tag}\b([^>]*?)/?>", sect)
+            if m is None:
+                continue
+            for attr in attrs:
+                val = re.search(rf'\bw:{attr}="([^"]*)"', m.group(1))
+                key = f"{tag} {attr}"
+                if (val is not None
+                        and _SECTION_DEFAULTS.get(key) != val.group(1)):
+                    props[key] = val.group(1)
+        if _switched_on(sect, "titlePg"):
+            props["titlePg"] = "on"
+        out.append(props)
     return out
 
 

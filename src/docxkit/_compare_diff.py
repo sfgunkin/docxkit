@@ -54,14 +54,18 @@ Report = dict[str, list[Any]]
 #: its unit tests and raised KeyError on every real report.
 BUCKETS = ("structure", "text", "glyph", "formula", "formula_glyph",
            "formula_format", "format", "paragraph", "hyperlinks",
-           "integrity", "stripped_fields", "comments", "media", "furniture")
+           "integrity", "stripped_fields", "comments", "media", "furniture",
+           "sections")
 
 #: `paragraph` gates too, and that is the whole point of it: the layer
 #: was added because `--expect-clean` printed OK over 7 reference
 #: entries that had lost their hanging indent. A layer that reports and
-#: does not gate would have printed the same OK.
+#: does not gate would have printed the same OK. `sections` likewise
+#: (2026-12-14): a landscape section turned portrait, or a first page
+#: that started printing its number, is a page the reader sees, and AFI
+#: r14's surfaced only as an ungated FURNITURE line.
 GATED = ("structure", "text", "formula", "formula_format", "format",
-         "paragraph", "media")
+         "paragraph", "media", "sections")
 
 _norm_glyph = normalize_glyphs
 
@@ -928,6 +932,32 @@ def compare_furniture(a: Doc, b: Doc, report: Report) -> None:
     for (kind, before, after), at_pages in changes.items():
         report["furniture"].append({"kind": kind, "at": at_pages,
                                     "from": before, "to": after})
+
+
+def compare_sections(a: Doc, b: Doc, report: Report) -> None:
+    """Each section's page size, orientation, margins, start, numbering
+    and "different first page", attribute by attribute.
+
+    None of them is a character, so until 2026-12-14 only FURNITURE —
+    reported, not gated — could see one move, and only the first-page
+    switch, through what page 1 prints. AFI r14's last section lost its
+    ``w:titlePg`` and ``--expect-clean`` had no layer to fail on
+    (backlog S1). Gated: a page turned landscape is not a Word artifact.
+
+    Sections pair by position, as FURNITURE's do; with a section gained
+    or lost the layer says nothing and STRUCTURE reports the break.
+    """
+    if len(a.sections) != len(b.sections):
+        return
+    for at, (was, now) in enumerate(zip(a.sections, b.sections,
+                                        strict=True)):
+        moved = sorted(k for k in set(was) | set(now)
+                       if was.get(k) != now.get(k))
+        if moved:
+            report["sections"].append({
+                "at": at + 1, "of": len(a.sections),
+                "from": [f"{k} {was[k]}" for k in moved if k in was],
+                "to": [f"{k} {now[k]}" for k in moved if k in now]})
 
 
 def compare_media(a: Doc, b: Doc, report: Report) -> None:

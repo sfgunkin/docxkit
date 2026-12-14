@@ -75,16 +75,23 @@ from ._tracked_gates import cell_property_changes as cell_property_changes
 from ._tracked_gates import compare_collateral as compare_collateral
 from ._tracked_gates import display_lost as display_lost
 from ._tracked_gates import drop_kept_bookmarks as drop_kept_bookmarks
+from ._tracked_gates import extent_changes as extent_changes
+from ._tracked_gates import final_format_cause as final_format_cause
 from ._tracked_gates import final_paragraph_cause as final_paragraph_cause
 from ._tracked_gates import inserted_only_bookmarks as inserted_only_bookmarks
 from ._tracked_gates import package_counts as package_counts
+from ._tracked_gates import (
+    paragraph_property_changes as paragraph_property_changes,
+)
 from ._tracked_gates import reject_causes as reject_causes
 from ._tracked_gates import reject_structure as reject_structure
 from ._tracked_gates import rejected_view as rejected_view
 from ._tracked_gates import return_note_spaces as return_note_spaces
 from ._tracked_gates import revisions_by_part as revisions_by_part
+from ._tracked_gates import section_changes as section_changes
 from ._tracked_gates import structure_counts as structure_counts
 from ._tracked_gates import structure_diff as structure_diff
+from ._tracked_gates import title_page_cause as title_page_cause
 from ._tracked_gates import unaccepted as unaccepted
 from ._tracked_gates import untracked as untracked
 from ._tracked_gates import width_changes as width_changes
@@ -182,17 +189,22 @@ __all__ = [
     "compare_collateral",
     "display_lost",
     "drop_kept_bookmarks",
+    "extent_changes",
+    "final_format_cause",
     "final_paragraph_cause",
     "inserted_only_bookmarks",
     "package_counts",
+    "paragraph_property_changes",
     "reject_causes",
     "reject_structure",
     "rejected_view",
     "replant_reinserted_bookmarks",
     "return_note_spaces",
     "revisions_by_part",
+    "section_changes",
     "structure_counts",
     "structure_diff",
+    "title_page_cause",
     "unaccepted",
     "untracked",
     "verify",
@@ -455,6 +467,18 @@ def _seed_scaffold(doc: Any, classify: Classifier | None,
 
     The comment parts, styles and relationships have to come from Word
     itself; hand-rolling them is how a file ends up repaired on open.
+
+    The classifier is NOT asked here. The XML pass re-decides this
+    balloon with the context Word cannot give — the window, the offsets
+    (:func:`_reanchor_word_comments`) — so asking here as well put the
+    same revision to the classifier twice. A paper classifier that hands
+    each reason out once (AFI r10/r11's ``once()``, the usual way to stop
+    one reason stacking on twenty revisions) spent it on this call and
+    answered None to the one that counts, and the balloon was removed:
+    "comments: 49 added", validate PASS, and the abstract's revision had
+    none (AFI r11, 2026-12-12). `classify` only says whether the build
+    is annotated at all. The text is `generic`, or the marker the build
+    removes when nothing replaces it.
     """
     notes = [] if notes is None else notes
     if classify is None:
@@ -462,12 +486,20 @@ def _seed_scaffold(doc: Any, classify: Classifier | None,
     try:
         if not doc.Revisions.Count:
             return 0
-        _comment_revision(doc, doc.Revisions(1), classify, generic, notes)
-        return 1
+        rng = doc.Revisions(1).Range
     except Exception as exc:
         notes.append(f"no comment scaffold could be seeded ({exc}) — the "
                      "XML pass has nothing to clone and will refuse")
         return 0
+    try:
+        doc.Comments.Add(rng, generic or _comments.SCAFFOLD)
+    except Exception as exc:
+        # NOT cosmetic: the build fails later with ScaffoldMissing, a long
+        # way from this
+        notes.append(f"no comment scaffold could be seeded ({exc}) — the "
+                     "XML pass has nothing to clone and will refuse")
+        return 0
+    return 1
 
 
 def _comment_pass(parts: Parts, classify: Classifier, *,
@@ -1238,6 +1270,8 @@ def _judge_views(run: _Round) -> tuple[Parts, Parts]:
         [f"rejected: {d}" for d in reject_structure(
             run.original, rejected, run.revised)]
         + [f"accepted: {d}" for d in cell_property_changes(
+            run.revised, accepted)]
+        + [f"accepted: {d}" for d in section_changes(
             run.revised, accepted)]
         + [f"accepted: {d}" for d in structure_diff(
             structure_counts(run.revised),
