@@ -3260,6 +3260,84 @@ def _carried() -> tuple[dict[str, bytes], dict[str, bytes]]:
     return source, batch
 
 
+# --- LI7 SIR-3 (2026-12-13): the names back BEFORE the carry -----------
+#
+# The same shape one round on. `[batch] carry` named footer3, which the
+# parts gate called LOST, and restored nothing: Compare HAD a footer3,
+# section 2's PAGE footer, so by name nothing was missing. The footer it
+# really dropped was the empty even one, footer1, under a name Compare
+# had given section 1's PAGE footer.
+
+def test_the_footers_Compare_RENUMBERED_get_the_source_s_names_back():
+    from docxkit.hygiene import _furniture_map, unrenumber_furniture
+    source, batch = _li7_sir2()
+
+    moves = unrenumber_furniture(batch, source)
+
+    assert moves == [f"word/footer{n}.xml -> word/footer{n + 1}.xml"
+                     for n in (1, 2, 3, 4)]
+    theirs = _furniture_map(source)
+    theirs[0].pop(("footer", "even"))          # the one Compare dropped
+    assert _furniture_map(batch) == theirs
+    assert "word/footer1.xml" not in batch
+    types = batch["[Content_Types].xml"].decode()
+    assert [n for n in range(1, 6) if f"/word/footer{n}.xml" in types] == [
+        2, 3, 4, 5]
+    assert _unreferenced_footers(batch) == []
+
+
+def test_after_the_names_the_carry_restores_the_footer_Compare_DROPPED():
+    """Carrying footer1 now restores footer1: the source's empty even
+    footer, wired to section 1's even slot, every part printing what the
+    source's part of its name prints."""
+    from docxkit.hygiene import (
+        _furniture_map,
+        _furniture_print,
+        unrenumber_furniture,
+    )
+    source, batch = _li7_sir2()
+    unrenumber_furniture(batch, source)
+
+    assert restore_parts(batch, source, prefixes=("word/footer1.xml",)) \
+        == ["word/footer1.xml"]
+    assert _furniture_map(batch) == _furniture_map(source)
+    assert {n: _furniture_print(batch[n]) for n in batch
+            if n.startswith("word/footer")} == {
+        n: _furniture_print(source[n]) for n in source
+        if n.startswith("word/footer")}
+
+
+def test_a_footer_printing_DIFFERENTLY_keeps_its_name_and_so_does_its_chain():
+    """Compare's footer3 prints something section 2's default does not:
+    not a rename. Its name stays taken, so footer2 cannot become footer3,
+    nor footer1 footer2; only footer4 -> footer5 is free to go."""
+    from docxkit.hygiene import unrenumber_furniture
+    source, batch = _li7_sir2()
+    batch["word/footer3.xml"] = f"<w:ftr>{para(run('page two'))}</w:ftr>" \
+        .encode()
+
+    assert unrenumber_furniture(batch, source) == [
+        "word/footer4.xml -> word/footer5.xml"]
+
+
+def test_the_build_s_carry_renames_against_the_CLEAN_copy_only():
+    """`_carry_parts` asks the clean copy first and the baseline second;
+    the names must be the clean copy's, which the gates compare with."""
+    from docxkit import tracked
+    revised, batch = _li7_sir2()
+    original = {n: b for n, b in revised.items()
+                if n != "word/footer1.xml"}
+    said: list[str] = []
+
+    tracked._carry_parts(batch, revised, original,
+                         carry=("word/footer1.xml",),
+                         report=tracked.BuildReport(), say=said.append)
+
+    assert sum("renamed back:" in s for s in said) == 4
+    assert sorted(n for n in batch if n.startswith("word/footer")) == [
+        f"word/footer{n}.xml" for n in range(1, 6)]
+
+
 def test_a_footer_served_slot_for_slot_under_ANOTHER_name_is_not_lost():
     """The baseline's footer3 (section 1's empty first footer) is now
     Compare's footer2, in the same slot and printing the same."""

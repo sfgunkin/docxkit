@@ -809,6 +809,15 @@ def _carry_parts(parts: Parts, revised_parts: Parts,
     `strip_parts`, and `[batch] carry` for a paper that wants something
     else.
     """
+    # Names first, against the CLEAN copy only — the copy the parts gates
+    # compare with. Compare renumbers the headers and footers it keeps,
+    # so until they carry the clean copy's names a name it dropped can
+    # be one it reused, and carrying that name restores nothing (LI7
+    # SIR-3). The baseline pass below must not rename them back.
+    for move in _hygiene.unrenumber_furniture(parts, revised_parts):
+        say(f"  renamed back: {move} (Compare renumbers the headers and "
+            f"footers it keeps; this one prints what the clean copy's "
+            f"part of that name prints, at the same section and type)")
     report.carried = _hygiene.restore_parts(parts, revised_parts,
                                             prefixes=carry)
     for name in report.carried:

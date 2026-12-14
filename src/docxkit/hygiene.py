@@ -80,6 +80,7 @@ __all__ = [
     "smarten_parts",
     "strip_parts",
     "table_spacing",
+    "unrenumber_furniture",
 ]
 
 CUSTOM_XML = "customXml/"
@@ -566,6 +567,93 @@ def _unrename_furniture(parts: Parts, source: Parts,
     if cuts:
         parts[DOCUMENT] = doc.encode("utf-8")
     return freed
+
+
+def unrenumber_furniture(parts: Parts, source: Parts) -> list[str]:
+    """Give the headers and footers Compare KEPT the source's names back.
+
+    Compare renumbers every header and footer it keeps from 1, so a part
+    sits under a name the source gives to another one. LI7 SIR-3
+    (2026-12-13): the source's section 1 had even = footer1 (empty),
+    default = footer2 (PAGE), first = footer3 (empty), and Compare
+    dropped the empty even footer and kept the rest as footer1-4. Every
+    rule that pairs parts by NAME then read wrong: the parts gate called
+    footer3 LOST, and `[batch] carry` naming it restored nothing, because
+    Compare had a footer3 — section 2's PAGE footer.
+
+    A part is renamed to the source's part at the same section and type
+    when the two print the same (:func:`_furniture_print`). The renames
+    are applied together, as one permutation, and only where the new
+    name is free or is itself being renamed away; the relationship
+    Target and the content-type Override move with the part, and the
+    section reference, which names the relationship, stays. Not done
+    for a part with relationships of its own, nor when the two packages
+    count different sections — the same two limits `_unrename_furniture`
+    keeps. Mutates `parts`; returns ``"old -> new"`` per rename.
+
+    Run it before :func:`restore_parts`, against the copy whose names
+    the gates compare with: a name still missing afterwards is a part
+    Compare dropped, and that is what the carry restores.
+    """
+    if DOCUMENT not in parts or DOCUMENT not in source:
+        return []
+    ours, theirs = _furniture_map(parts), _furniture_map(source)
+    if len(ours) != len(theirs):
+        return []
+    wanted: dict[str, set[str]] = {}
+    for mine, src in zip(ours, theirs, strict=True):
+        for key, held in mine.items():
+            owner = src.get(key)
+            if owner is not None and owner != held:
+                wanted.setdefault(held, set()).add(owner)
+    rename = {held: next(iter(owners)) for held, owners in wanted.items()
+              if len(owners) == 1 and held in parts
+              and next(iter(owners)) in source
+              and _part_rels(held) not in parts
+              and _part_rels(next(iter(owners))) not in source
+              and _furniture_print(parts[held])
+              == _furniture_print(source[next(iter(owners))])}
+    targets = Counter(rename.values())
+    rename = {h: o for h, o in rename.items() if targets[o] == 1}
+    while blocked := {h for h, o in rename.items()
+                      if o in parts and o not in rename}:
+        rename = {h: o for h, o in rename.items() if h not in blocked}
+    if not rename:
+        return []
+
+    blobs = {held: parts.pop(held) for held in rename}
+    for held, owner in rename.items():
+        parts[owner] = blobs[held]
+    rels = parts[_DOC_RELS].decode("utf-8")
+
+    def _retarget(m: re.Match[str]) -> str:
+        rel = m.group(0)
+        to = _TARGET_RE.search(rel)
+        if to is None or _external(rel):
+            return rel
+        owner = rename.get(_resolve(_DOC_RELS, to.group(1)))
+        if owner is None:
+            return rel
+        leaf = posixpath.basename(to.group(1))
+        new = to.group(1)[:len(to.group(1)) - len(leaf)] + (
+            posixpath.basename(owner))
+        return rel[:to.start(1)] + new + rel[to.end(1):]
+
+    parts[_DOC_RELS] = re.sub(r"<Relationship\b[^>]*/>", _retarget,
+                              rels).encode("utf-8")
+    if _CONTENT_TYPES in parts:
+        types = parts[_CONTENT_TYPES].decode("utf-8")
+        override = {held: m.group(0) for held in rename
+                    if (m := re.search(
+                        rf'<Override\b[^>]*\bPartName="/{re.escape(held)}"'
+                        r"[^>]*/>", types))}
+        for entry in override.values():
+            types = types.replace(entry, "", 1)
+        types = _append_before_close(types, "</Types>", "".join(
+            entry.replace(f'"/{held}"', f'"/{rename[held]}"')
+            for held, entry in sorted(override.items())))
+        parts[_CONTENT_TYPES] = types.encode("utf-8")
+    return [f"{held} -> {owner}" for held, owner in sorted(rename.items())]
 
 
 def _part_rels(name: str) -> str:
