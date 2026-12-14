@@ -75,6 +75,7 @@ __all__ = [
     "Block",
     "FitFinding",
     "FitReport",
+    "Label",
     "Landscape",
     "PackageError",
     "Placement",
@@ -142,10 +143,48 @@ def _twips(pt: float) -> str:
     return str(round(pt * 20))
 
 
+#: An exhibit's number as its caption gives it: an int when the caption
+#: pattern captured digits, the captured text otherwise ("A1").
+type Label = int | str
+
+
+def _label(captured: str) -> Label:
+    """The key a caption's captured number files its block under.
+
+    `_blocks` used ``int(m.group(1))``. An appendix numbers its tables
+    A1, A2, … and the only pattern that can audit them captures the
+    letter — ``(A?\\d+)`` raised ``ValueError`` out of `audit` before a
+    table was read (LI7, 2026-12-13), and capturing the digits alone
+    filed "Table 1" and "Table A1" both under 1, the second silently
+    replacing the first.
+
+    Digits stay an INT, which is every caller written before a letter
+    was possible: ``only=[2]``, ``p.number == 2``. `isdecimal` is exactly
+    what `int` accepts, so nothing that parsed before stops parsing.
+    """
+    return int(captured) if captured.isdecimal() else captured
+
+
+def _label_order(label: Label) -> tuple[bool, tuple[int | str, ...]]:
+    """Numbers first and by value, then lettered labels by their digits.
+
+    The report was ``sorted`` by an int key; with "A1" beside 1 that
+    raises ``TypeError``. 2 before 10, as before, and A2 before A10 for
+    the same reason — a plain string sort puts both the other way. The
+    split alternates text and digits from a text chunk, so two keys
+    compare position for position like with like.
+    """
+    if isinstance(label, int):
+        return False, (label,)
+    chunks = re.split(r"(\d+)", label)
+    return True, tuple(int(c) if i % 2 else c.casefold()
+                       for i, c in enumerate(chunks))
+
+
 @dataclass
 class Placement:
     """What happened to one table, and what the render said about it."""
-    number: int
+    number: Label
     caption: str
     anchor_text: str = ""
     moved: bool = False
@@ -284,8 +323,12 @@ def _closes_inside(kids: list[etree._Element], start: int, at: int) -> bool:
 
 
 def _blocks(body: etree._Element, caption: re.Pattern[str],
-            note: re.Pattern[str] = NOTE) -> dict[int, list[etree._Element]]:
+            note: re.Pattern[str] = NOTE
+            ) -> dict[Label, list[etree._Element]]:
     """Каждый table's block: its caption, the table, and any notes under it.
+
+    Keyed by the caption's captured number as a :data:`Label` — "A1" is
+    not 1 (:func:`_label`).
 
     A caption sits ABOVE its table, and a note BELOW — get that backwards
     and every table moves with the wrong words. The block ends at the
@@ -305,7 +348,7 @@ def _blocks(body: etree._Element, caption: re.Pattern[str],
     a caption a caller's `note` pattern also matches.
     """
     kids = list(body)
-    out: dict[int, list[etree._Element]] = {}
+    out: dict[Label, list[etree._Element]] = {}
     for i, el in enumerate(kids):
         if el.tag != W + "p":
             continue
@@ -366,7 +409,7 @@ def _blocks(body: etree._Element, caption: re.Pattern[str],
                     break
             block.append(under)
             k += 1
-        out[int(m.group(1))] = block
+        out[_label(m.group(1))] = block
     return out
 
 
@@ -493,7 +536,7 @@ def _caption_of(block: list[etree._Element]) -> str:
     return ""
 
 
-def _anchor(body: etree._Element, number: int, owned: set[int],
+def _anchor(body: etree._Element, number: Label, owned: set[int],
             mention: re.Pattern[str]) -> etree._Element | None:
     """The first paragraph of PROSE that mentions this table.
 
@@ -515,7 +558,9 @@ def _anchor(body: etree._Element, number: int, owned: set[int],
         if el.tag != W + "p" or id(el) in owned:
             continue
         for m in mention.finditer(_text(el)):
-            if int(m.group(1)) == number:
+            # the caption's reading of the number, or "A1" never meets
+            # the sentence that introduces it
+            if _label(m.group(1)) == number:
                 return el
     return None
 
@@ -1011,7 +1056,7 @@ def landscape(parts: Parts, caption: str, *,
 class FitFinding:
     """One exhibit breaking the fit rule, and which half it broke."""
 
-    number: int
+    number: Label
     caption: str
     kind: str                    # "row may split", "row unbound", "straddles"
     detail: str
@@ -1087,8 +1132,9 @@ def audit(parts: Parts, *,
     body = _body(parts)
     blocks = _blocks(body, caption, note)
     report = FitReport(tables=len(blocks))
+    ordered = sorted(blocks.items(), key=lambda item: _label_order(item[0]))
 
-    for number, block in sorted(blocks.items()):
+    for number, block in ordered:
         text = _caption_of(block)
         tbl = next((e for e in block if e.tag == W + "tbl"), None)
         if tbl is None:
@@ -1119,7 +1165,7 @@ def audit(parts: Parts, *,
     if render is not None:
         report.rendered = True
         found = _locate_tables(render(parts), blocks)
-        for number, block in sorted(blocks.items()):
+        for number, block in ordered:
             tbl = next((e for e in block if e.tag == W + "tbl"), None)
             rows = tbl.findall(W + "tr") if tbl is not None else []
             first, last = found[number]
@@ -1138,8 +1184,8 @@ def audit(parts: Parts, *,
 def place(parts: Parts, *,
           caption: re.Pattern[str] = CAPTION,
           mention: re.Pattern[str] = MENTION,
-          only: Iterable[int] | None = None,
-          skip: Iterable[int] | None = None,
+          only: Iterable[Label] | None = None,
+          skip: Iterable[Label] | None = None,
           note: re.Pattern[str] = NOTE,
           move: bool = True,
           fit: bool = True,
@@ -1155,9 +1201,11 @@ def place(parts: Parts, *,
     returning one string per sheet — supply it and the fit is MEASURED; omit it
     and the properties are applied unverified, which the report says plainly.
 
-    `only`/`skip` take table numbers. A manuscript that numbers display
-    equations with one-row layout tables must skip nothing here — those
-    carry no caption, so `_blocks` never sees them.
+    `only`/`skip` take table numbers as the caption gives them: ``2``, or
+    ``"A1"`` when `caption` captures the letter (:func:`_label`). A
+    manuscript that numbers display equations with one-row layout tables
+    must skip nothing here — those carry no caption, so `_blocks` never
+    sees them.
     """
     parts = dict(parts)
     body = _body(parts)
@@ -1172,7 +1220,7 @@ def place(parts: Parts, *,
     # caption is still not a sentence.
     owned = {id(e) for b in blocks.values() for e in b}
 
-    for number in sorted(wanted):
+    for number in sorted(wanted, key=_label_order):
         block = blocks[number]
         pl = Placement(number=number, caption=_caption_of(block))
         anchor = _anchor(body, number, owned, mention)
@@ -1357,13 +1405,13 @@ def _locate(text: str, starts: list[int], block: list[etree._Element],
 
 
 def _locate_tables(sheets: list[str],
-                   blocks: dict[int, list[etree._Element]],
-                   ) -> dict[int, tuple[int | None, int | None]]:
+                   blocks: dict[Label, list[etree._Element]],
+                   ) -> dict[Label, tuple[int | None, int | None]]:
     """`_locate` for every table, in the order the document now holds
     them. Each search starts where the table before it ended, so text
     quoted before that point is never a candidate."""
     text, starts = _flow(sheets)
-    found: dict[int, tuple[int | None, int | None]] = {}
+    found: dict[Label, tuple[int | None, int | None]] = {}
     cursor = 0
     for number, block in sorted(blocks.items(),
                                 key=lambda item: _position(item[1])):
@@ -1373,7 +1421,7 @@ def _locate_tables(sheets: list[str],
 
 
 def _measure_and_fix(report: PlacementReport,
-                     blocks: dict[int, list[etree._Element]],
+                     blocks: dict[Label, list[etree._Element]],
                      max_drift: int, *,
                      render: Callable[[Parts], list[str]],
                      parts: Parts,
