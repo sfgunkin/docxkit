@@ -28,11 +28,6 @@ if TYPE_CHECKING:
 
 from . import footnotes as _footnotes
 from . import revisions as _revisions
-from ._compare_diff import BUCKETS as _BUCKETS
-from ._compare_diff import compare_figures as _compare_figures
-from ._compare_diff import compare_paras as _compare_paras
-from ._compare_read import load_parts as _load_compare
-from ._compare_read import pair_parts as _pair_parts
 from ._xml import (
     BOOKMARK_NAME_RE,
     COMMENT_ID_RE,
@@ -54,6 +49,11 @@ from ._xml import (
     word_minted,
 )
 from .citations import delete_bookmark
+from .compare import BUCKETS as _BUCKETS
+from .compare import compare_figures as _compare_figures
+from .compare import compare_paras as _compare_paras
+from .compare import load_parts as _load_compare
+from .compare import pair_parts as _pair_parts
 from .equations import OMATH_RE
 from .hygiene import CARRIED_PROPERTIES, prune_media, section_properties
 from .package import core_property, regenerated_by_word

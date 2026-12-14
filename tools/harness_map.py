@@ -46,6 +46,7 @@ REVISION_SUPERSET = ["tests/test_revision.py",
 #: module file name -> the test files that exercise it
 HARNESS: dict[str, list[str]] = {
     "_compare_read.py": ["tests/test_compare.py",
+                         "tests/test_compare_math_edges.py",
                          "tests/test_compare_paragraph.py",
                          "tests/test_pathological.py"],
     # the last three joined on 2026-08-18, measured rather than argued:
@@ -392,9 +393,11 @@ HARNESS: dict[str, list[str]] = {
     # test_parts_gaps holds the FURNITURE layer's tests, beside the
     # three-section fixture `hygiene.furniture_pages` is tested on
     "_compare_diff.py": ["tests/test_compare.py",
+                         "tests/test_compare_math_edges.py",
                          "tests/test_compare_paragraph.py",
                          "tests/test_parts_gaps.py"],
     "_compare_render.py": ["tests/test_compare.py",
+                           "tests/test_compare_math_edges.py",
                            "tests/test_compare_paragraph.py"],
     # test_tables_update and test_tables were MISSING here on the first
     # sweep, and the run came back at 44.9 % with 216 survivors in
@@ -440,6 +443,7 @@ HARNESS: dict[str, list[str]] = {
                      "tests/test_cite_anchor_reuse.py",
                      "tests/test_cite_names.py"],
     "compare.py": ["tests/test_compare.py",
+                   "tests/test_compare_math_edges.py",
                    "tests/test_compare_paragraph.py",
                    "tests/test_cli.py"],
     "console.py": ["tests/test_console.py", "tests/test_cli_guards.py"],

@@ -62,6 +62,7 @@ __all__ = [
     "in_span",
     "internal_links",
     "isolate_field",
+    "link_elements",
     "live_properties",
     "matching_close",
     "normalize_glyphs",
@@ -607,6 +608,35 @@ _HYPERLINK_EL_RE = re.compile(
     re.DOTALL)
 _HYPERLINK_GHOST_RE = re.compile(
     r'<w:hyperlink\b[^>]*w:anchor="([^"]+)"[^>]*/>')
+_HYPERLINK_TAG_RE = re.compile(r"<w:hyperlink\b([^>]*?)(/?)>")
+_ANCHOR_ATTR_RE = re.compile(r'\bw:anchor="([^"]+)"')
+
+
+def link_elements(xml: str) -> list[tuple[str, str]]:
+    """``(anchor, content)`` of every internal link ELEMENT, nested too.
+
+    One per start tag, each closed at ITS end. `_HYPERLINK_EL_RE` closes
+    on the first ``</w:hyperlink>`` it meets, so a link Word saved INSIDE
+    another to the same anchor read as one: AFI r14 (2026-12-13), a
+    caption label that was a HYPERLINK field around a link element came
+    back from the author's save as two nested elements, and ingest
+    reported the link LOST with "the WORDS are gone" — under a caption
+    that still read "Table A1" and still linked there. Two links before
+    (field + element), two after (element + element). An element whose
+    close is missing is not one a reader can click, and is skipped.
+    """
+    out: list[tuple[str, str]] = []
+    for m in _HYPERLINK_TAG_RE.finditer(xml):
+        anchor = _ANCHOR_ATTR_RE.search(m.group(1))
+        if m.group(2) == "/" or anchor is None:
+            continue                    # a ghost, or an external link
+        try:
+            end = matching_close(xml, m.end(), "hyperlink")
+        except ValueError:
+            continue
+        out.append((anchor.group(1),
+                    xml[m.end():end - len("</w:hyperlink>")]))
+    return out
 #: A link element's OPENING, by anchor, with the same ghost guard: for a
 #: caller that wants where a link to X STARTS rather than what it wraps.
 #: `probe` and `crossrefs` compiled one each, and the ghost guard is
@@ -1243,9 +1273,9 @@ def internal_links(xml: str) -> list[tuple[str, str]]:
             f"internal_links takes ONE part's XML as a str, not "
             f"{type(xml).__name__} — pass parts[DOCUMENT].decode('utf-8'), "
             f"and loop over text_parts(parts) if you want the notes too")
-    out: list[tuple[str, str]] = []
-    for m in _HYPERLINK_EL_RE.finditer(xml):
-        out.append((html.unescape(m.group(1)), visible_text(m.group(2))))
+    out: list[tuple[str, str]] = [
+        (html.unescape(anchor), visible_text(content))
+        for anchor, content in link_elements(xml)]
     for f in fields(xml):
         if f.end < 0:
             # A field an edit cut the `begin` or the `end` off is not
@@ -1335,10 +1365,9 @@ def dead_links(xml: str) -> list[str]:
     field was invisible and its link read as empty: damage reported
     where there is none, which is the costly direction here.
     """
-    out: list[str] = []
-    for m in _HYPERLINK_EL_RE.finditer(xml):
-        if _shows_nothing(m.group(2)):
-            out.append(html.unescape(m.group(1)))
+    out: list[str] = [html.unescape(anchor)
+                      for anchor, content in link_elements(xml)
+                      if _shows_nothing(content)]
     for f in fields(xml):
         am = INSTR_ANCHOR_RE.search(f.instr)
         # No result means the field has no result YET — no separator, an

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 from .. import tracked
 from .._xml import (
     BOOKMARK_NAME_RE,
+    DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
     INSTR_ANCHOR_RE,
@@ -1225,7 +1226,7 @@ def emptied_footnotes(rejected: Parts,
 
 def _note_order(parts: Parts) -> list[int]:
     """The body's footnote ids in the order their references stand."""
-    body = parts.get("word/document.xml", b"").decode("utf-8")
+    body = parts.get(DOCUMENT, b"").decode("utf-8")
     return [int(i) for i in NOTE_REF_RE["footnote"].findall(body)]
 
 
@@ -1236,7 +1237,7 @@ def _added_notes(parts: Parts) -> set[int]:
     ADDED, whatever id it was given. A note the body does not reference
     at all is not one — nothing says where it stands.
     """
-    body = parts.get("word/document.xml", b"").decode("utf-8")
+    body = parts.get(DOCUMENT, b"").decode("utf-8")
     kept = set(NOTE_REF_RE["footnote"].findall(_INSERTED_RE.sub("", body)))
     return {int(i) for i in NOTE_REF_RE["footnote"].findall(body)
             if i not in kept}
