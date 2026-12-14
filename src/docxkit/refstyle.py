@@ -340,12 +340,11 @@ def check_entry(text: str, style: Style = HOUSE) -> list[Issue]:
             f'"{j.group(1)}, {j.group(2)}"',
             snippet=_snippet(text, j.start(), j.end())))
 
+    prev = ""
     for token in text.split():
-        low = token.lower()
-        if "http" in low or "doi" in low or token.startswith("10."):
-            continue                       # a URL or DOI keeps its hyphens
-        if low.count("-") >= 3:
-            continue                       # ISBN-shaped; not a range
+        before, prev = prev, token
+        if _skip_token(token, before):
+            continue                       # an identifier keeps its hyphens
         if _RANGE_HYPHEN_RE.search(token):
             issues.append(Issue(
                 "en-dash",
@@ -411,11 +410,33 @@ def _tokens(text: str, start: int = 0) -> Iterator[tuple[int, str, bool]]:
         yield at, t.group(0), any(s <= at < e for s, e in quoted)
 
 
-def _skip_token(token: str) -> bool:
-    """A DOI, a URL or an ISBN keeps its hyphens."""
+#: The words a series NUMBER follows. "SHARE Working Paper Series
+#: 104-2025" is paper 104 of 2025, as SHARE prints it, and "Paper 17-2014"
+#: likewise; a page range follows a volume and issue or "pp.", never one
+#: of these. Compared lower-case with the trailing punctuation stripped,
+#: so "No." and "Series," are the same word as "no" and "series".
+_NUMBER_WORDS = frozenset({"series", "paper", "papers", "no", "number"})
+# A number that opens on letters joined by a hyphen — "WP-2008-013", the
+# MPIDR series. Letters, then a hyphen: "pp.45-48" opens on letters too,
+# and it is a page range with a missing space, which `page-space` and
+# this rule both still report.
+_LETTERED_ID_RE = re.compile(r"^[A-Za-z]+-\d")
+
+
+def _skip_token(token: str, before: str = "") -> bool:
+    """A DOI, a URL, an ISBN or a series number keeps its hyphens.
+
+    `before` is the whitespace token in front of `token`. The check and
+    `--fix` both ask this, so the two cannot disagree about what is a
+    range: a finding `--fix` would not write is a finding nobody can
+    clear, and a fix the check never asked for rewrites an identifier
+    (LI7 SIR-3, 2026-12-13: "104-2025" and "17-2014" reported as ranges).
+    """
     low = token.lower()
     return ("http" in low or "doi" in low or token.startswith("10.")
-            or low.count("-") >= 3)
+            or low.count("-") >= 3
+            or before.lower().rstrip(".,:;") in _NUMBER_WORDS
+            or _LETTERED_ID_RE.match(token) is not None)
 
 
 def convert_entry(text: str, style: Style = HOUSE) -> list[Fix]:
@@ -455,8 +476,10 @@ def convert_entry(text: str, style: Style = HOUSE) -> list[Fix]:
         # a page range further down the entry.
         lead = text[max(0, at - 8):at]
         fixes.append(Fix("year-parens", lead + m.group(0), lead + want))
+    prev = ""
     for pos, token, in_title in _tokens(text, at):
-        if _skip_token(token):
+        before, prev = prev, token
+        if _skip_token(token, before):
             continue
         if (r := _RANGE_RE.search(token)) is not None:
             fixed = (f"{r.group(1)}–{r.group(2)}" if in_title

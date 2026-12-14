@@ -937,6 +937,74 @@ def test_a_real_range_AFTER_an_isbn_is_still_flagged():
     assert "en-dash" in _codes(check_entry(entry))
 
 
+# The two entries SHARE's citation page makes mandatory, in house style
+# (LI7 SIR-3, 2026-12-13). "104-2025" is paper 104 of 2025: an en dash
+# would make the series number wrong, and the finding could never clear.
+_SHARE_ENTRIES = (
+    "Bergmann, M., A. Scherpenzeel, and A. Börsch-Supan (2025). "
+    "“SHARE Wave 9 Methodology.” SHARE Working Paper Series 104-2025. "
+    "Berlin: SHARE-ERIC.",
+    "Gruber, S., C. Hunkler, and S. Stuck (2014). “Generating easySHARE.” "
+    "SHARE Working Paper Series 17-2014. Munich: MEA.",
+    "Dudel, C. (2008). “Mortality Trends.” Rostock: MPIDR, "
+    "WP-2008-013.",
+)
+
+
+@pytest.mark.parametrize("entry", _SHARE_ENTRIES)
+def test_a_series_NUMBER_is_not_a_page_range(entry):
+    """The word before the token, not the token: "104-2025" and "45-48"
+    have the same shape, and only "Series" in front tells them apart.
+    The lettered one ("WP-2008-013") opens on letters joined by a hyphen,
+    which no page range does."""
+    assert "en-dash" not in _codes(check_entry(entry))
+
+
+@pytest.mark.parametrize("entry", _SHARE_ENTRIES)
+def test_fix_leaves_a_series_number_as_the_check_does(entry):
+    """`--fix` asks the same question as the check. Before 2026-12-14 the
+    check had its own copy of the skip, and `convert_entry` would have
+    written "104–2025" into the series number the check now accepts."""
+    out, fixes = convert_text(entry)
+
+    assert "en-dash" not in [f.code for f in fixes]
+    assert out == entry
+
+
+@pytest.mark.parametrize("before", ["No.", "Number", "Paper", "Series,"])
+def test_each_number_word_exempts_the_token_after_it(before):
+    """Punctuation after the word is the citation's, not the word's: "No."
+    and "Series," are the words "no" and "series"."""
+    entry = f"A., B. (2020). “T.” Some Institute Working {before} 12-3."
+
+    assert "en-dash" not in _codes(check_entry(entry))
+
+
+def test_a_page_range_beside_a_series_number_is_still_flagged():
+    """Only the token AFTER the word is exempt. A journal range in the
+    same list — "Psychogeriatrics, 23(3): 475-486." — still wants its
+    en dash, and so does a range that merely follows a series number."""
+    journal = ("Kim, H. (2023). “Loneliness.” Psychogeriatrics, 23(3): "
+               "475-486.")
+    after = ("A., B. (2020). “T.” Working Paper Series 104-2025, "
+             "pp. 45-48.")
+
+    assert [i.code for i in check_entry(journal)].count("en-dash") == 1
+    assert "en-dash" in _codes(check_entry(after))
+    assert [f.code for f in convert_text(journal)[1]] == ["en-dash"]
+
+
+def test_pp_glued_to_its_range_is_not_a_lettered_identifier():
+    """"pp.45-48" opens on letters too. The lettered rule wants letters
+    and then a HYPHEN, so the hyphen is still reported, and `--fix`
+    still writes both the dash and the missing space."""
+    entry = "A., B. (2020). “T.” Journal 4(2), pp.45-48."
+
+    assert "en-dash" in _codes(check_entry(entry))
+    assert {"en-dash", "page-space"} <= {f.code
+                                         for f in convert_text(entry)[1]}
+
+
 def test_only_the_FIRST_range_in_an_entry_is_reported():
     """`break`: the finding is "this entry uses hyphens", and an entry
     with a volume range and a page range would otherwise report the same

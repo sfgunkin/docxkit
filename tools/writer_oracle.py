@@ -257,6 +257,26 @@ def probe_refile(parts: Package) -> Answers:
     return out
 
 
+def probe_refstyle_convert(parts: Package) -> Answers:
+    """`refstyle.convert` (`refstyle --fix`): each fix it wrote, refused
+    or skipped, and the body after. No probe ran it until its range rule
+    learned series numbers (2026-12-14), so a change to what `--fix`
+    writes into a bibliography had no corpus measurement."""
+    from docxkit import refstyle  # noqa: PLC0415
+    copy = dict(parts)
+    try:
+        report = refstyle.convert(copy)
+    except Exception as exc:
+        return {"convert": _refusal(exc)}
+    out: Answers = {"body": _sha(copy[DOCUMENT])}
+    for kind, items in (("changed", report.changed),
+                        ("refused", report.refused),
+                        ("skipped", report.skipped)):
+        for item in items:
+            out[f"{kind} {item}"[:120]] = "yes"
+    return out
+
+
 def probe_kept_bookmarks(parts: Package) -> Answers:
     """`tracked.drop_kept_bookmarks` against the document ITSELF as the
     clean copy: every name is the clean copy's, so nothing may go — the
@@ -972,6 +992,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "crossrefs": probe_crossrefs,
     "link_all": probe_link_all,
     "refile": probe_refile,
+    "refstyle_convert": probe_refstyle_convert,
     "kept_bookmarks": probe_kept_bookmarks,
     "link_more": probe_link_more,
     "link_notes": probe_link_notes,
