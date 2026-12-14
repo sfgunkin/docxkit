@@ -2393,7 +2393,7 @@ def test_tables_are_measured_in_the_order_the_MOVES_left_them():
 
 
 def located(body: str, sheets: list[str],
-            ) -> list[tuple[int, int | None, int | None]]:
+            ) -> list[tuple[placement.Label, int | None, int | None]]:
     """Each table's (number, caption sheet, last sheet) as `place`
     measures them on `sheets`, moving nothing.
 
