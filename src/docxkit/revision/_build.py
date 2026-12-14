@@ -494,6 +494,10 @@ def build(paper: Paper, revised: str | Path, out: str | Path | None = None,
         # back. The line that used to stand here ("nothing to do") was
         # said of notes with one word added — Month_of_birth R48's false
         # alarm — and of nothing else.
+        # A note whose reference stands in a w:moveTo is not this shape
+        # (its reference goes with the reject): `tracked.moved_note_risks`
+        # names it, through the Compare warnings `tracked.build` printed
+        # above, with `--no-moves` as the way out (LI7 SIR-3).
     for u in lost:
         _say(f"UNTRACKED {u}")
     if lost:

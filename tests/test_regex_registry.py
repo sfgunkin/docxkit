@@ -1066,6 +1066,10 @@ NOT_EXERCISED: dict[tuple[str, str], str] = {
         "presence test: `inline` asks whether an `m:r` already carries a "
         "`w:rPr`, in any spelling, and then leaves the run alone; it pairs "
         "nothing and reads no content"),
+    ("_tracked_gates.py", r"<w:ins\b"): (
+        "presence test: `moved_note_risks` asks whether a moved footnote "
+        "holds an insertion of either form, the run's or the paragraph "
+        "mark's empty one; it pairs nothing and reads no content"),
     ("_tracked_replant.py", "_DEL + _GAP + _INS"): (
         "pair reader: a w:del and the w:ins after it, only bookmark tags "
         "between them, each body "

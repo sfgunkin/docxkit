@@ -35,6 +35,8 @@ from ._xml import (
     DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
+    NOTE_DEF_RE,
+    NOTE_REF_RE,
     PARA_RE,
     TEXT_PARTS,
     Parts,
@@ -155,7 +157,82 @@ def compare_collateral(revised: Parts,
               for tag in CARRIED_PROPERTIES
               if (was := core_property(revised, tag))
               and not core_property(redline, tag)]
-    return notes
+    return notes + moved_note_risks(redline)
+
+
+#: A move's destination with its content. Open tags only, and `\b` keeps
+#: `w:moveToRangeStart` out.
+_MOVED_TO_RE = re.compile(r"<w:moveTo\b[^>]*(?<!/)>.*?</w:moveTo>", re.DOTALL)
+#: An insertion or a move's destination, with its content.
+_ADDED_RE = re.compile(r"<w:(ins|moveTo)\b[^>]*(?<!/)>.*?</w:\1>", re.DOTALL)
+#: An insertion of either form, the run's or the paragraph mark's.
+_INS_RE = re.compile(r"<w:ins\b")
+
+
+def moved_note_risks(redline: Parts) -> list[str]:
+    """Footnotes a MOVE in `redline` puts at risk, with the way out.
+
+    LI7 SIR-3 (2026-12-13), the cumulative redline: a paragraph holding
+    footnote 18 moved, and Compare wrote the note twice — the moved-from
+    copy all deletion, the moved-to copy all insertion. Word's Reject
+    All restored the reference and read the note from the moved-to copy,
+    so the note came back EMPTY; built with moves off, the same sentence
+    was a deletion and an insertion and both round trips passed (accept
+    414/414 units, reject 352/352). The protocol's build said
+    "Accepting is right" of such a note, and a script calling Compare
+    outside it heard nothing until a real-Word round trip, 50 s later.
+    So the shape is read here, where every Compare path asks.
+
+    The shape: a note every reference to which sits inside ``w:moveTo``,
+    revised, with no words outside its insertions. Measured 2026-12-14
+    with Word's own ``RejectAllRevisions`` (``Document.Revisions`` is the
+    main story alone, and leaves the notes untouched) on the corpus's 77
+    redlines that carry a move: 10 files in this shape, 7 distinct
+    redlines; in 6 Word emptied as many notes as are named here, in one
+    (LI7's of 2026-08-23) none. All-DELETION notes are the shape too,
+    and Word emptied them. And inside such a note, one label
+    linked to two anchors is a link whose TARGET changed under the same
+    words: Compare flattens its deletion and its insertion into the
+    note's one insertion, and accept-all prints the label twice (the
+    same round, "UN 2024" -> "UN 2024).UN 2024)."). Outside a move the
+    same retarget is a clean deletion/insertion pair.
+    """
+    body = redline.get(DOCUMENT, b"").decode("utf-8")
+    moved = {int(i) for span in _MOVED_TO_RE.findall(body)
+             for i in NOTE_REF_RE["footnote"].findall(span)}
+    if not moved:
+        return []
+    moved -= {int(i) for i in NOTE_REF_RE["footnote"].findall(
+        _MOVED_TO_RE.sub("", body))}
+    out: list[str] = []
+    for m in NOTE_DEF_RE[FOOTNOTES].finditer(
+            redline.get(FOOTNOTES, b"").decode("utf-8")):
+        nid, note = int(m.group(1)), m.group(2)
+        # Revised, and no words outside its insertions. All-DELETION
+        # notes are in on purpose: Offshore's footnote 6 and Shifting
+        # vulnerability's 16 were, and Word emptied both.
+        if (nid not in moved or not _INS_RE.search(note)
+                or visible_text(_ADDED_RE.sub("", note)).strip()):
+            continue
+        out.append(
+            f"note at risk: footnote {nid} moved with its sentence, and "
+            f"Compare rewrote it whole. Word's Reject All restores the "
+            f"reference and can leave the note EMPTY (6 of 7 such "
+            f"redlines measured). Build with moves off (`revision build "
+            f"--no-moves`, `moves=False`): the sentence is then a deletion "
+            f"and an insertion and the note rejects whole")
+        anchors: dict[str, set[str]] = {}
+        for anchor, label in internal_links(note):
+            anchors.setdefault(label.strip(), set()).add(anchor)
+        out += [f"note at risk: footnote {nid} links {label!r} to "
+                f"{' and '.join(sorted(targets))} — a link retargeted under "
+                f"the same words, which Compare flattened into the moved "
+                f"note's insertion: accept-all prints the label twice. "
+                f"Retarget it in a copy of the original before Compare, or "
+                f"build with moves off"
+                for label, targets in sorted(anchors.items())
+                if label and len(targets) > 1]
+    return out
 
 
 def accepted_losses(revised: Parts,

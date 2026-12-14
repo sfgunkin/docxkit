@@ -79,6 +79,7 @@ from ._tracked_gates import extent_changes as extent_changes
 from ._tracked_gates import final_format_cause as final_format_cause
 from ._tracked_gates import final_paragraph_cause as final_paragraph_cause
 from ._tracked_gates import inserted_only_bookmarks as inserted_only_bookmarks
+from ._tracked_gates import moved_note_risks as moved_note_risks
 from ._tracked_gates import package_counts as package_counts
 from ._tracked_gates import (
     paragraph_property_changes as paragraph_property_changes,
@@ -193,6 +194,7 @@ __all__ = [
     "final_format_cause",
     "final_paragraph_cause",
     "inserted_only_bookmarks",
+    "moved_note_risks",
     "package_counts",
     "paragraph_property_changes",
     "reject_causes",
