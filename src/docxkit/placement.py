@@ -81,7 +81,9 @@ __all__ = [
     "Placement",
     "PlacementReport",
     "audit",
+    "cant_split",
     "exhibit_block",
+    "keep_tail_with_notes",
     "keep_together",
     "landscape",
     "own_page",
@@ -648,11 +650,25 @@ def _in_order(props: etree._Element, tag: str) -> etree._Element:
     return node
 
 
+#: The CT_OnOff values that switch a present property OFF — what `_has`
+#: reads and `_flag` writes, so the two cannot disagree about one element.
+_OFF = ("false", "0", "off")
+
+
 def _flag(parent: etree._Element, tag: str, on: bool = True) -> None:
-    """Set or clear a boolean property, in the one place Word accepts it."""
+    """Set or clear a boolean property, in the one place Word accepts it.
+
+    ``<w:cantSplit w:val="false"/>`` is the property switched OFF, and
+    setting it ON used to find the element, see it present, and leave
+    it: `keep_together` then reported the row kept while `audit` — which
+    reads the value (`_has`) — still called it "row may split". Turning
+    it on drops the value, which is the empty form Word writes.
+    """
     node = parent.find(W + tag)
     if on and node is None:
         _in_order(parent, tag)
+    elif on and node is not None and node.get(W + "val") in _OFF:
+        del node.attrib[W + "val"]
     elif not on and node is not None:
         parent.remove(node)
 
@@ -688,6 +704,88 @@ def keep_together(block: list[etree._Element], *, on: bool = True) -> None:
         if el.tag == W + "p":
             _flag(_ppr(el), "keepNext", False)
             break
+
+
+def cant_split(tbl: etree._Element, *, on: bool = True) -> int:
+    """`w:cantSplit` on every row of `tbl`, and no other property.
+
+    Stops a row breaking ACROSS a sheet, mid-row. Of the three writers
+    that set it before this, none could be asked for it alone (LI7 G-X6,
+    2026-12-13, which reached into this module's private writers):
+    `tables.house` sets it with the house face and width, which restyles
+    a table the author typeset; `tables.keep_together` never sets it;
+    :func:`keep_together` sets it with `keepNext` on the whole block,
+    which is wrong for a table longer than a sheet.
+
+    The table's OWN rows: a nested table's rows are not its rows.
+    Switching it off leaves a row that has no `w:trPr` without one —
+    properties created only to remove nothing from them are a byte
+    change no edit asked for.
+
+    Returns the rows changed, so a second call returns 0.
+    """
+    if tbl.tag != W + "tbl":
+        raise PackageError(
+            f"cant_split takes a w:tbl, not a w:{etree.QName(tbl).localname}")
+    changed = 0
+    for row in tbl.findall(W + "tr"):
+        trpr = row.find(W + "trPr")
+        if _has(trpr, "cantSplit") == on:
+            continue
+        _flag(trpr if trpr is not None else _trpr(row), "cantSplit", on)
+        changed += 1
+    return changed
+
+
+def keep_tail_with_notes(block: list[etree._Element], *,
+                         rows: int = 2) -> None:
+    """Bind a long table's LAST `rows` rows to the notes under it.
+
+    :func:`keep_together` binds the whole block, which is right for a
+    table that fits on a sheet. A table longer than a sheet breaks where
+    Word must break it, and when that falls after the last row its notes
+    stand alone at the top of the next sheet — LI7's Table A2 (75 rows,
+    three sheets) and Table A8, 2026-12-13. The repair binds only the
+    tail: the last rows carry the notes over with them.
+
+    So `keepNext` goes on every paragraph of the last `rows` rows — the
+    LAST row included, because that one binds the table to its first
+    note — and on every paragraph under the table but the last, which
+    must not drag the prose after the block along. Rows above the tail
+    are left as they are: a header row the author keeps with the first
+    body row is theirs. ``keep_together(block, on=False)`` clears a
+    whole-table binding first, if one was written.
+
+    `cantSplit` is :func:`cant_split`'s. A tail row that breaks inside
+    itself still parts from the notes, so the repair is both calls; each
+    writes its own property and nothing else.
+
+    `block` is what :func:`keep_together` takes — `exhibit_block(...)
+    .elements` or a slice of the body. Refused without a table, and
+    without a paragraph of text under it: the last row would then bind
+    to the next paragraph of PROSE, the one thing `keep_together`'s
+    last-row rule exists to prevent. `rows` past the table's length binds
+    every row.
+    """
+    if rows < 1:
+        raise ValueError(f"rows must be at least 1, not {rows}")
+    at = next((i for i, el in enumerate(block) if el.tag == W + "tbl"), None)
+    if at is None:
+        raise PackageError("keep_tail_with_notes: this block holds no table")
+    under = [el for el in block[at + 1:] if el.tag == W + "p"]
+    if not any(_text(p).strip() for p in under):
+        raise PackageError(
+            "keep_tail_with_notes: nothing in this block stands under the "
+            "table — binding its last row would bind it to the prose that "
+            "follows; use keep_together for a table without notes")
+    for row in block[at].findall(W + "tr")[-rows:]:
+        for para in row.iter(W + "p"):
+            _flag(_ppr(para), "keepNext")
+    for para in under[:-1]:
+        _flag(_ppr(para), "keepNext")
+    last = under[-1].find(W + "pPr")
+    if last is not None:          # nothing to clear on one with no pPr
+        _flag(last, "keepNext", False)
 
 
 def _section_ends(body: etree._Element) -> list[int]:
@@ -1095,8 +1193,7 @@ def _has(el: etree._Element | None, tag: str) -> bool:
     if el is None:
         return False
     found = el.find(W + tag)
-    return found is not None and found.get(W + "val") not in ("false", "0",
-                                                              "off")
+    return found is not None and found.get(W + "val") not in _OFF
 
 
 def audit(parts: Parts, *,

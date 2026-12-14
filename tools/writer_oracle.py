@@ -891,6 +891,72 @@ def probe_smarten(parts: Package) -> Answers:
     return out
 
 
+#: Captions and mentions that capture an appendix LETTER. `placement`
+#: keyed its blocks by `int` and raised on "A1" until 2026-12-14 (BACKLOG
+#: S3), so the probe asks it about the shape that crashed.
+_PLACEMENT_CAPTION = re.compile(
+    r"^\s*(?:Таблица|Table)\s*([A-Z]?\d+)\s*[.:]", re.IGNORECASE)
+_PLACEMENT_MENTION = re.compile(
+    r"(?:таблиц\w*|table)\s*([A-Z]?\d+)", re.IGNORECASE)
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _one_sheet(parts: Package) -> list[str]:
+    """A render with every word on sheet 1: nothing straddles, and the
+    measuring half of `audit` and `place` runs on every table."""
+    from lxml import etree  # noqa: PLC0415
+    root = etree.fromstring(parts[DOCUMENT])
+    return [" ".join(t.text or "" for t in root.iter(_W + "t"))]
+
+
+def probe_placement(parts: Package) -> Answers:
+    """`placement`: the fit audit and `place` under an appendix-letter
+    caption pattern, each with a one-sheet render, and the row writers
+    `cant_split` and `keep_tail_with_notes` on every table exhibit — the
+    findings, the placements, the refusals and the body afterwards
+    (BACKLOG S3 and S4, 2026-12-14)."""
+    from lxml import etree  # noqa: PLC0415
+
+    from docxkit import exhibits, placement  # noqa: PLC0415
+    from docxkit.errors import PackageError  # noqa: PLC0415
+    out: Answers = {}
+    try:
+        fit = placement.audit(dict(parts), caption=_PLACEMENT_CAPTION,
+                              render=_one_sheet)
+        out["audit"] = (f"{fit.tables} tables: "
+                        + "; ".join(str(f) for f in fit.findings))[:300]
+    except Exception as exc:
+        out["audit"] = _refusal(exc)
+    try:
+        placed, report = placement.place(
+            dict(parts), caption=_PLACEMENT_CAPTION,
+            mention=_PLACEMENT_MENTION, render=_one_sheet)
+        out["place"] = report.format()[:300]
+        out["place sha"] = _sha(placed[DOCUMENT])
+    except Exception as exc:
+        out["place"] = _refusal(exc)
+    try:
+        root = etree.fromstring(parts[DOCUMENT])
+        body = root.find(_W + "body")
+        split = tails = bare = 0
+        for x in exhibits.exhibits(body) if body is not None else []:
+            tbl = next((e for e in x.elements if e.tag == _W + "tbl"), None)
+            if tbl is None:
+                continue
+            split += placement.cant_split(tbl)
+            try:
+                placement.keep_tail_with_notes(list(x.elements))
+                tails += 1
+            except PackageError:
+                bare += 1
+        out["rows"] = (f"{split} rows cantSplit, {tails} tails bound, "
+                       f"{bare} tables without notes")
+        out["rows sha"] = _sha(etree.tostring(root))
+    except Exception as exc:
+        out["rows"] = _refusal(exc)
+    return out
+
+
 def _on_document(probe: Callable[[str], Answers]
                  ) -> Callable[[Package], Answers]:
     """A probe of the body XML alone, given the package."""
@@ -924,6 +990,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "layer_tables": probe_layer_tables,
     "refstyle_layout": probe_refstyle_layout,
     "smarten": probe_smarten,
+    "placement": probe_placement,
 }
 
 
