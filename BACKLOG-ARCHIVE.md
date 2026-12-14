@@ -14,6 +14,631 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 `revision build` says rejecting EMPTIES a note that the batch newly added, because `emptied_footnotes` pairs notes by id and the batch renumbered them~~ — FIXED 14.12, `73114fd`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-14, Aging_Well R155** (`revision/scripts/r155_additions.py`). The round adds one footnote, the new note 10. The script puts the note ids back into reference order, so the old notes 10–15 become 11–16. `revision build --keep-math --no-moves` printed: "footnote 10: Compare emitted the whole note as an insertion with no matching deletion — its REFERENCE moved, and rejecting MEASURABLY empties it, so gate 5 will fail on it. Accepting is right." In the same round, `revision validate` reported reject-all `footnotes: True` and returned PASS. The batch is `build/batch.docx` (`a4f8fd3a`), and its base is `build/pre_R155.docx` (`34a53747`).
+
+Measured on those two files:
+- `moved_footnotes(built, base)` returns `[10]`.
+- `emptied_footnotes(rejected_view(built), base, [10])` also returns `[10]`.
+- Note 10 is the ASCOT note in the base and the NEW note in the batch.
+- In the rejected view, id 10 does not exist. The ASCOT note sits at id 11, word for word, and the rejected body references notes 1–9 and 11–16.
+- In the batch, the footnote reference for note 10 sits inside a `w:ins`. The references for notes 9 and 11 do not.
+
+So nothing is emptied. The check pairs the rejected notes with the base notes by id, but here the same note has a different id on each side. This is the 2026-09-03 case behind the archived S3 entry ("a batch ADDED a note and pushed the later definitions down"). The 09-08 fix (`43c57bd`) measures the reject, but it still keys on the id, so this case never stopped firing. The `moved_footnotes` docstring says "one that is new in this batch is a genuinely new note". The test behind that ("the id already had text in the baseline") fails whenever a new note takes over an id the baseline used.
+
+**Suggested fix:**
+1. In `moved_footnotes`, skip a note whose reference in the built body sits inside a `w:ins`. Its reference did not move: it was inserted, so the note is new.
+2. In `emptied_footnotes`, pair notes by reference order, not by id: the n-th reference in the rejected body against the n-th reference in the baseline body. Word numbers notes by reference order, and the batch renumbered them.
+
+Test fixture: a baseline with notes 1–3, and a batch that inserts a new note between 1 and 2 and renumbers the ids.
+
+**Workaround in use:** none needed. The round relies on `validate`'s reject-all layer (`footnotes: True`), and the paper's log records the line as a false alarm.
+
+Fixed, both halves as suggested:
+- `moved_footnotes` skips a note every reference to which sits inside an
+  insertion (`_added_notes`); rejecting removes it with its reference.
+- `emptied_footnotes` sets each rejected note against the baseline note
+  in the same REFERENCE position (`_note_order`). It falls back to the id
+  only when the two bodies reference different numbers of notes, and skips
+  a candidate whose reference does not survive the reject.
+
+Measured on the R155 files (`a4f8fd3a` vs `34a53747`): both return [] where
+they returned [10]. Each half alone clears it.
+
+Tests (`tests/test_footnote_renumbering.py`, notes 1–3 with a new note
+inserted between 1 and 2 and the ids renumbered): the added note is not
+moved; rejecting empties nothing; a renumbered note is judged against its
+own baseline words, and emptying it is still reported; `validate` says
+what its own reject layer says. Four fail without the fix. A REALLY moved
+reference, deleted where it stood, is still named and still emptied, and
+that guard passes both ways.
+
+Workaround now deletable: none. Aging_Well's log records the line as a
+false alarm.
+
+### ~~S2 `edit.insert_in_para` wraps plain text in a run with NO properties, so in a paragraph whose runs all carry direct formatting the new words print in the style's size~~ — FIXED 14.12, `68b2ff0`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-14, AFI.** r15 (`revision/scripts/build_r15.py`, `sources_eurostat`) added Eurostat to the exhibit source lines with `insert_in_para(p, at, ", and Eurostat (2026)")` at the edge of the `ILOSTAT (2024)` link. In each source line every run carries `<w:sz w:val="20"/>` (10 pt), and the paragraph style is 12 pt. The inserted run has no `w:rPr`, so ", and Eurostat (2026)" prints at 12 pt inside a 10 pt line, in 18 notes (17 Source lines and one Note). r9 (`build_r9_fig2.py`) had done the same with " Each occupation is weighted by its total employment …" in two figure Notes. Measured on the tagged truths, paragraphs whose text runs mix an explicit `w:sz` with none: r8 0, r9 2, r15 20. Both slips survived every gate and the author's accept of their redlines; the r15 one was found by eye on a Word render of Table 5, and a document-wide scan then found the other two. A fix has a knock-on: on AFI, 10 pt source lines let Figure 7 fit on Figure 6's page (52 sheets, not 53), so the r19 fix also added the page breaks Figures 7 and 8 lacked.
+
+The docstring says plain text "is wrapped in a run otherwise, escaped", which is what happens. But the same docstring says a run split INSIDE keeps "its properties and its style ... on both halves", and the house style puts the face and size on every run. A caller passing text means "words that look like the words around them". `replace_with_runs` already has the answer, `rpr=None` = "the look of the run the match starts in"; `insert_in_para` has no equivalent.
+
+**Fix:** for plain-text `content`, copy the `w:rPr` of the neighbouring run (the one before the offset, or after it at offset 0), without the link look (`rStyle` Hyperlink/FollowedHyperlink, `w:u`, `w:color`), as `prose_props` does. Add `rpr=` for an explicit look and `rpr=""` for the bare run. Separately, a `lint` rule: in one paragraph, a run with visible text and no `w:sz` beside runs with an explicit `w:sz` (only when no style explains the difference) is a size slip.
+
+**Workaround in use:** AFI r19 (`revision/scripts/build_r19.py`, `sizes`) gives each unsized text run the look of the nearest sized plain run in its paragraph, for the 20 notes.
+
+Fixed: `edit.insert_in_para` gives new plain text the look of its
+neighbours (`_plain_look`). That is the nearest plain run before the
+offset, else the first plain run after it, else, inside a run, that run's
+look. A tracked formatting change is never copied. With only a link in the
+paragraph, its look is taken without the link style. `rpr=` writes a whole
+`w:rPr` as given, `rpr=""` gives the bare run it used to write, and
+anything else is refused. `replace_keeping_links` shares the fallback.
+
+Tests (`tests/test_insert_look.py`): text at a link's edge takes the prose
+look; the nearest plain run before wins; offset zero; inside a run; the
+tracked change not copied; only-a-link; explicit and empty `rpr`; the
+refusals; XML content untouched; `replace_keeping_links`. The fork's full
+suite: 10,494 passed.
+
+Workaround now deletable: AFI r19's `sizes` step in
+`revision/scripts/build_r19.py`. It is round history, and new rounds need
+no such step.
+
+### ~~S2 `wordcount.count` opens the appendix zone at ANY paragraph that starts "Appendix", not at a heading; and on an exhibits-at-end paper it counts the main tables as references~~ — FIXED 14.12, `78349c3`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-14, AFI truth b7389c8f** (the journal's cap is 10,000 words "including tables, figures and footnotes"). `count(parts)` gives prose 2,247, captions 0, tables 0, references 2,524, appendix 7,773. The paper's own section counter (`revision/scripts/r8_wordcount.py`, by Heading 1) gives 6,640 words of main-text prose, and 903 in Appendix A.
+
+- **Appendix zone.** The docstring says "Zones are switched by heading TEXT", but the loop tests `appendix_re.match(text)` on every non-empty paragraph. The body paragraph "Appendix Table A3 reports all three thresholds — 50, 55 and 60 — for the sorting gaps …" (a prose cross-reference, made its own paragraph by a break on 12-13) opens the appendix zone in the middle of Data and Methodology. Everything after it, the Results and the Discussion, counts as appendix. On the text just before that break (AFI r16 truth, `git show r16-accepted:revision/working.docx`), the buckets were prose 6,694 and appendix 3,048. One paragraph break, with no word changed, moved 4,447 words from prose to appendix, and no gate saw it. `REFERENCES_RE` is anchored with `$`, which makes it safe; `APPENDIX_RE` is only `\b`-anchored.
+- **Exhibits at end.** The house style puts the main tables and figures after the reference list. The references zone then runs to the appendix heading, so Tables 1–5 and every main caption count as references (tables 0, captions 0). `total(exclude=["references"])`, the usual way to apply a cap like this journal's, drops the very exhibits the cap includes.
+
+**Fix:** switch zones only on a paragraph that is a heading (`heading_level(frag) is not None`), or that is short and has no sentence end, as a title line is. Let a caption (`_CAPTION_RE`) or a table met after the reference list end the references zone, or count exhibits into `tables` and `captions` in any zone, with the zone kept for prose only. Add a fixture: a prose paragraph opening "Appendix Table A3 reports …", and exhibits after the reference list.
+
+**Workaround in use:** AFI counts with `revision/scripts/r8_wordcount.py` (sections by Heading 1, plus exhibits counted separately), not with `docxkit count`.
+
+Fixed, two zone rules:
+- A paragraph matching `APPENDIX_RE` opens the appendix zone only if it
+  reads as a heading: a heading style, the label form (word, identifier,
+  then `.`, `:` or a dash), or no sentence end at all. A table-of-contents
+  line never opens it. The rule was settled by surveying 1,817 matching
+  paragraphs in 2,041 corpus documents; a length cap would have been
+  wrong both ways.
+- A caption ends the references zone; a table does not. Letting a table
+  end it moved WB_Legacies' 4,386 words of reference entries, set in a
+  table, into `tables`.
+
+Measured on 2,042 documents, old vs new: 788 moved. 746 lost reference
+words to exhibits and every one of them gained captions; none dropped to
+zero references. 49 lost appendix words to the main text. AFI's current
+file: prose 2,225 → 7,623, appendix 7,773 → 3,048 (the r16 figure the
+entry quotes), references 2,524 → 680, tables 0 → 789, captions 0 → 166.
+
+Tests (`tests/test_wordcount.py`): five prose forms (including "Appendix
+Table A3 reports…"), the TOC line, and exhibits after the reference list
+fail without the fix. An unstyled heading and a table-set reference list
+pass both ways, as guards against narrowing. `tools/sweep.py` gained a
+`wordcount.count` routine.
+
+Not done: an appendix table placed after the references with no appendix
+heading counts as main-text tables.
+
+Workaround now deletable: AFI's `revision/scripts/r8_wordcount.py`, if
+`docxkit count` now gives the journal's figure.
+
+### ~~S2 `citations.unlink_by_anchor` leaves the label in the `Hyperlink` character style: it prints blue and underlined, links nowhere, and `replace_in_para` then refuses it as a link run~~ — FIXED 14.12, `afebeec`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-13, LI7 SIR-4 (G-QA2).** `unlink_by_anchor(xml, r"^Luchetti2020")` on the baseline unwrapped one field link (Table A2's US source cell) and one element link (footnote 18). Both labels ("AARP (2020)") kept `<w:rStyle w:val="Hyperlink"/>`.
+- On the page they still look like links.
+- `docxkit lint` exits 0 and names nothing. `docxkit citations` reports only the footnote one, and only as "UNLINKED ... looks like a citation but is not hyperlinked", which is not the defect: it says nothing about the table cell, or about the style.
+- `replace_in_para` on either label raises "the match starts inside a hyperlink run", although no `w:hyperlink` or field is left. So the next step of the usual "unlink, then re-cite" repair cannot run.
+
+The docstring decides "Run properties are left as they are — stripping a legacy link's explicit colouring is a formatting decision". The `Hyperlink` style is not explicit colouring, though: it is the link's own style, and without the link it is a false signal.
+
+**Fix:** drop `w:rStyle` `Hyperlink`/`FollowedHyperlink` from the label runs it unwraps, keeping any explicit `w:color`/`w:u` as the docstring intends. Add a `lint` rule for a run in the `Hyperlink` style outside every link.
+**Workaround in use:** `unstyle()` in LI7 `revision/scripts/apply_sir4.py` strips the style from the two runs, and the script asserts the count equals the links unwrapped.
+
+Fixed: `citations.unlink_by_anchor` takes the `Hyperlink` and
+`FollowedHyperlink` character styles off the label it keeps, and keeps the
+run's size and any explicit colour or underline. In a tracked unlink the
+`w:rPrChange` records the style it replaced. `edit.remove_link` shares the
+rule, so it now drops `FollowedHyperlink` too. A label without the style
+comes back byte for byte.
+
+Tests (`tests/test_unlink_style.py`, `tests/test_crossrefs.py`): the label loses the style
+and keeps its size; the unlinked label can be edited next
+(`replace_in_para` no longer refuses it as a link run); FollowedHyperlink;
+explicit colour and underline stay; the tracked change records what it
+replaced; no-style labels unchanged; a non-matching link keeps its style;
+`remove_link` and FollowedHyperlink.
+
+Not added: a lint rule for a Hyperlink style outside a link. Measured on
+300 documents it gave 3,268 findings in 77 of them, too noisy to gate.
+
+Workaround now deletable: `unstyle()` in LI7 `revision/scripts/apply_sir4.py`.
+
+### ~~S4 No public writer sets row `cantSplit` without `tables.house`'s face, or binds only a long table's LAST rows to its notes~~ — FIXED 14.12, `30ae54c`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-13, LI7 G-X6.** Table A2 (75 rows, three sheets) ended at a sheet's foot and its Notes stood alone on the next sheet. Table A8 did the same once its caption opened a page. The repair is `cantSplit` on every row plus `keepNext` on the paragraphs of the last row group, so that the group carries the notes over. The available tools:
+- `tables.keep_together(xml, table)` sets `keepNext` on every row but the last, binding the whole table. That is wrong for a table longer than a page, and it never sets `cantSplit`.
+- `tables.house` sets `cantSplit`, but it also imposes the house face and width. That would restyle a table the author typeset.
+- `placement.keep_together(block)` sets both, but for the whole block.
+
+The stage used `placement._flag/_ppr/_trpr`, the private schema-ordered writers.
+
+**Fix:** a public `placement.keep_tail_with_notes(tbl, rows=n)` or `keep_together(..., rows=slice)`, plus a `cant_split(tbl)` with no styling. `audit` with a renderer could then also flag "notes alone on a sheet".
+
+Fixed: two public writers with no styling.
+- `placement.cant_split(tbl, *, on=True)` sets the row property on every
+  top-level row in its schema slot, leaves nested tables alone, and
+  creates no empty `w:trPr` when switching off.
+- `placement.keep_tail_with_notes(block, *, rows=2)` binds the last `rows`
+  rows and the notes under the table, leaves the rows above free, and
+  unbinds the last note.
+
+The private `_flag` also now switches ON a property that says
+`w:val="false"`, which it used to leave off (the audit agreed with it, and
+both were wrong). `tools/writer_oracle.py` gained a probe for each writer.
+
+Tests (`tests/test_placement_tail.py`): twelve, among them the schema slot, a
+cantSplit switched off then on, nested tables, the tail binding with the
+rows above free, the last note unbound even when it arrived bound, and the
+refusals (no notes, no table, a tail of no rows).
+
+Workaround now deletable: LI7's G-X6 stage can call these instead of
+`placement._flag/_ppr/_trpr`.
+
+### ~~S3 `placement.audit` crashes on a lettered caption: "Table A1" raises `ValueError` from `int(m.group(1))`~~ — FIXED 14.12, `160ecc9`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-13, LI7.** `audit(parts, caption=re.compile(r"^\s*Table\s*(A?\d+)\s*:"))` → `ValueError: invalid literal for int() with base 10: 'A1'` at `placement._blocks` (`out[int(m.group(1))] = block`). Appendix tables are numbered A1, A2, … in most of these papers, so the one auditor for the house fit rule cannot run on them. Capturing only the digits (`A?(\d+)`) makes "Table 1" and "Table A1" collide on key 1, and the second silently replaces the first.
+
+**Fix:** key blocks by the captured label as a string, or by caption position.
+**Workaround in use:** two passes, `^\s*Table\s*(\d+)\s*:` and `^\s*Table\s*A(\d+)\s*:` (LI7's G-X6 check, 2026-12-13).
+
+Fixed: a caption's number is a `placement.Label` (`int | str`). Digits stay
+`int`, so every existing caller and pattern keeps its keys, and "A1" stays
+"A1". "Table 1" and "Table A1" are two tables, each judged. Findings run in
+number order with the lettered ones after.
+
+Tests (`tests/test_placement_labels.py`): a lettered caption is audited rather than
+crashing; Table 1 and Table A1 are two tables; a number captured as digits
+is still an int; finding order; `place` moves a lettered table to its
+mention and selects only it.
+
+Workaround now deletable: LI7's G-X6 two-pass regex
+(`Table\s*(\d+)` and `Table\s*A(\d+)`) can become one `Table\s*(A?\d+)`.
+
+### ~~S4 The moved-footnote warning says "Accepting is right" and never offers `--no-moves`, which makes the note reject cleanly; the cumulative-redline path has no warning at all~~ — FIXED 14.12, `4cad218`
+
+<!-- status: fixed -->
+
+**Measured 2026-12-13, LI7 (Loneliness Index), cumulative redline `Documents/SIR_submitted.docx` → `revision/working.docx`** (`revision/scripts/word_compare.py`: `word.compare_documents` + Flat OPC + a real-Word AcceptAll/RejectAll round trip, gated on `qa_compare.text_units`):
+
+| original Compare reads | moves | AcceptAll == working | RejectAll == submitted |
+|---|---|---|---|
+| submitted file as is | on | FAIL: note reads "(UN 2024).UN 2024)." | FAIL: note emptied |
+| submitted + the paper's untracked link stage | on | 414/414 | FAIL: note emptied |
+| submitted + the paper's untracked link stage | **off** | 414/414 | **352/352** |
+
+The paragraph holding footnote 18 had moved (`w:moveFrom`/`w:moveTo`, 278 chars). Compare duplicated the note: the moved-from copy was all `w:del`, the moved-to copy all `w:ins`. Word's RejectAll restored the reference but emptied the note. With `moves=False` the same sentence became an ordinary deletion and insertion. Both notes then round-tripped, at the cost of 3 move markings (453 → 442 Word revisions).
+
+A second fault rode on the first. One link inside the note had a changed TARGET with an unchanged label: `HYPERLINK \l "UN2022"` → `"UN2024"`, labelled "UN 2024". Compare computed that change as a deletion plus an insertion, then flattened both into the moved note's single insertion, so each copy printed the label twice. Outside a move the same retarget is a clean del/ins pair (footnote 6, same build). The paper's fix was to apply its own untracked link stage to a copy of the original before Compare, with every visible character asserted unchanged.
+
+**What is wrong in docxkit:**
+- `revision/_build.py` (line ~485) detects this shape, using `moved_footnotes` and `emptied_footnotes(rejected_view(...))`. It ends "Accepting is right", although `--no-moves` (`build(..., moves=False)`) makes the note reject correctly. The skill text names `--no-moves` only for an ACCEPT that truncates a moved paragraph.
+- `tracked.compare_collateral`, the check a script outside `revision build` calls, does not look for the shape at all. This paper learned of it only from the real-Word round trip, after a 50-second build.
+- Nothing names a changed link target inside a moved note as the cause of doubled text. That fault is silent in accept-all except as text, and only a text gate sees it.
+
+**Suggested fix:** move the shape check into `compare_collateral`, or into a function it calls, so every Compare path warns. When the moved reference sits in a `w:moveTo` range, have the warning suggest `--no-moves` / `moves=False` ahead of "accept". Also warn when a moved note holds a link whose target differs from the original note's while its label is the same.
+
+**Workaround in use:** `word_compare.py` passes `moves=False` (with a `--moves` override) and compares against `aligned_base()`, a copy of the submitted paper with the link stage applied. Both are documented in that script.
+
+Fixed: `tracked.moved_note_risks(redline)` reads the shape off the redline
+alone: a note every reference to which sits in `w:moveTo`, revised, with no
+words outside its insertions. It names `--no-moves` / `moves=False` as the
+way out. Inside such a note, a label linked to two anchors is the flattened
+retarget, which accept-all prints twice. `compare_collateral` returns these
+lines, so every Compare path hears them: `tracked.build` prints them as
+"WARNING: Compare note at risk: …", and scripts like LI7's `word_compare.py`
+get them from the call they already make.
+
+Measured with Word's `RejectAllRevisions` (`Document.Revisions` is the main
+story only and leaves the notes alone) on the corpus's 77 redlines that
+carry a move: 10 files in the shape, 7 distinct redlines. In 6, Word
+emptied as many notes as are named (Offshore 1/1, COL 1/1, Shifting
+vulnerability 2/2, SP_GDP 2/2, Missing Market 1/1, LI7 SIR-3 per the
+paper); in one (LI7's export of 2026-08-23), none. All-DELETION moved notes
+are the shape too, and Word emptied them; an attempt to require inserted
+words was measured wrong and reverted.
+
+Tests (`tests/test_moved_note_risks.py`): a moved note is named with moves
+off; an all-deletion moved note too; `compare_collateral` carries it; the
+retargeted label; and two guards (not moved; kept words outside the
+insertion). Four fail without the fix.
+
+`revision build`'s own "Accepting is right" line now covers only notes whose
+reference did not move (see the note-renumbering fix in 73114fd, whose
+`_added_notes` takes a moveTo-only reference as one the reject removes).
+
+Workaround now deletable: none. LI7's `word_compare.py` should keep
+`moves=False`; it is now what the warning says.
+
+### ~~S2 `[batch] carry` naming a footer Compare RENUMBERED restores nothing and silences the LOST warning~~ — FIXED 14.12, `0e4a6f6`
+
+<!-- status: fixed -->
+
+**Measured** (LI7 SIR-3, `docxkit revision build`, 2026-12-13). The truth
+has five footers: section 1 even = footer1 (empty), default = footer2
+(PAGE), first = footer3 (empty); section 2 default = footer4 (PAGE), first
+= footer5 (empty). No `evenAndOddHeaders`. Compare drops the empty even
+footer and renumbers: the batch has footer1 (PAGE, default), footer2 (empty,
+first), footer4, footer5.
+
+- With `carry = [header1-3, footer5]` the build prints `WARNING: Compare part
+  LOST: word/footer3.xml`, and the paper's parts gate (`qa_metadata`) fails
+  on the same name.
+- Adding `"word/footer3.xml"` to `carry` and rebuilding: the WARNING is gone,
+  `carried across:` does not list footer3, and the batch still has no
+  footer3 (`qa_metadata` still fails). The one signal disappears and the
+  repair does not happen.
+- Calling `hygiene.restore_parts(batch, clean, prefixes=("word/footer3.xml",))`
+  on the BUILT batch does restore it (returns footer2 and footer3, wires
+  footer3 as section 1's `first`), but leaves footer1 holding COMPARE's
+  bytes (the PAGE footer) under the `even` reference, where the source's
+  footer1 is empty. That is the failure `_unrename_furniture`'s docstring
+  describes (Month_of_birth R33), reached by a different route.
+
+**Diagnosis (not confirmed).** Inside the build the carry runs on Compare's
+raw output; footer3 is probably present there under Compare's numbering and
+removed or renamed by a later step, so `restore_parts` sees nothing missing.
+The LOST warning then excludes carry names.
+
+**Suggested fix.** Compute LOST after every repair step, never excluding
+carry names; and in `_unrename_furniture`, when the source's part at the
+re-typed name differs from Compare's bytes, take the source's bytes there
+too.
+
+**Workaround in use.** LI7 `revision/scripts/sir3_batch_footers.py`, run
+after the build: `restore_parts` for footer3, then the clean copy's bytes
+into footer1, asserting every header/footer reference and part matches the
+clean copy and document.xml is unchanged outside its sectPr references.
+
+Fixed: `hygiene.unrenumber_furniture(parts, source)` gives each header or
+footer Compare kept the source's name for the same section and type, when
+the two print the same (`_furniture_print`). The renames apply together as
+one permutation, only into names that are free or being vacated, and the
+relationship Target and content-type Override move with the part. A part
+with relationships of its own is left, and so is a package whose section
+count differs. `tracked._carry_parts` runs it first, against the CLEAN copy
+only, and prints "renamed back: …" per part. Then `restore_parts` restores
+what is really missing by name.
+
+The diagnosis was right: Compare's raw output had a footer3 (its renumbered
+section-2 PAGE footer), so by name nothing was missing. Measured on copies
+of LI7's prev/clean with the build instrumented step by step:
+- carry with footer3: refused by the accept-side furniture gate (section
+  1's even footer printed PAGE).
+- the paper's own carry: LOST footer3.
+- with the fix and `carry` naming footer1 (the footer Compare really
+  dropped): the five footers at the clean copy's names and types, footer1
+  byte-identical, no LOST, no refusal.
+
+Replay: afi_v13 and le_aspir now build with footer names matching their
+clean copies slot for slot; nothing else differs.
+
+The suggested "compute LOST after every repair step" was not needed:
+`compare_collateral` already runs after the carry, and once the names are
+right, what it reports is right.
+
+Tests (`tests/test_parts_gaps.py`, on `_li7_sir2`): the renumbered footers
+get the source's names; the carry then restores the dropped footer1 and
+every footer prints as the source's; a footer that prints differently
+keeps its name and blocks its chain; the build's carry renames against
+the clean copy only. All four fail without the fix.
+
+Workaround now deletable: LI7 `revision/scripts/sir3_batch_footers.py`.
+LI7's `[batch] carry` should name `word/footer1.xml` (and keep footer5)
+rather than footer3.
+
+### ~~S4 `refstyle` reads a working-paper NUMBER as a page range: "104-2025", "17-2014" get "ranges take an en-dash"~~ — FIXED 14.12, `b0a09af`
+
+<!-- status: fixed -->
+
+**Measured** (LI7, SIR-3 build, 2026-12-13). Two entries SHARE's citation
+page makes mandatory, written in house style:
+
+    Bergmann, M., … (2025). “…” SHARE Working Paper Series 104-2025. Berlin: SHARE-ERIC. …
+    Gruber, S., … (2014). “…” SHARE Working Paper Series 17-2014. Munich: MEA, …
+
+`docxkit refstyle` adds exactly two findings to the paper's baseline, both
+`en-dash`: `ranges take an en-dash (–): "104-2025"` and `"17-2014"`. They are
+the series' own identifiers (paper 104 of 2025), as SHARE prints them, and
+an en dash would make them wrong. The rule is `_RANGE_HYPHEN_RE` (a digit,
+a hyphen, a digit) on every whitespace token that is not a URL, a DOI or
+ISBN-shaped (three or more hyphens); nothing looks at the token's context.
+`_RANGE_HYPHEN_RE.search` is also true for `"WP-2008-013."`, the MPIDR
+number in the same list.
+
+**Diagnosis.** A page range follows a volume/issue (`37(2): 179–202`) or
+`pp.`; a paper number follows `Series`, `Paper`, `No.` or a letter prefix
+(`WP-`). The rule cannot tell them apart without the preceding word.
+
+**Suggested fix.** Skip the token when the word before it is one of
+`Series`, `Paper`, `No.`, `Number`, or the token itself opens on letters
+(`WP-2008-013`). Test with the two SHARE entries (no finding) and with
+`Psychogeriatrics, 23(3): 475-486.` (still one finding).
+
+**Workaround in use.** None needed: the two findings are recorded as
+known in LI7's `revision/scripts/apply_sir3.py` docstring, and the hyphens
+stay.
+
+Fixed: the en-dash check and `--fix` share one `_skip_token(token,
+before)`. A number after a series word (WP, Working Paper, No., Report,
+…) is an identifier, not a page range, in both. The check used to keep
+its own inline copy, so `--fix` would have written "104–2025".
+
+Measured on the corpus: 274 findings gone in 204 documents, 0 new; 256
+`--fix` rewrites gone, 0 new. All 21 distinct tokens behind them are
+series or report numbers; no page range was lost.
+
+Tests (`tests/test_refstyle.py`): a series number is not a page range;
+`--fix` leaves it as the check does; each number word exempts the token
+after it; a page range beside a series number is still flagged; "pp"
+glued to its range is not a lettered identifier. Six fail without the fix.
+`tools/writer_oracle.py` gained a `refstyle_convert` probe.
+
+Workaround now deletable: none. The two findings were recorded as known
+in the paper's log.
+
+### ~~S2 `compare` reads a paragraph's edges off `wtext + mtext`, so a paragraph holding inline maths has the wrong trailing edge~~ — FIXED 14.12, `fd88bf1`
+
+<!-- status: fixed -->
+
+`_compare_read.Para.__init__` sets `raw = self.wtext + self.mtext`: the equation text goes AFTER the prose, not
+where it sits, and `edges` is taken from `raw`. So the trailing edge of any paragraph with an inline equation is
+that equation's last character. Measured on LI7 H4 (2026-12-12): the author's save against
+`fix_h4_ingest.py`'s copy, which only turned two typed α back into `m:oMath`. The paragraph's last run,
+`<w:t xml:space="preserve"> </w:t>`, is byte-identical in both files, yet TEXT reports
+`EDGE trailing: ' ' -> ''` and counts a REAL change. The comparison of build/clean.docx with the author's save
+reported the inverse, `'' -> ' '`, for the same reason. Two defects:
+(a) a phantom TEXT change whenever maths is added to or removed from a paragraph that ends in whitespace
+(measured), so the repair of an ingest that lost an equation cannot pass `--expect-clean`;
+(b) by the same line, a REAL trailing-space change in a paragraph with maths is invisible. That is the S1 gap the
+edge check was built to close (Aging_Well A.4), still open there (read off the code, not measured).
+Suggested: take the edges from the document-order stream (prose and `m:t` interleaved), or from `wtext` when the
+paragraph does not END in maths. Test: one paragraph `"x " + [m:α] + " y. "` against the same with the α typed;
+expect no EDGE, and a trailing space removed from it to be reported. Workaround in use: read the run XML by hand
+and dismiss the line.
+
+Fixed: `Para.edges` is read off the paragraph in PRINT order. `printed_text`
+runs over the XML with each `m:t` spelled as a `w:t`, so prose and maths
+interleave as they print. `Para.text` is unchanged.
+
+Measured on 240 corpus version pairs (TEXT bucket): 11 EDGE lines gone,
+all the LI7 kind (an equation read as the paragraph's last characters). 6
+EDGE lines new, each a real change in a maths paragraph's last printed
+characters that `wtext + mtext` had hidden.
+
+Tests (`tests/test_compare_math_edges.py`): an equation mid-paragraph does
+not move the trailing edge; a real trailing-space change beside maths is
+reported; a paragraph that ends or opens on maths has no edge on that
+side. All three fail without the fix.
+
+Workaround now deletable: none in code. LI7 dismissed the phantom
+`EDGE trailing` line by reading the runs.
+
+### ~~S2 `tracked.build` asks the classifier twice about Word's revision 1, and a first-come classifier loses that balloon~~ — FIXED 14.12, `fd88bf1`
+
+<!-- status: fixed -->
+
+AFI r11 (2026-12-12). `_seed_scaffold` classifies `doc.Revisions(1)` through Word (`RevisionContext(start=-1,
+end=-1)`) to seed the comment the XML pass clones. `_comment_pass` then re-decides that balloon with a second call
+on the XML context. A paper classifier that hands each reason out once spends it on the Word call and answers None
+to the XML call, so the seeded balloon is removed. AFI's r10 and r11 redline scripts work this way (`once()`:
+the first revision that earns a comment gets it, later ones None), which is the usual way to stop one reason
+stacking on twenty revisions. Measured: the abstract's "countries" → "economies" is Word's revision 1. Two builds
+printed "comments: 49 added" and validate PASS, and the `r11 / Terms` balloon was missing (ids 2–50, id 1 gone).
+Nothing reports it: the count reads as the classifier's, and `unclassified` does not include it. Suggested: call the
+classifier ONCE per revision. Either seed the scaffold with `SCAFFOLD` text always (the XML pass replaces it), or
+document that `classify` must be pure and compare the two answers for revision 1, naming a mismatch. Test: a
+classifier that answers "A" on its first call and None after; expect revision 1 to carry "A". Workaround in use:
+AFI's `once()` answers a `start < 0` call without recording it.
+
+Fixed: `_seed_scaffold` no longer calls the classifier. It writes
+`generic`, or the SCAFFOLD marker, on Word's revision 1 and asks nothing,
+so the XML comment pass is the one place each revision's reason is
+decided. Before, the seed asked through Word and the XML pass asked again
+about the same balloon, and a classifier that hands each reason out once
+lost it.
+
+Tests (`tests/test_tracked_build.py`): the seed lands on the FIRST
+revision's range; the seed does not ask the classifier (parametrized:
+None → SCAFFOLD, "Revision" → "Revision"); a once-only classifier gives
+revision 1 its reason through `_comment_pass`. Four fail without the fix.
+
+Workaround now deletable: AFI's `once()` start<0 guard (r11). It is
+harmless if left.
+
+### ~~S1 `revision validate` passes a redline whose Reject All keeps a paragraph-format change: Compare leaves the LAST body paragraph's pPr change untracked~~ — FIXED 14.12, `fd88bf1`
+
+<!-- status: fixed -->
+
+AFI r13 (2026-12-13), a format-only round: 18 notes `w:jc` left -> both, 16 Source paragraphs lose
+`w:ind left=720 right=720`, 16 figures resized. Compare wrote 33 `w:pPrChange` for the 34 paragraphs changed.
+The one missing is the document's last body paragraph (Figure A7's Source line, directly before the body's final
+`w:sectPr`): its new pPr is in the redline with no record of the old, so Reject All keeps the removed indent.
+`tracked.build` published it and `revision validate` said PASS. `_validate`'s reject comparison (`paragraphs`,
+`glyphs`, `footnotes`, `links`, `structure`) reads text, links and bookmarks and never `w:pPr`, and the build's own
+reject gate did not refuse either. Only `docxkit compare BASE REJECTED --expect-clean` saw it (PARAGRAPH:
+`'Source: ...': ['indent left 720', 'indent right 720'] -> (none)`), on an XML reject of the redline. So any
+format-only round can ship an untracked change behind a green validate. Suggested: (1) the reject gate compares
+resolved paragraph properties the way compare's PARAGRAPH layer does, and drawing extents (the 16 resizes came
+through as picture del+ins pairs here, but a gate blind to `wp:extent` would pass one that did not); (2) `build`
+names any changed pPr left without a `w:pPrChange`, the last-paragraph case first. Workaround in use (AFI
+`r13_redline.py`): clone the `w:pPrChange` Compare wrote on an identical sibling (same old pPr) into the last
+paragraph, then prove both directions: compare on XML reject and accept, and a Word-side Reject All.
+
+Fixed: `reject_structure` (the reject side's one judge, which
+`tracked.build` and `revision validate` both ask) now runs compare's
+PARAGRAPH layer on the rejected view against the base
+(`paragraph_property_changes`), and compares drawing extents
+(`extent_changes`). `final_format_cause` names Compare's missing
+`w:pPrChange` on the body's LAST paragraph, with the paper's repair.
+
+Measured on the 7 replay captures: 2 more are refused, afi_v13 and flops,
+and Word's own Reject All confirms both. In each, the original's last
+paragraph comes back in the wrong style and spacing (afi_v13: Normal (Web)
+→ Normal, after 5 → 0, line 12 → 18; flops: justified → left, after 8 → 0,
+line 18 → 12).
+
+Tests (`tests/test_reject_properties.py`): an untracked pPr is refused;
+the build and validate agree (one judge); a tracked change rejects clean;
+the LAST-paragraph cause appears; no cause when the change is not last;
+drawing extents; `revision validate` exits 1. Four fail without the fix.
+
+Workaround now deletable: none in code. AFI r13's `r13_redline.py` clone
+of the sibling `w:pPrChange` is round history; the gate now refuses that
+batch instead of passing it.
+
+### ~~S1 A redline that changes "different first page" (`w:titlePg`) cannot be both accepted and rejected right, and no gate compares section properties~~ — FIXED 14.12, `fd88bf1`
+
+<!-- status: fixed -->
+
+Found on AFI r14 (2026-12-13): a section break split a landscape last section,
+and the new last section was built without `w:titlePg` so its first page would
+keep printing its number.
+
+**Measured.**
+- Compare's redline kept the ORIGINAL's `w:titlePg` in the last section's
+  current properties and recorded old properties (`w:sectPrChange`) WITHOUT it.
+- Four variants of that redline, each through Word, reading
+  `Sections.Last.PageSetup.DifferentFirstPageHeaderFooter` as opened, after
+  `AcceptAll`, and after `RejectAll`. Flag in current only, old only, or both:
+  True in all three views. Flag in neither: False in all three.
+- So Word does not track the flag: wherever it appears it holds in both views.
+  No markup gives True on reject and False on accept, or the reverse.
+- An XML reject (`revisions.reject`) reads Compare's old properties as
+  written, so it DROPS a flag the original had, and disagrees with Word.
+
+**No gate saw any of it.**
+- `tracked.build`'s reject check and `revision validate` (reject-all
+  paragraphs, glyphs, footnotes, links, structure; XML accept = Word accept)
+  all passed every variant.
+- `docxkit compare` sees it only as a FURNITURE review line ("footer: [...]
+  (section/page: 9 first)"), which is not gated.
+
+**Secondary findings, same round.**
+- Compare gives a new section its own copies of the footers it shares with
+  another section: [PART ADDED] in the accept view. They print the same;
+  Word's Reject All removes them.
+- `Document.Revisions` and `StoryRanges[*].Revisions` did not reach a
+  revision Compare tracked in a FOOTER. `Document.RejectAllRevisions` /
+  `AcceptAllRevisions` (the Review-tab commands) did. Reading
+  `Sections(i).Footers(j).Range` creates a footer Word did not have, even
+  behind an `.Exists` test, and the saved copy then differs.
+
+**Suggested fix.**
+- A SECTIONS layer in `compare` (gated): per section, size, orientation,
+  margins, title page, and what each header/footer prints, rId-free. The
+  paper's scratch `sections_sig.py` does this in 60 lines.
+- Have validate run it on reject vs baseline and on accept vs the clean
+  build.
+- `tracked.build` should refuse a batch that changes `w:titlePg`, naming the
+  workaround below.
+
+**Workaround in use (AFI r14).**
+- Keep the flag. Point the section's first-page footer at the footer that
+  prints the page number: a footer content change, which Compare tracks.
+- Write the flag into Compare's old properties so that an XML reject agrees.
+- `revision/scripts/build_r14.py` and `r14_redline.py` hold the details.
+
+Fixed, in four parts:
+- The XML accept and reject read `w:titlePg` as Word does. It is on when
+  the live properties OR the `w:sectPrChange` snapshot say so, and it is
+  kept in its schema slot on both views (`revisions._title_page` /
+  `_keep_title_page`). The reject no longer drops a flag that Word keeps.
+- `hygiene.section_properties` reads each section's geometry and switches
+  without rIds. Values equal to Word's unstated defaults are folded to
+  absent.
+- `tracked.section_changes` joins the reject side's one judge
+  (`reject_structure`) and the accept side of `tracked.build`.
+  `title_page_cause` explains that no markup round-trips the switch and
+  names the footer workaround.
+- `compare` gains a gated SECTIONS layer.
+
+Measured on 240 corpus version pairs: before the defaults were folded, the
+layer fired on 11, and 5 of those were only Word writing defaults out
+(`cols space 720`, `pgMar gutter 0`, `orient portrait`). After folding it
+fires on 7 of 240, each a real page change: titlePg switched, a landscape
+page, new margins.
+
+Tests (`tests/test_section_gates.py`, plus the SECTIONS entries in
+test_compare's bucket guards): titlePg read from live/snapshot/both/neither,
+the schema slot, `w:val="0"` read as off, `section_properties`, the AFI r14
+shape refused on the accept side with its cause, a geometry change without
+the cause, and compare gating a section turned landscape. Five fail without
+the fix.
+
+Workaround now deletable: none. AFI r14's footer change (`build_r14.py`) is
+round history, and it is the change the cause now recommends.
+
+### ~~S4 `revision ingest` reports a link LOST with "the WORDS are gone" when Word nested it: a field-wrapped `w:hyperlink` saved as two nested `w:hyperlink` elements~~ — FIXED 14.12, `f456436`
+
+<!-- status: fixed -->
+
+Found on AFI r14 (2026-12-13). Table A1's caption label was a `HYPERLINK \l
+"tblA1_firstref"` field wrapped around a `<w:hyperlink w:anchor="tblA1_firstref">`
+element, so there were two links to one anchor on one label. The author's Word
+save rewrote it as `<w:hyperlink w:anchor="tblA1_firstref"><w:hyperlink
+w:anchor="tblA1_firstref">…`.
+
+**What `ingest --check` said.** Exit 5: `LOST (1) link 'tblA1_firstref (Table
+A1)'`, filed under "the WORDS are gone too, so this is not Word's doing: the
+passage itself was deleted". Both halves of that are wrong:
+- The caption still reads "Table A1" and still links to `tblA1_firstref`.
+- Word did it, as a re-serialization. `crossrefs --audit` was clean and
+  `compare` showed no TEXT change.
+
+The likely cause: a non-greedy `<w:hyperlink…>…</w:hyperlink>` match pairs the
+OUTER start with the INNER end, so nested links count as one.
+
+**Fix.** Count `w:hyperlink` by start tags, or walk the tree. Treat a nested
+pair with the same anchor as the same link as a field + element pair.
+
+**Workaround.** `revision baseline --accept-loss tblA1_firstref`, with the
+reason in `--note`.
+
+Fixed: `_xml.link_elements` walks `w:hyperlink` START tags and closes each
+at its own end, depth-counted (`matching_close`), skipping ghosts, external
+links and an element whose close is missing. `internal_links` and the
+empty-link reader beside it use it. The non-greedy element match had paired
+the outer start with the inner end, so two nested links read as one. Field +
+element before the author's save and element + element after are now two
+links both times, and ingest reports nothing lost.
+
+Measured on the corpus (2,120 documents): 46 read differently, all in the
+Wars_Covid paper family. Each gains the inner link the old match skipped,
+and the outer link's label now runs to its own end.
+
+Tests (`tests/test_nested_links.py`): two nested elements to one anchor are
+two links; the outer link reads to its own end; the AFI r14 pair through
+`_link_changes` gives no loss and no relabel. All three fail without the
+fix. The ghost/external guard passes both ways.
+
+Workaround now deletable: none in code. AFI r14 used `revision baseline
+--accept-loss tblA1_firstref`, which needs no repeat.
+
 ### ~~S4 Compare re-types a citation field next to a DELETED one, and its marker is then lost on reject~~ — FIXED 12.12, `1f92dc5`
 
 <!-- status: fixed -->
