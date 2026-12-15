@@ -98,6 +98,41 @@ def test_the_LAST_paragraph_is_named_as_Compares_gap():
                                   BASE)
 
 
+def test_a_REFUSAL_reads_each_document_ONCE(monkeypatch):
+    """The judge and the named cause ask about the same two documents.
+    Each read them for itself, so a refused build loaded four times
+    where two documents exist (afi_v13 and flops replays, about 0.3 s a
+    load). Keyed by content, not by the dict holding it: a copy is the
+    same document, and a package changed in any part is a new one."""
+    import docxkit._compare_read as read
+    import docxkit._tracked_gates as gates
+
+    loads: list[str] = []
+    real = read.Doc
+
+    def counting(path, *args, **kwargs):        # every load builds one
+        loads.append(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(read, "Doc", counting)
+    if hasattr(gates, "_loaded"):
+        gates._loaded.cache_clear()
+    rejected = rejected_view(REDLINE)
+
+    structure = reject_structure(BASE, rejected, BASE)
+    cause = final_format_cause(structure, rejected, BASE)
+
+    assert "LAST paragraph ('Source: two.')" in cause
+    assert len(loads) == 2                       # BASE and the rejected view
+
+    assert paragraph_property_changes(dict(BASE), dict(rejected))
+    assert len(loads) == 2                       # copies: read already
+    restyled = dict(BASE)
+    restyled["word/styles.xml"] = BASE["word/styles.xml"] + b"\n"
+    assert paragraph_property_changes(restyled, rejected)
+    assert len(loads) == 3                       # one part changed: read
+
+
 def test_a_paragraph_that_is_NOT_last_gets_no_named_cause():
     """The cause is about Compare's last-paragraph gap; any other
     untracked change is the round's, and blaming Compare for it would

@@ -19,12 +19,15 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # lxml is imported lazily in `_root`; named here so the stubs see
     # every walk over what it returns.
     from lxml.etree import _Element
+
+    from .compare import Doc
 
 from . import footnotes as _footnotes
 from . import revisions as _revisions
@@ -55,7 +58,7 @@ from ._xml import (
 from .compare import BUCKETS as _BUCKETS
 from .compare import compare_figures as _compare_figures
 from .compare import compare_paras as _compare_paras
-from .compare import load_parts as _load_compare
+from .compare import load_parts as _load_parts
 from .compare import pair_parts as _pair_parts
 from .equations import OMATH_RE
 from .hygiene import (
@@ -839,6 +842,25 @@ def cell_property_changes(base: Parts, view: Parts) -> list[str]:
                       for t, r, c in moved[:4])
     more = f" and {len(moved) - 4} more" if len(moved) > 4 else ""
     return [f"cell properties: {len(moved)} cell(s) differ — {where}{more}"]
+
+
+def _load_compare(raw: Parts) -> Doc:
+    """compare's reading of `raw`, read once for each distinct package.
+
+    A refused build asked for the same two documents twice: the
+    paragraph gate read the original and the rejected view, and
+    `final_format_cause` read both again for the body's last paragraph.
+    The afi_v13 and flops replays loaded four times where two documents
+    exist, about 0.3 s a load. Keyed by every part's bytes, so a package
+    that changed in any part is read afresh; what comes back is only
+    read, never written (compare's own diff writes into its report).
+    """
+    return _loaded(tuple(sorted(raw.items())))
+
+
+@lru_cache(maxsize=4)
+def _loaded(items: tuple[tuple[str, bytes], ...]) -> Doc:
+    return _load_parts(dict(items))
 
 
 def paragraph_property_changes(base: Parts, view: Parts) -> list[str]:
