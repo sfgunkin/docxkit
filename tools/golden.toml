@@ -42,7 +42,7 @@ revision_kinds = "40ec9b97c7f1419a"
 tables = 36
 text_final = "ed9488575f5927df"
 text_original = "13429c9868aa64f6"
-words = "3891b30bba8fbbf8"
+words = "e0701ce3458ad4f1"
 
 [[golden]]
 path = "Papers/_Accepted/Corruption_wages/Documents/Archive/Corruption_and_Wages_in_the_Public_Sector_clean.docx"
@@ -63,7 +63,7 @@ revision_kinds = "44136fa355b3678a"
 tables = 10
 text_final = "69f21217cd2b8e0c"
 text_original = "69f21217cd2b8e0c"
-words = "9f21fcdfd13bc233"
+words = "7ca12302dd24c1ca"
 
 [[golden]]
 path = "Papers/_Accepted/Jobs Tenure/Documents/Tenure_in_Europe__ML.docx"
@@ -84,4 +84,4 @@ revision_kinds = "44136fa355b3678a"
 tables = 11
 text_final = "11c9b215e868581b"
 text_original = "11c9b215e868581b"
-words = "59cb269b109cfb28"
+words = "0e1163f39482e0f5"
