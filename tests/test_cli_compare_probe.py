@@ -17,7 +17,7 @@ from test_tracked_build import _FakeWordModule
 from test_tracked_gates import MARK, _compare_output, _pair
 
 from docxkit import tracked
-from docxkit._tracked_report import BLOCKING, BuildReport
+from docxkit._tracked_report import _WARNINGS, BLOCKING, BuildReport
 
 
 def _probe(monkeypatch, tmp_path, original: str, clean: str, redline: str,
@@ -100,6 +100,32 @@ def test_every_list_the_build_REFUSES_on_fails_the_probe(
     assert f"  {label} the finding" in out
     assert "VERDICT : 1 finding(s)" in out
     assert code == 1
+
+
+@pytest.mark.parametrize(
+    "field", sorted(_WARNINGS - {"declined_glyphs"}))
+def test_every_WARNING_the_build_raises_is_printed_and_fails_nothing(
+        monkeypatch, tmp_path, capsys, field):
+    """Read off the report's table, as the refusals are. The R27 replant
+    note moved into `replanted_elsewhere` and the probe, which printed
+    `replanted_bookmarks` by name, went quiet about it (2026-12-15).
+    A warning wants a look; it is not a finding, and the exit stays 0."""
+    def build(original, clean, out, *_args, **_kwargs):
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("word/document.xml", clean_document())
+        report = BuildReport()
+        setattr(report, field, ["the note"])
+        return report
+
+    monkeypatch.setattr(tracked, "build", build)
+    orig, cln, _ = _pair(tmp_path, clean_document(), clean_document())
+
+    code, _ = run_cli(monkeypatch, "compare-probe", str(orig), str(cln))
+
+    out = capsys.readouterr().out
+    assert f"  warning: {field.upper()} the note" in out
+    assert "VERDICT : both views reproduce their documents" in out
+    assert code == 0
 
 
 def test_what_the_build_REPAIRED_is_printed(monkeypatch, tmp_path, capsys):

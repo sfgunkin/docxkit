@@ -1316,6 +1316,7 @@ def cmd_compare_probe(args: argparse.Namespace) -> int:
     import tempfile
 
     from . import tracked
+    from ._report import Severity
     from ._xml import DOCUMENT
     from .package import read_parts
     from .revisions import revision_kinds
@@ -1339,6 +1340,14 @@ def cmd_compare_probe(args: argparse.Namespace) -> int:
         print(f"  repaired: {note}")
     for note in report.declined_glyphs:
         print(f"  NOT repaired: {note}")
+    # Every WARNING, from the report's own table like the findings below.
+    # When the R27 replant's note moved off `replanted_bookmarks` into
+    # its own warning list (2026-12-15), the hand-picked line above
+    # stopped printing it — the shape the next comment records.
+    for finding in report.findings():
+        if (finding.severity is Severity.WARNING
+                and finding.code != "DECLINED_GLYPHS"):
+            print(f"  warning: {finding}")
     # Every list the build would have refused on, from the report's own
     # table — picking five by hand here missed the lost anchor and the
     # orphaned note, and printed the success verdict over both.

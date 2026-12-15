@@ -621,6 +621,31 @@ def test_BORDERS_compare_by_meaning_not_by_spelling():
     assert said.startswith("cell properties: 15 cell(s) differ")
 
 
+#: Five cells, each holding the same three properties in the form a
+#: script wrote them and in the schema order Word's Compare writes back
+#: (`w:tcW` before `w:gridSpan` before `w:tcBorders` before `w:vAlign`).
+_SCRIPTED = ('<w:gridSpan w:val="3"/><w:vAlign w:val="bottom"/>'
+             '<w:tcW w:w="0" w:type="auto"/>')
+_SCHEMA = ('<w:tcW w:w="0" w:type="auto"/><w:gridSpan w:val="3"/>'
+           '<w:vAlign w:val="bottom"/>')
+
+
+def test_the_ORDER_of_a_cell_s_properties_is_not_a_property():
+    """Measured on a real Compare (the afi_v13 replay capture,
+    2026-12-15): three header cells whose `gridSpan` the paper's builder
+    wrote before `tcW` came back from Word in schema order, and the
+    accepted view's cell gate refused the build over them. `w:tcPr`
+    holds each child at most once, so their order says nothing; a
+    changed VALUE still differs."""
+    base = make_parts(_cells(*[(_SCRIPTED,)] * 5))
+    view = make_parts(_cells(*[(_SCHEMA,)] * 5))
+    lower = make_parts(_cells(*[(_SCHEMA.replace("bottom", "top"),)] * 5))
+
+    assert cell_property_changes(base, view) == []
+    (said,) = cell_property_changes(base, lower)
+    assert said.startswith("cell properties: 5 cell(s) differ")
+
+
 def test_a_CELL_PROPERTIES_only_refusal_does_not_blame_a_move():
     from docxkit.tracked import _structure_refusal
 

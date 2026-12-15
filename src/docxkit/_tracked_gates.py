@@ -771,6 +771,13 @@ def _same_props(a: str, b: str) -> bool:
                 etree.QName(e).localname if isinstance(e.tag, str) else "",
                 len(_BORDER_ORDER)))
             box[:] = edges
+        # The cell's own properties in one order too: `w:tcPr` holds each
+        # child at most once, and Word writes them back in schema order
+        # (afi_v13 replay, 2026-12-15: three cells refused for a
+        # `gridSpan` written before its `tcW`). A comment or processing
+        # instruction, which Word does not write here, sorts ahead of the
+        # elements: its `tag` is a factory whose repr opens on `<`.
+        root[:] = sorted(root, key=lambda e: str(e.tag))
         return etree.tostring(root, method="c14n")
 
     try:
