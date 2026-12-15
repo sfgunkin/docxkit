@@ -102,8 +102,17 @@ added, because `refstyle` exits 1 on any issue and that brings back
 R49's exit 1. Next: measure both shapes on the corpus with `sweep.py
 --findings`.
 
-### S4 — `crossrefs.link` walks the whole body once per exhibit
-<!-- status: open -->
+### ~~S4 — `crossrefs.link` walks the whole body once per exhibit~~ — NOT WORTH A CACHE 15.12
+<!-- status: not-a-defect -->
+
+**Measured on real documents the same day, the growth is real and the
+cost is not.** Over a strided 200 of the corpus, one `link` call takes
+41 ms at the median, 0.32 s at p90 and 1.24 s at worst (AFI's redlines:
+29 exhibits, 1.6 MB), and a build calls it once. Keeping
+`find_captions` current would save about a second a build on the
+largest paper while touching the code every link passes through. Reopen
+if a paper approaches 100 exhibits, or a pipeline calls `link` in a
+loop. The synthetic measurement it rests on:
 
 Review 2026-12-15, synthetic paper with 3 mentions per exhibit: 60
 exhibits take 0.92 s on 0.51 MB, 3.0 s on 1.83 MB, 9.4 s on 5.39 MB; 120
@@ -116,8 +125,19 @@ re-finding captions after each exhibit is 65 % of the time,
 re-walking, and one combined pattern per label in `_plain_mentions`. No
 paper is blocked by it.
 
-### S4 — every `layer` edit re-reads every paragraph of every text part
-<!-- status: open -->
+### ~~S4 — every `layer` edit re-reads every paragraph of every text part~~ — NOT WORTH A CACHE 15.12
+<!-- status: not-a-defect -->
+
+**Measured on real documents the same day, the cost per edit is
+milliseconds.** `Layer._find` over 15 phrases from each of a strided 200
+corpus documents: 4.3 ms at the median, 15 ms at p90; 10 to 14 ms on
+AFI's 1.3 to 1.6 MB redlines, 31 ms on the largest paper-like document
+(3.9 MB), and 97 ms only on an 11 MB survey questionnaire. A 100-edit
+round on AFI spends about a second here. A paragraph cache would have
+to shift its offsets after every `_put`, a new way for an edit to land
+in the wrong place, for that second. Reopen if rounds reach thousands of
+edits or papers grow past about 5 MB. The synthetic measurement it rests
+on:
 
 Review 2026-12-15: 100 `replace` calls take 1.0 s at 0.9 MB, 4.1 s at
 3.8 MB and 8.4 s at 7.6 MB — about 20 ms per edit per MB. cProfile puts
