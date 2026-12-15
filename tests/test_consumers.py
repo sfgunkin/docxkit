@@ -111,6 +111,11 @@ PRIVATE = {
     # `load_paper` a path to move off. e84596f refreshed the snapshot
     # without rerunning this test, and master carried it red.
     ("docxkit._tracked_gates", "rejected_view"),
+    # 2026-12-15, seen when the snapshot was refreshed after the review
+    # of that day: LI7's revision/scripts/apply_sir3.py and apply_sir4.py.
+    # Public as `docxkit.citations.key_for`, which apply_sir1.py and
+    # apply_sir2.py import, so a path to move off.
+    ("docxkit._cite_grammar", "key_for"),
 }
 
 #: The four promoted on 2026-09-01, with the public path they now have.
@@ -172,7 +177,9 @@ def test_the_private_path_imports_are_the_known_set():
     assert found <= PRIVATE, (
         f"a paper now reaches into private machinery that nothing "
         f"recorded: {sorted(found - PRIVATE)}")
-    assert not PRIVATE - found or True, "shrinking is allowed and expected"
+    # Nothing is asserted the other way, and nothing can be: shrinking
+    # is the work this list exists to see done. The line that stood here
+    # (`assert not PRIVATE - found or True`) could not fail.
 
 
 def test_the_promoted_names_are_importable_from_the_public_path():

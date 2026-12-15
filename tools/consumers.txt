@@ -43,6 +43,7 @@ docxkit	utf8_stdout
 docxkit	visible_text
 docxkit	word
 docxkit	write_docx
+docxkit._cite_grammar	key_for
 docxkit._cite_grammar	masked_visible_text
 docxkit._cite_grammar	reference_head
 docxkit._cite_grammar	visible_text
@@ -112,9 +113,12 @@ docxkit.citations	retarget_self_link
 docxkit.citations	rewrap_marker
 docxkit.citations	to_narrative
 docxkit.citations	to_parenthetical
+docxkit.citations	unlink_by_anchor
 docxkit.citations	wrap_link_in_bookmark
 docxkit.citations	wrap_visible_span
+docxkit.comments	Credit
 docxkit.comments	RevisionContext
+docxkit.comments	_now
 docxkit.comments	add_at
 docxkit.comments	annotate
 docxkit.comments	match
@@ -160,6 +164,7 @@ docxkit.errors	DocxKitError
 docxkit.errors	PackageError
 docxkit.exhibits	exhibits
 docxkit.figures	embed_image
+docxkit.figures	set_extent
 docxkit.find	P_RE
 docxkit.find	body_elements
 docxkit.find	edit_para
@@ -192,8 +197,13 @@ docxkit.package	readable
 docxkit.package	text_parts
 docxkit.package	write_docx
 docxkit.paragraph	split
+docxkit.placement	_flag
+docxkit.placement	_ppr
+docxkit.placement	_trpr
 docxkit.placement	exhibit_block
+docxkit.placement	keep_together
 docxkit.refstyle	_fold
+docxkit.refstyle	_list_key
 docxkit.refstyle	audit
 docxkit.refstyle	convert
 docxkit.refstyle	layout
