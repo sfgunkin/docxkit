@@ -681,9 +681,10 @@ def test_a_bookmark_LOST_on_either_side_is_still_refused(monkeypatch,
     report, _ = _build(monkeypatch, clean_document(), sources,
                        reject_check=False, accept_check=False)
 
-    assert report.structure_diff == [
-        "rejected: bookmarkStart: lost 'Moran1950'",
-        "accepted: bookmarkStart: lost 'Moran1950'"]
+    # each view's lines in its own list since 2026-12-15, refused under
+    # its own switch
+    assert report.structure_diff == report.accepted_structure == [
+        "bookmarkStart: lost 'Moran1950'"]
 
 
 def test_Words_own_bookmarks_are_judged_by_COUNT(monkeypatch, tmp_path):
@@ -720,8 +721,7 @@ def test_a_LOST_Ref_a_field_still_names_is_refused_whatever_the_count(
     report, _ = _build(monkeypatch, _cross_referenced("_Ref222", "_Ref333"),
                        sources, reject_check=False, accept_check=False)
 
-    assert report.structure_diff == [
-        "rejected: bookmarkStart: lost '_Ref111'"]
+    assert report.structure_diff == ["bookmarkStart: lost '_Ref111'"]
 
 
 def test_a_lost_Ref_NOTHING_names_is_still_judged_by_count(monkeypatch,
@@ -775,9 +775,11 @@ def test_an_UNTRACKED_cell_property_change_is_refused(monkeypatch,
     report, _ = _build(monkeypatch, _one_cell(BOTTOM), sources,
                        reject_check=False, accept_check=False)
 
+    said = "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"
     assert [d for d in report.structure_diff if "cell properties" in d] == [
-        "rejected: cell properties: 1 cell(s) differ — table 1 row 1 cell 1",
-        "accepted: cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
+        said]
+    assert [d for d in report.accepted_structure
+            if "cell properties" in d] == [said]
 
 
 def test_a_TRACKED_cell_property_change_passes_both_views(monkeypatch,
@@ -809,7 +811,9 @@ def test_a_record_holding_the_WRONG_old_properties_is_refused(monkeypatch,
                        reject_check=False, accept_check=False)
 
     assert [d for d in report.structure_diff if "cell properties" in d] == [
-        "rejected: cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
+        "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
+    assert not [d for d in report.accepted_structure
+                if "cell properties" in d]
 
 
 # --- the space Compare deletes after a note mark (BACKLOG S4, 2026-09-25) --

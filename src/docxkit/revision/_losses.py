@@ -32,14 +32,20 @@ from .._xml import (
     NOTE_REF_RE,
     WORD_ANCHOR,
     Parts,
-    internal_links,
     ref_anchor,
     text_parts,
     visible_text,
     word_minted,
 )
 from ..hygiene import _MATH_T_RE, _comment_counts, _downgraded
-from ._common import TEXT_PARTS, WP, M, W
+
+# The reject side's one text judge reads these, and it sits below the
+# protocol (`tracked.reject_text`) since 2026-12-15; read back from
+# there for the gates here, and for `revision._glyph`.
+from ..tracked import _links
+from ._common import TEXT_PARTS, M, W
+
+_glyph = tracked._glyph
 
 # Word's Range.Text and the raw XML spell the same document differently,
 # and every difference here is presentational. Fold them before
@@ -75,81 +81,6 @@ def _norm(text: str) -> str:
     return "".join(re.sub(r"[\x00-\x1f]", "", folded).split())
 
 
-#: What Word's ``Range.Text`` returns where an INLINE ``w:drawing``
-#: sits: one U+002F SOLIDUS, measured on a synthetic package whose only
-#: content was a picture and two letters (``'A/B\r'``, ord 47).
-#:
-#: This is deliberately NOT a `_FOLD` entry. Folding ``/`` away would
-#: blind the gate to every "and/or" and every URL in the manuscript;
-#: emitting the same character the other side emits keeps both.
-#:
-#: Three things the same probe settled, each of which would otherwise
-#: have been guessed:
-#:
-#: * an ANCHORED drawing (``wp:anchor``, a floating figure) contributes
-#:   NOTHING — it is not in the text stream at all;
-#: * the legacy inline forms, ``w:pict`` and ``w:object``, give U+0001
-#:   instead, which `_norm` already strips as a control character. They
-#:   need no placeholder, and giving them this one would break them;
-#: * a TEXT BOX's prose is a different STORY, and `doc.Paragraphs` does
-#:   not walk it — hence `main_story` below.
-_DRAWING_GLYPH = "/"
-
-
-def _glyph(root: _Element | None, *, main_story: bool = False,
-           downgrade_math: bool = False) -> str:
-    """Every rendered character, prose and math alike, in document order.
-
-    `downgrade_math` flattens the EQUATION text through
-    :data:`~docxkit.hygiene.MATH_DOWNGRADES` and leaves the prose as it
-    is — the question `validate` asks of a glyph difference: is every
-    one of them a character Word flattens inside an equation? Downgrading
-    the whole stream answered a different one once the table gained the
-    dashes (2026-11-25), because prose is full of en dashes, and an
-    edit that turned one into a hyphen would have been labelled Word's
-    doing.
-
-    `main_story` narrows the walk to what Word's ``doc.Paragraphs``
-    covers, for the gate that compares this stream against Word's own:
-    a text box is a separate story, so its prose is absent from
-    ``Range.Text`` while it sits in ``document.xml`` like any other
-    paragraph. Left in, the gate reports a difference for every text box
-    in the manuscript — and it is off by default because the XML-to-XML
-    gate above WANTS that prose compared.
-
-    Pruning `w:txbxContent` also disposes of an `mc:AlternateContent`
-    hazard for free: Word writes a shape's text twice, once under
-    `mc:Choice` and once in the VML `mc:Fallback`, and only one of them
-    is ever rendered.
-    """
-    if root is None:
-        return ""
-    out: list[str] = []
-    stack: list[_Element] = [root]
-    while stack:
-        el = stack.pop()
-        # `object`, not the stubs' `str`: a comment's tag is the FUNCTION
-        # `etree.Comment`, and the guard below is live on every file
-        # Word wrote with one in it
-        tag: object = el.tag
-        if not isinstance(tag, str):
-            continue                       # a comment or a PI
-        if tag == W + "t":
-            out.append(el.text or "")
-            continue                       # a leaf: nothing below it
-        if tag == M + "t":
-            out.append(_downgraded(el.text or "") if downgrade_math
-                       else el.text or "")
-            continue
-        if tag == W + "drawing":
-            if el.find(WP + "inline") is not None:
-                out.append(_DRAWING_GLYPH)
-        elif main_story and tag == W + "txbxContent":
-            continue
-        stack.extend(reversed(list(el)))   # depth-first, document order
-    return "".join(out)
-
-
 def _counts(root: _Element | None) -> dict[str, int]:
     if root is None:
         return {}
@@ -166,52 +97,6 @@ def _counts(root: _Element | None) -> dict[str, int]:
                             if not any((t.text or "")
                                        for t in om.iter(M + "t"))),
     }
-
-
-def _links(parts: Parts) -> Counter[tuple[str, str]]:
-    """``(anchor, label)`` for every internal link, every text part.
-
-    The fourth thing gate 5 compares, and the one it was blind to: the
-    words of a link can come back from reject-all without the link, and
-    paragraphs and glyphs both compare TEXT. Parental Style T4(3) came
-    back 227 links against the baseline's 229, with `reject-all`
-    reporting OK and `citations` ALL CHECKS PASSED — both later
-    mentions, so nothing dangled — and the author two links short with
-    nothing anywhere saying so (2026-08-12).
-
-    That measurement, and Aging_Well R24's after it, were taken through
-    THIS package's reject, and until 2026-10-12 it did not restore a
-    deleted field's ``w:delInstrText`` — which is how Compare writes
-    almost every link it deletes. Word's Reject All does restore it. So
-    "Compare does not rebuild a link inside a rejected deletion", which
-    this docstring said, was the model's defect and not Word's; a link
-    still LOST here is one that went with no tracked change around it.
-
-    Measured with Word afterwards (2026-10-12): Reject All on each of
-    the 115 kept redlines on this machine, 17 of them carrying 119
-    deleted link fields, gave the same multiset as this package's
-    reject on 114 (21,772 links against 21,773).
-    The 115th (HPPA 2026-10-10) differs by a HYPERLINK field nested in
-    another to the same anchor, which Word's reject keeps as one link.
-    The build warning that predicted those losses ("shorten the move")
-    was retired the same day.
-
-    Counted as a MULTISET of pairs, not as a total: a link that survives
-    at a different place is not a link that was lost, and a total hides
-    a swap. Both link forms are read, because Word rewrites a field into
-    an element on every author save and the two must not read as one
-    lost and one gained.
-    """
-    out: Counter[tuple[str, str]] = Counter()
-    for _name, xml in text_parts(parts):
-        # Word's own anchor is re-minted on every Compare, so the NAME
-        # is not a fact about the document; the visible label is, and it
-        # is what a reader would miss. Keyed under one stand-in, a
-        # cross-reference that really went still reports as lost, and a
-        # rebuild of the same one does not.
-        out.update((WORD_ANCHOR if word_minted(a) else a, label)
-                   for a, label in internal_links(xml))
-    return out
 
 
 def _bookmarks(parts: Parts) -> set[str]:

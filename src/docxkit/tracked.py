@@ -43,6 +43,7 @@ import shutil
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,15 +56,20 @@ from . import revisions as _revisions
 from . import word as _word
 from ._tracked_gates import _PART_LABELS as _PART_LABELS
 from ._tracked_gates import STRUCTURE_TAGS as STRUCTURE_TAGS
+from ._tracked_gates import RejectText as RejectText
 from ._tracked_gates import Unaccepted as Unaccepted
 from ._tracked_gates import Untracked as Untracked
 from ._tracked_gates import W as W
 from ._tracked_gates import _anchors as _anchors
+from ._tracked_gates import _bookmark_marks as _bookmark_marks
+from ._tracked_gates import _glyph as _glyph
+from ._tracked_gates import _links as _links
 from ._tracked_gates import _math_texts as _math_texts
 from ._tracked_gates import _paras as _paras
 from ._tracked_gates import _revision_gap as _revision_gap
 from ._tracked_gates import _root as _root
 from ._tracked_gates import _simulate as _simulate
+from ._tracked_gates import accept_structure as accept_structure
 from ._tracked_gates import accepted_extras as accepted_extras
 from ._tracked_gates import accepted_losses as accepted_losses
 from ._tracked_gates import accepted_math as accepted_math
@@ -79,6 +85,7 @@ from ._tracked_gates import extent_changes as extent_changes
 from ._tracked_gates import final_format_cause as final_format_cause
 from ._tracked_gates import final_paragraph_cause as final_paragraph_cause
 from ._tracked_gates import inserted_only_bookmarks as inserted_only_bookmarks
+from ._tracked_gates import lost_media as lost_media
 from ._tracked_gates import moved_note_risks as moved_note_risks
 from ._tracked_gates import package_counts as package_counts
 from ._tracked_gates import (
@@ -86,6 +93,7 @@ from ._tracked_gates import (
 )
 from ._tracked_gates import reject_causes as reject_causes
 from ._tracked_gates import reject_structure as reject_structure
+from ._tracked_gates import reject_text as reject_text
 from ._tracked_gates import rejected_view as rejected_view
 from ._tracked_gates import return_note_spaces as return_note_spaces
 from ._tracked_gates import revisions_by_part as revisions_by_part
@@ -101,6 +109,7 @@ from ._tracked_replant import (
 )
 from ._tracked_report import _ACCEPT_ESCAPE as _ACCEPT_ESCAPE
 from ._tracked_report import _LINT_ESCAPE as _LINT_ESCAPE
+from ._tracked_report import _REJECT_ESCAPE as _REJECT_ESCAPE
 from ._tracked_report import DIRECT as DIRECT
 from ._tracked_report import PROBE as PROBE
 from ._tracked_report import PROTOCOL as PROTOCOL
@@ -118,6 +127,7 @@ from ._xml import (
     append_before_close,
     element_spans,
     hoist_links_out_of_tracked,
+    internal_links,
     visible_text,
 )
 from .authors import initials_for, prune_people
@@ -173,10 +183,12 @@ __all__ = [
     "DocumentLocked",
     "MathOutcome",
     "PackageError",
+    "RejectText",
     "Repair",
     "ScaffoldMissing",
     "Unaccepted",
     "Untracked",
+    "accept_structure",
     "accepted_extras",
     "accepted_losses",
     "accepted_math",
@@ -194,11 +206,13 @@ __all__ = [
     "final_format_cause",
     "final_paragraph_cause",
     "inserted_only_bookmarks",
+    "lost_media",
     "moved_note_risks",
     "package_counts",
     "paragraph_property_changes",
     "reject_causes",
     "reject_structure",
+    "reject_text",
     "rejected_view",
     "replant_reinserted_bookmarks",
     "return_note_spaces",
@@ -847,34 +861,37 @@ def _furniture(accepted: Parts, revised_parts: Parts,
     return found
 
 
-def _structure_refusal(diffs: list[str]) -> str:
+def _structure_refusal(diffs: list[str], *, view: str = "rejected",
+                       escape: str = _REJECT_ESCAPE) -> str:
     """Why the structure gate refused, and what to try — which depends on
     WHAT differs. Only cell properties, and no table, row or cell came
     or went: no block was duplicated, so the move advice is wrong
     (ep3_sc, 2026-11-03 — `moves=False` failed identically, and so did a
-    build that moved no table at all)."""
+    build that moved no table at all).
+
+    `view` names the side the lines are about — each side has its own
+    list since 2026-12-15, and its own way out (`escape`)."""
     listed = "\n  ".join(diffs)
-    if all(": cell properties:" in d for d in diffs):
-        return (f"the redline does not carry the same CELL PROPERTIES as "
-                f"the documents it was built from:\n  {listed}\n"
+    if all(d.startswith("cell properties:") for d in diffs):
+        return (f"the redline's {view} view does not carry the same CELL "
+                f"PROPERTIES as the document it must reproduce:\n  "
+                f"{listed}\n"
                 f"No table, row or cell was added or lost, so this is not "
                 f"a move: Word rewrote those cells' w:tcPr while deriving "
                 f"the redline. The usual cause is a property spelled in a "
                 f"form Word normalises on save — save the clean copy "
                 f"through Word once and compare a cell's tcPr before and "
-                f"after. Pass reject_check=False to build the file anyway "
-                f"and inspect it.")
-    return (f"the redline does not carry the same STRUCTURE as the "
-            f"documents it was built from:\n  {listed}\n"
+                f"after. " + escape)
+    return (f"the redline's {view} view does not carry the same STRUCTURE "
+            f"as the document it must reproduce:\n  {listed}\n"
             f"A move is the usual cause: Word's Compare answers a "
             f"moved block by writing the table twice and marking "
             f"neither copy, so neither accepting nor rejecting "
             f"removes the duplicate. Build with moves=False "
             f"(`revision build --no-moves`), which takes Word's move "
             f"detection out of it and shows the block as a deletion "
-            f"and an insertion; move it in the CLEAN copy in a "
-            f"separate round; or pass reject_check=False to build "
-            f"the file anyway and inspect it.")
+            f"and an insertion; or move it in the CLEAN copy in a "
+            f"separate round. " + escape)
 
 
 def _hoist_links(parts: Parts) -> list[str]:
@@ -937,22 +954,60 @@ class _Round:
     author: str
 
 
-def _resolve_policy(policy: BuildPolicy | None, **switches: bool
-                    ) -> BuildPolicy:
-    """`policy`, or the policy the five switches spell — not both.
+#: The five switches a :class:`BuildPolicy` holds, as `build` spells them.
+_SWITCHES = frozenset({"reject_check", "accept_check", "lint_check",
+                       "verify_in_word", "force"})
+#: Which of them the current `build` call WROTE. Every one, outside a
+#: call through :func:`_stating_switches` — the reading that refuses
+#: rather than drops.
+_STATED: ContextVar[frozenset[str]] = ContextVar("_STATED",
+                                                 default=_SWITCHES)
 
-    A policy passed beside a switch turned away from its default is two
-    answers to one question, and silently preferring either would make
-    one of them a lie in the caller's source.
+
+def _stating_switches[**P](fn: Callable[P, BuildReport]
+                           ) -> Callable[P, BuildReport]:
+    """`fn`, told which of its policy switches the caller wrote.
+
+    A switch written as its default could not be told from one left out,
+    and :func:`_resolve_policy` needs to. Moving the defaults to None says
+    it in the signature, but a changed default is a changed API to every
+    paper that imports `build` (`tools/api_check.py` measured five), so
+    the defaults stay and the call is read instead: the switches are
+    keyword-only, so one the caller wrote is in `kwargs`.
     """
-    stated = BuildPolicy(**switches)
+    @functools.wraps(fn)
+    def call(*args: P.args, **kwargs: P.kwargs) -> BuildReport:
+        token = _STATED.set(_SWITCHES & kwargs.keys())
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _STATED.reset(token)
+    return call
+
+
+def _resolve_policy(policy: BuildPolicy | None, **stated: bool
+                    ) -> BuildPolicy:
+    """`policy`, or the policy the switches the caller WROTE spell — and
+    a switch beside a policy only when the two AGREE.
+
+    `stated` holds only the switches written at the call
+    (:func:`_stating_switches`). Until 2026-12-15 every switch arrived,
+    at its default when left out, and only one moved OFF its default was
+    seen: ``policy=PROTOCOL, reject_check=True`` dropped the True in
+    silence and published an unrejectable redline, while
+    ``policy=PROTOCOL, reject_check=False`` — the same answer twice —
+    was refused. Two answers that differ make one of them a lie in the
+    caller's source, so that is what refuses.
+    """
     if policy is None:
-        return stated
-    if stated != BuildPolicy():
-        moved = ", ".join(f"{k}={v}" for k, v in switches.items()
-                          if v != getattr(BuildPolicy(), k))
-        raise TypeError(f"pass `policy` or the switches, not both "
-                        f"(policy={policy}, {moved})")
+        return BuildPolicy(**stated)
+    if disagree := {k: v for k, v in stated.items()
+                    if v != getattr(policy, k)}:
+        listed = ", ".join(f"{k}={v}" for k, v in disagree.items())
+        raise TypeError(f"`policy` and a switch beside it disagree "
+                        f"(policy={policy}, {listed}): pass one answer — "
+                        f"dataclasses.replace(policy, {listed}) if the "
+                        f"switch is the one you mean")
     return policy
 
 
@@ -1026,35 +1081,82 @@ def _compare_in_word(original: Path, revised: Path, flat: Path,
 
 #: The stories a repair's invariant is measured on: what the author reads.
 _STORIES = (DOCUMENT, FOOTNOTES, ENDNOTES)
+#: And what every page prints. No repair but the carry exists to change
+#: a header or footer, and none was measured there until 2026-12-15.
+_FURNITURE_RE = re.compile(r"word/(?:header|footer)\d*\.xml")
 
 
-def _words(parts: Parts, views: tuple[str, ...], *,
-           fold: bool = False) -> tuple[tuple[str, ...], ...]:
-    """Each story's visible text in each of `views`, math glyphs folded
-    to Word's downgrades when `fold`."""
-    out = []
-    for name in _STORIES:
+def _is_story(name: str) -> bool:
+    return name in _STORIES or _FURNITURE_RE.fullmatch(name) is not None
+
+
+def _fold_math(xml: str) -> str:
+    """`xml` with each EQUATION's text downgraded the way Word
+    re-serialises it — and the prose as it is: folding the whole
+    paragraph excused an edited prose en dash as Word's doing, the
+    narrowing `validate` made on 2026-11-25 (review of 2026-12-15)."""
+    return _hygiene._MATH_T_RE.sub(
+        lambda m: m.group(1) + _hygiene._downgraded(m.group(2)) + m.group(3),
+        xml)
+
+
+def _anchors_in(xml: str) -> tuple[tuple[tuple[str, str], ...],
+                                   tuple[tuple[str, str], ...]]:
+    """Every bookmark as (name, the words it marks) and every internal
+    link as (target, label) in one view's XML, sorted. A link with no
+    words is left out: it is nothing a reader sees or clicks, and the
+    hoist leaves one in the view that drops the change it wrapped."""
+    return (tuple(sorted(_bookmark_marks(xml))),
+            tuple(sorted((a, label) for a, label in internal_links(xml)
+                         if label.strip())))
+
+
+def _seen(parts: Parts, words: tuple[str, ...],
+          anchors: tuple[str, ...] = (), *, body_only: bool = False,
+          fold: bool = False) -> tuple[object, ...]:
+    """Each story's visible text in each of `words`' views, then its
+    anchors in each of `anchors`' (:func:`_anchors_in`); equations
+    folded to Word's downgrades when `fold`. The header and footer parts
+    are stories too, unless `body_only`."""
+    names = [DOCUMENT] if body_only else (
+        [n for n in _STORIES if n in parts]
+        + sorted(n for n in parts if _FURNITURE_RE.fullmatch(n)))
+    out: list[object] = []
+    for name in names:
         if name not in parts:
             continue
         xml = parts[name].decode("utf-8")
-        for view in views:
-            text = _revisions.text(xml, view)
-            out.append(tuple(_hygiene._downgraded(t) for t in text)
-                       if fold else tuple(text))
+        if fold:
+            xml = _fold_math(xml)
+        out += [tuple(_revisions.text(xml, view)) for view in words]
+        out += [_anchors_in(_revisions.view_transform(view)(xml))
+                for view in anchors]
     return tuple(out)
 
 
+_BOTH = (_revisions.FINAL, _revisions.ORIGINAL)
+
 #: What a repair may declare it keeps, each as the measure taken before
 #: and after the pass. "nothing" is a READER: no part may change at all.
+#:
+#: The ANCHORS are what most of the repairs can actually break, and the
+#: words were all they declared until 2026-12-15: the replant moves
+#: bookmark ranges, the hoist rewrites links, the comment pass and the
+#: carried rewrites cut anchors in and out — and a bookmark onto other
+#: words, or a link onto another target, keeps every word in place. So
+#: each view's bookmarks by (name, marked words) and links by (target,
+#: label). Comment anchors are not among them: placing and removing
+#: those is what two of these passes are for.
 INVARIANTS: dict[str, Callable[[Parts], object]] = {
-    "the body's words": lambda p: _words(
-        {DOCUMENT: p[DOCUMENT]} if DOCUMENT in p else {},
-        (_revisions.FINAL, _revisions.ORIGINAL)),
-    "the words": lambda p: _words(p, (_revisions.FINAL,
-                                      _revisions.ORIGINAL)),
-    "the rejected words": lambda p: _words(p, (_revisions.ORIGINAL,)),
-    "the words, math glyphs aside": lambda p: _words(
-        p, (_revisions.FINAL, _revisions.ORIGINAL), fold=True),
+    "the body's words": lambda p: _seen(p, _BOTH, body_only=True),
+    "the words": lambda p: _seen(p, _BOTH),
+    "the rejected words": lambda p: _seen(p, (_revisions.ORIGINAL,)),
+    "the words, math glyphs aside": lambda p: _seen(p, _BOTH, fold=True),
+    "the words and anchors": lambda p: _seen(p, _BOTH, _BOTH),
+    # the replant's own: it GIVES the rejected view a bookmark, which is
+    # the repair, and must leave the accepted one where it was
+    "the words, and the accepted anchors": lambda p: _seen(
+        p, _BOTH, (_revisions.FINAL,)),
 }
 
 
@@ -1112,9 +1214,14 @@ def _step_spaces(run: _Round) -> None:
 
 def _step_replant(run: _Round) -> None:
     run.report.replanted_bookmarks = replant_reinserted_bookmarks(
-        run.parts, run.original)
+        run.parts, run.original, elsewhere=run.report.replanted_elsewhere)
     for note in run.report.replanted_bookmarks:
         run.say(f"  {note}")
+    # The R27 shape holds the marker on OTHER words when rejected: a
+    # warning, so it reads beside what Compare dropped rather than among
+    # the repairs that need no look.
+    for note in run.report.replanted_elsewhere:
+        run.say(f"  WARNING: {note}")
 
 
 def _step_dropped(run: _Round) -> None:
@@ -1182,13 +1289,14 @@ def _step_glyphs(run: _Round) -> None:
 REPAIRS: tuple[Repair, ...] = (
     Repair("carry parts", _step_carry, "the body's words"),
     Repair("carry properties", _step_properties, "the words"),
-    Repair("carry rewrites", _step_rewrites, "the words"),
+    Repair("carry rewrites", _step_rewrites, "the words and anchors"),
     Repair("return note spaces", _step_spaces, "the rejected words"),
-    Repair("replant bookmarks", _step_replant, "the words"),
+    Repair("replant bookmarks", _step_replant,
+           "the words, and the accepted anchors"),
     Repair("what Compare dropped", _step_dropped, "nothing"),
-    Repair("comment revisions", _step_comments, "the words"),
-    Repair("people registry", _step_people, "the words"),
-    Repair("hoist links", _step_hoist, "the words"),
+    Repair("comment revisions", _step_comments, "the words and anchors"),
+    Repair("people registry", _step_people, "the words and anchors"),
+    Repair("hoist links", _step_hoist, "the words and anchors"),
 )
 
 #: After the gates: the glyph restore reads the gates' verdict as given,
@@ -1208,10 +1316,19 @@ def _broken(keeps: str, before: Parts, after: Parts) -> str:
         return ""
     if keeps == "nothing":
         return f"the package ({', '.join(changed[:4])})"
-    if not any(n in _STORIES for n in changed):
+    if not any(_is_story(n) for n in changed):
         return ""
+    # Measured over the parts the pass CHANGED: one it left alone reads
+    # the same either side, and every view of it is a simulation —
+    # twice the views since the anchors joined the words.
+    touched = set(changed)
     measure = INVARIANTS[keeps]
-    return keeps if measure(before) != measure(after) else ""
+    return keeps if measure(_only(before, touched)) != measure(
+        _only(after, touched)) else ""
+
+
+def _only(parts: Parts, names: set[str]) -> Parts:
+    return {n: blob for n, blob in parts.items() if n in names}
 
 
 def _repair(run: _Round, passes: tuple[Repair, ...]) -> None:
@@ -1270,20 +1387,21 @@ def _judge_views(run: _Round) -> tuple[Parts, Parts]:
     # Compare carries the clean copy's bookmark additions into both
     # views and its deletions into neither (`bookmark_changes`). The
     # rejected side is `reject_structure`, the judge `revision
-    # validate` asks too.
-    skip = ("bookmarkStart",)
-    report.structure_diff = (
-        [f"rejected: {d}" for d in reject_structure(
-            run.original, rejected, run.revised)]
-        + [f"accepted: {d}" for d in cell_property_changes(
-            run.revised, accepted)]
-        + [f"accepted: {d}" for d in section_changes(
-            run.revised, accepted)]
-        + [f"accepted: {d}" for d in structure_diff(
-            structure_counts(run.revised),
-            structure_counts(accepted), skip=skip)]
-        + [f"accepted: {d}" for d in bookmark_changes(
-            run.revised, accepted, run.original)])
+    # validate` asks too; each side is a list of its own, refused under
+    # its own switch.
+    report.structure_diff = reject_structure(run.original, rejected,
+                                             run.revised)
+    report.accepted_structure = accept_structure(run.revised, accepted,
+                                                 run.original)
+    # The reject side's TEXT, beyond the paragraphs `untracked` lists:
+    # the links and the characters, over every text part — the judge
+    # gate 5 asks too (`reject_text`). The characters only where no math
+    # was resolved: an accepted math revision is one the author was not
+    # offered by design, and the math pass has already said how many.
+    text = reject_text(run.original, rejected)
+    report.unrejectable_links = text.link_findings()
+    if not report.math_resolved:
+        report.unrejectable_glyphs = text.glyph_findings()
     # The carriers those counts do not hold: a hyperlink is not in
     # STRUCTURE_TAGS, because Word legitimately re-represents a
     # field-form link as an element and counting the tag would
@@ -1311,6 +1429,12 @@ def _judge_views(run: _Round) -> tuple[Parts, Parts]:
     report.mark("checked reject-all against the original")
     for para in report.unrejectable:
         say(f"  UNREJECTABLE {para}")
+    for line in report.unrejectable_links + report.unrejectable_glyphs:
+        say(f"  UNREJECTABLE {line}")
+    # Said as found, whatever refuses: `revision build` turned the
+    # reject side off and nothing said the accept side's structure.
+    for line in report.accepted_structure:
+        say(f"  STRUCTURE once accepted: {line}")
     for missed in report.unaccepted:
         say(f"  UNACCEPTED {missed}")
     return accepted, rejected
@@ -1325,6 +1449,12 @@ def _refuse(run: _Round, policy: BuildPolicy, rejected: Parts,
                                run.original, run.revised)
         raise PackageError(_structure_refusal(report.structure_diff)
                            + "".join(f"\n{c}" for c in causes))
+    # Where the accepted lines always stood in a direct build — beside
+    # the rejected ones — and refused under the ACCEPT switch now.
+    if report.accepted_structure and policy.accept_check:
+        raise PackageError(_structure_refusal(
+            report.accepted_structure, view="accepted",
+            escape=_ACCEPT_ESCAPE))
     if report.unrejectable and policy.reject_check:
         listed = "\n  ".join(str(u) for u in report.unrejectable)
         final = "\n".join(reject_causes(report.structure_diff, run.parts,
@@ -1338,8 +1468,18 @@ def _refuse(run: _Round, policy: BuildPolicy, rejected: Parts,
             + (f"{final}\n" if final else
                "An over-eager math accept is the usual cause: try "
                "resolve_math=False. ")
-            + "Pass reject_check=False to build the file anyway and "
-              "inspect it.")
+            + _REJECT_ESCAPE)
+    if (found := report.unrejectable_links + report.unrejectable_glyphs) \
+            and policy.reject_check:
+        listed = "\n  ".join(found)
+        raise PackageError(
+            f"rejecting every revision does NOT reproduce "
+            f"{original_name}'s links and characters, though every "
+            f"paragraph's words come back:\n  {listed}\n"
+            f"A link carries no words of its own and an equation's "
+            f"characters are not a paragraph's, so the paragraph "
+            f"comparison cannot see either go; `revision validate` reads "
+            f"both. " + _REJECT_ESCAPE)
     if policy.accept_check:
         _refuse_accept_side(report, revised_name)
 
@@ -1370,6 +1510,7 @@ def _write_and_verify(run: _Round, building: Path, policy: BuildPolicy,
             f"{report.verified_revisions} revisions in the body")
 
 
+@_stating_switches
 def build(original: str | Path, revised: str | Path, out: str | Path,
           classify: Classifier | None = None,
           *, author: str = "Revision", generic: str | None = _comments.GENERIC,
@@ -1461,6 +1602,11 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
     repair it. `force` overrides the refusal to overwrite a deliverable
     that has been edited since it was built.
 
+    Those five switches are a :class:`BuildPolicy`; `policy` passes them
+    as one value. A switch left out of the call takes the policy's
+    answer — DIRECT's, without one — and a switch passed beside a policy
+    must agree with it (:func:`_resolve_policy`).
+
     `carry` names part-trees to copy back from `revised` when Compare
     drops them: the ``customXml/`` data store, which it drops on every
     single rebuild, and ``docProps/custom.xml``, whose user-defined
@@ -1478,10 +1624,13 @@ def build(original: str | Path, revised: str | Path, out: str | Path,
     reference lands in is still the section the author meant. That case
     wants a person to look at the rendered page.
     """
-    policy = _resolve_policy(policy, reject_check=reject_check,
-                             accept_check=accept_check,
-                             lint_check=lint_check,
-                             verify_in_word=verify_in_word, force=force)
+    written = _STATED.get()
+    policy = _resolve_policy(policy, **{
+        name: value for name, value in (
+            ("reject_check", reject_check), ("accept_check", accept_check),
+            ("lint_check", lint_check), ("verify_in_word", verify_in_word),
+            ("force", force))
+        if name in written})
     original, revised, out = Path(original), Path(revised), Path(out)
     report = BuildReport()
     say = progress or (lambda _: None)

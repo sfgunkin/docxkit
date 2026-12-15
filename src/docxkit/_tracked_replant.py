@@ -444,11 +444,18 @@ def _top_id(parts: Parts, part: str, xml: str) -> int:
     return max(ids, default=0)
 
 
-def replant_reinserted_bookmarks(parts: Parts, original: Parts) -> list[str]:
+def replant_reinserted_bookmarks(parts: Parts, original: Parts, *,
+                                 elsewhere: list[str] | None = None,
+                                 ) -> list[str]:
     """Set each bookmark of `original` that rejecting `parts` would lose,
     because Compare re-inserted the text it marks next to the deleted
     copy, over both copies. Rewrites `parts` in place; returns what was
     repaired. See the module docstring for the measurement it rests on.
+
+    `elsewhere`, when given, takes the R27 repairs INSTEAD of the return
+    value: the bookmarks the rejected view now holds on other words than
+    the baseline's. `build` says those as warnings — the note alone was
+    a line among the repairs, for a marker that moves on reject.
     """
     wanted = set().union(*(_names(original[p].decode("utf-8"))
                            for p in TEXT_PARTS if p in original))
@@ -481,7 +488,8 @@ def replant_reinserted_bookmarks(parts: Parts, original: Parts) -> list[str]:
                         and label and _marked(t_acc, c.name) == label
                         and (_marked(t_rej, c.name) or "").strip()):
                     xml = trial
-                    done.append(_note(c, part, label))
+                    (elsewhere if c.held_by and elsewhere is not None
+                     else done).append(_note(c, part, label))
                     break
                 tried.add(c.name)
             else:

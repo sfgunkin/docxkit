@@ -6,7 +6,6 @@ is part of :mod:`docxkit.revision`; import from there.
 from __future__ import annotations
 
 import html
-import re
 import shutil
 import tempfile
 from collections import Counter
@@ -19,24 +18,35 @@ from .. import hygiene as _hygiene
 from .. import lint as _lint
 from .. import package, tracked
 from .. import word as _word
-from .._xml import FOOTNOTES, PARA_RE, WT_RE, Parts, text_parts
+from .._xml import (
+    DOCUMENT,
+    ENDNOTES,
+    FOOTNOTES,
+    PARA_RE,
+    WT_RE,
+    Parts,
+    text_parts,
+)
 from ..equations import OMATH_RE, tokens
 
-# The reject-all comparison and its three helpers live in `tracked`, with
+# The reject-all comparison and its helpers live in `tracked`, with
 # the code that MAKES a redline, so that a paper calling `tracked.build`
 # directly is gated by the same computation this protocol gates on. LI7
 # was such a paper, and shipped an unrejectable redline while this
 # module held the only copy of the check. Imported rather than
 # re-implemented: two readings of "what does this paragraph say" is a
-# defect this package has already paid for once.
+# defect this package has already paid for once — and it was paid again
+# by the TEXT half, which stayed here until 2026-12-15 and read no
+# endnote (`tracked.reject_text`).
 from ..tracked import (
     Untracked,
-    _paras,
     _root,
     accepted_view,
     bookmark_names,
+    lost_media,
     reject_causes,
     reject_structure,
+    reject_text,
     rejected_view,
     untracked,
 )
@@ -44,12 +54,18 @@ from ._gates import GateResult
 from ._losses import (
     _counts,
     _glyph,
-    _links,
     _norm,
     emptied_footnotes,
     glyph_runs,
     moved_footnotes,
 )
+
+#: Where a picture lives in a package; judged by its bytes.
+_MEDIA = "word/media/"
+#: What a glyph run of each text part is prefixed with: the body's runs
+#: bare, as they always were.
+_GLYPH_LABEL = {DOCUMENT: "", FOOTNOTES: "(footnotes) ",
+                ENDNOTES: "(endnotes) "}
 
 # ------------------------------------------------------------- validate
 
@@ -85,7 +101,7 @@ class ValidateReport:
     lost_links: list[str] = field(default_factory=list)
     #: Links the baseline has under one anchor and the rejected view
     #: under ANOTHER, with the same words: a rename, not a loss. See
-    #: :func:`_lost_or_retargeted`.
+    #: :func:`docxkit._tracked_gates._paired_links`.
     retargeted_links: list[str] = field(default_factory=list)
     #: WHICH characters the glyph gate disagrees on. One boolean for a
     #: 68,000-character stream tells its reader only that something
@@ -364,52 +380,6 @@ def math_anchors(accepted: Parts,
     return list(out)
 
 
-#: A year, with its disambiguating letter: "2010a" carries no WORD.
-_YEARS_RE = re.compile(r"\d{4}[a-z]?")
-
-
-def _lost_or_retargeted(was: Counter[tuple[str, str]],
-                        now: Counter[tuple[str, str]],
-                        targets: Counter[str],
-                        ) -> tuple[list[str], list[str]]:
-    """The links reject-all lost, and the ones it only RENAMED.
-
-    A link the baseline has as ``Box2`` and the rejected view as
-    ``Box3``, with the same words, is a rename. A round that renumbers a
-    box as tracked text renames its anchor pair untracked after the
-    promote, since Compare cannot carry bookmarks, and every link still
-    resolves on both verdicts. Reported as LOST, it was handed the
-    rejected-deletion explanation, and a reader went looking for a
-    deletion that did not exist (Aging_Well R133, 2026-10-08).
-
-    Paired on the LABEL: a lost ``(X, label)`` meets a gained
-    ``(Y, label)``, one for one. The verdict does not move — the
-    rejected view still differs from the baseline — only the line that
-    explains it.
-
-    "Not a link lost" is a strong thing to print, so the pairing must
-    earn it (review of 2026-10-08). The label has to carry a WORD: an
-    empty one, or a year-only citation label like ``2010``, is shared
-    by unrelated links, and pairing on it turns a real loss into a
-    rename. And the new anchor has to EXIST in the rejected view
-    (`targets`): a gained link pointing nowhere is not a link that
-    still resolves.
-    """
-    gained = [g for g in (now - was).elements()
-              if any(ch.isalpha() for ch in _YEARS_RE.sub("", g[1]))
-              and targets[g[0]]]
-    lost: list[str] = []
-    retargeted: list[str] = []
-    for anchor, label in sorted((was - now).elements()):
-        match = next((g for g in gained if g[1] == label), None)
-        if match is None:
-            lost.append(f"-> {anchor} ({label[:40]!r})")
-            continue
-        gained.remove(match)
-        retargeted.append(f"{anchor} -> {match[0]} ({label[:40]!r})")
-    return lost, retargeted
-
-
 def validate(path: str | Path, baseline: str | Path | None = None,
              *, use_word: bool = True,
              word_deadline: float | None = None) -> ValidateReport:
@@ -506,12 +476,20 @@ def validate(path: str | Path, baseline: str | Path | None = None,
         # by NAME, except a header or footer Compare renumbered: it is
         # lost only if a slot the baseline gives it prints otherwise now
         moved = set(_hygiene.renumbered_furniture(parts, base))
-        report.lost_parts = [n for n in package.missing_parts(parts, base)
-                             if n not in moved]
-        was, now = _links(base), _links(rejected)
-        body_now, body_was = _glyph(_root(rejected)), _glyph(_root(base))
-        notes_now = _glyph(_root(rejected, FOOTNOTES))
-        notes_was = _glyph(_root(base, FOOTNOTES))
+        # and a PICTURE by its bytes, as `compare_collateral` reads it:
+        # Compare renumbers the media from 1, so a name gone is not a
+        # picture gone, and a name kept can hold another picture
+        # (`tracked.lost_media`, review of 2026-12-15)
+        report.lost_parts = sorted(
+            {n for n in package.missing_parts(parts, base)
+             if n not in moved and not n.startswith(_MEDIA)}
+            | set(lost_media(base, parts)))
+        # The words, characters and links: the reject side's one TEXT
+        # judge, which `tracked.build` asks too. It read the body's
+        # paragraphs and the body's and footnotes' characters here until
+        # 2026-12-15, so an endnote rewritten with no revision on it
+        # passed this gate while a direct build refused it.
+        text = reject_text(base, rejected)
         # Bookmarks by NAME: Compare carries the clean copy's additions
         # into the rejected view, so a gain is judged against what the
         # clean copy ADDED — which only the build knew, and stamped. The
@@ -524,20 +502,22 @@ def validate(path: str | Path, baseline: str | Path | None = None,
                    if added is not None else bookmark_names(accepted))
         struct_moved = reject_structure(base, rejected, witness)
         detail = {
-            "paragraphs": _paras(_root(rejected)) == _paras(_root(base)),
-            "glyphs": body_now == body_was,
-            "footnotes": notes_now == notes_was,
-            "links": was == now,
+            # every text part's paragraphs, not the body's alone
+            "paragraphs": text.paragraphs,
+            "glyphs": text.glyphs_equal(DOCUMENT),
+            "footnotes": text.glyphs_equal(FOOTNOTES),
+            "endnotes": text.glyphs_equal(ENDNOTES),
+            "links": text.links,
             "structure": not struct_moved,
         }
         report.reject_detail = detail
         report.reject_matches_baseline = all(detail.values())
         if not report.reject_matches_baseline:
             report.reject_diff = untracked(parts, base)
-            report.glyph_diff = (
-                glyph_runs(body_was, body_now)
-                + [f"(footnotes) {run}"
-                   for run in glyph_runs(notes_was, notes_now)])
+            report.glyph_diff = [
+                f"{_GLYPH_LABEL[name]}{run}"
+                for name in (DOCUMENT, FOOTNOTES, ENDNOTES)
+                for run in glyph_runs(*text.glyphs[name])]
             # Word downgrades U+2212 to a hyphen while re-serialising an
             # equation, and `tracked.build` puts it back in the ACCEPTED
             # view. The rejected one keeps whatever Compare wrote, so a
@@ -547,12 +527,10 @@ def validate(path: str | Path, baseline: str | Path | None = None,
             # is that substitution and nothing else. The EQUATIONS' text
             # only (`downgrade_math`): the table holds the dashes since
             # 2026-11-25, and downgrading the prose as well would call an
-            # edited prose en dash Word's doing.
-            report.glyph_math_only = bool(report.glyph_diff) and (
-                _glyph(_root(rejected), downgrade_math=True)
-                == _glyph(_root(base), downgrade_math=True)
-                and _glyph(_root(rejected, FOOTNOTES), downgrade_math=True)
-                == _glyph(_root(base, FOOTNOTES), downgrade_math=True))
+            # edited prose en dash Word's doing. The judge keeps what is
+            # left after that downgrade, part by part (`beyond_math`).
+            report.glyph_math_only = (bool(report.glyph_diff)
+                                      and not text.beyond_math)
             report.moved_footnotes = moved_footnotes(parts, base)
             # Measured against the REJECTED parts already computed
             # above, not predicted from the shape: `detail["footnotes"]`
@@ -560,8 +538,8 @@ def validate(path: str | Path, baseline: str | Path | None = None,
             # be able to disagree in one report.
             report.emptied_footnotes = emptied_footnotes(
                 rejected, base, report.moved_footnotes)
-            report.lost_links, report.retargeted_links = _lost_or_retargeted(
-                was, now, bookmark_names(rejected))
+            report.lost_links = text.lost_links
+            report.retargeted_links = text.retargeted_links
             report.structure_diff = struct_moved
             report.reject_causes = reject_causes(struct_moved, parts,
                                                  rejected, base, accepted)

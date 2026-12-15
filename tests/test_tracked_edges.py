@@ -59,6 +59,33 @@ def test_a_bookmark_the_redline_ADDS_is_not_reported_as_lost():
     assert accepted_losses(clean, marked) == []
 
 
+#: Three pictures, and Compare's renumbering of them: it writes the
+#: media from 1 again, so a NAME can survive holding another picture.
+_PICTURES = {"word/media/image1.png": b"\x89PNG-chart",
+             "word/media/image3.png": b"\x89PNG-map",
+             "word/media/image5.png": b"\x89PNG-photo"}
+
+
+def _with_media(media: dict[str, bytes]) -> dict[str, bytes]:
+    return {**make_parts(para(run("Text."))), **media}
+
+
+def test_a_picture_is_judged_by_its_BYTES_not_its_name():
+    """Review of 2026-12-15: by name first, a redline holding
+    `image1.png` with the map in it hid that the chart was gone, and the
+    renamed map and photo were the only names it could miss."""
+    revised = _with_media(_PICTURES)
+    renamed = _with_media({"word/media/image1.png": b"\x89PNG-photo",
+                           "word/media/image2.png": b"\x89PNG-map"})
+    kept = _with_media(dict(zip(
+        ["word/media/image1.png", "word/media/image2.png",
+         "word/media/image3.png"], _PICTURES.values(), strict=True)))
+
+    (said,) = compare_collateral(revised, renamed)
+    assert said.startswith("part LOST: word/media/image1.png —")
+    assert compare_collateral(revised, kept) == [], "renamed, all three"
+
+
 # --- equations ---------------------------------------------------------------
 
 
@@ -139,6 +166,34 @@ def test_a_display_equation_that_became_INLINE_is_named_too():
         "accepted"]
 
 
+def test_EVERY_equation_of_a_display_zone_is_counted():
+    """ECMA-376 lets an `m:oMathPara` hold "one or more" `m:oMath` — a
+    derivation over several lines. A paragraph with more than one
+    equation was skipped whole, so Compare dropping such a zone said
+    nothing while the one-equation zone beside it was named (review of
+    2026-12-15). Each equation reads as the one-equation zone does."""
+    lines = ["y = a + b", "z = c", "w = d"]
+    zone = (f'<m:oMathPara><m:oMathParaPr><m:jc m:val="right"/>'
+            f"</m:oMathParaPr>{''.join(_EQ.format(t) for t in lines)}"
+            f"</m:oMathPara>")
+    clean = make_parts(_HEAD.format(zone))
+    accepted = make_parts(_HEAD.format("".join(_EQ.format(t)
+                                               for t in lines)))
+    alone = [display_lost(make_parts(_HEAD.format(_display(t, "right"))),
+                          make_parts(_HEAD.format(_EQ.format(t))))
+             for t in lines]
+
+    found = display_lost(clean, accepted)
+
+    assert len(found) == len(lines)
+    # what each says is what a zone of its own would say, but for where
+    # it lands: beside two others it is inline once accepted, not alone
+    assert [f.split(":")[0] for f in found] == sorted(
+        a[0].split(":")[0] for a in alone)
+    assert all(f.endswith("display at right in the clean copy, inline "
+                          "once accepted") for f in found)
+
+
 def test_display_lost_is_a_WARNING_the_build_reports_and_never_refuses():
     from docxkit._report import blocking_of
     from docxkit._tracked_report import ADVISORY, BuildReport
@@ -203,6 +258,61 @@ def test_a_kept_bookmark_something_still_LINKS_to_is_left():
         "ref_eurofound_2025"]
 
 
+def _lee(bid: int, text: str) -> str:
+    return para(f'<w:bookmarkStart w:id="{bid}" w:name="Lee2010"/>'
+                + run(text) + f'<w:bookmarkEnd w:id="{bid}"/>')
+
+
+#: Five copies of one name on accept, the clean copy's own words third:
+#: the copy to keep is neither the first nor the last.
+_DUPLICATED = "".join(_lee(50 + i, text) for i, text in enumerate(
+    ["Intro.", "Methods.", "Lee, K. (2010).", "Results.", "Notes."]))
+_DEFINED = (para(run("Intro.")) + para(run("Methods."))
+            + _lee(7, "Lee, K. (2010).") + para(run("Results."))
+            + para(run("Notes.")))
+
+
+def test_a_DUPLICATED_name_is_said_as_one_and_its_repair_WORKS():
+    """Review of 2026-12-15. The finding said "the clean copy deleted it"
+    of a name the clean copy defines, and the repair it prescribed skips
+    every such name: advice that did nothing. Said as a duplicate now,
+    and the repair drops the surplus, keeping the copy on the clean
+    copy's words."""
+    from docxkit._tracked_gates import _bookmark_marks, bookmark_names
+    clean, accepted = make_parts(_DEFINED), make_parts(_DUPLICATED)
+
+    (said,) = accepted_extras(clean, accepted)
+    dropped = drop_kept_bookmarks(accepted, clean)
+
+    assert "DUPLICATED" in said and "drop_kept_bookmarks" in said
+    assert dropped == ["Lee2010"]
+    assert accepted_extras(clean, accepted) == [], "the advice did it"
+    after = accepted[DOCUMENT].decode("utf-8")
+    assert bookmark_names(accepted) == bookmark_names(clean)
+    assert _bookmark_marks(after) == _bookmark_marks(
+        clean[DOCUMENT].decode("utf-8"))
+    assert after.count("<w:bookmarkEnd") == 1, "the ends go with them"
+
+
+def test_an_UNTERMINATED_stray_is_dropped_not_raised_on():
+    """A start no end closes — the commonest stray, and Word drops it
+    itself on the next save — raised `AnchorError: ... not unique` and
+    took the other strays' repair down with it."""
+    strays = "".join(f'<w:bookmarkStart w:id="{60 + i}" w:name="{name}"/>'
+                     for i, name in enumerate(["Gone2001", "Gone2003",
+                                               "Gone2005"]))
+    accepted = make_parts(strays + _KEPT)
+
+    dropped = drop_kept_bookmarks(accepted, make_parts(_CLEAN))
+
+    assert dropped == ["Gone2001", "Gone2003", "Gone2005",
+                       "ref_eurofound_2025", "ref_noone_2018"]
+    body = accepted[DOCUMENT].decode("utf-8")
+    assert "Gone200" not in body
+    assert re.sub(r"<w:bookmark[^>]*/>", "", body) == re.sub(
+        r"<w:bookmark[^>]*/>", "", make_parts(_KEPT)[DOCUMENT].decode())
+
+
 def test_accepted_extras_is_a_WARNING_the_build_never_refuses():
     from docxkit._report import blocking_of
     from docxkit._tracked_report import ADVISORY, BuildReport
@@ -215,6 +325,24 @@ def test_accepted_extras_is_a_WARNING_the_build_never_refuses():
     assert [(f.code, f.severity) for f in found] == [
         ("ACCEPTED_EXTRAS", Severity.WARNING)]
     assert not blocking_of(found)
+
+
+def test_EQUAL_paragraph_lists_never_reach_the_matcher(monkeypatch):
+    """The usual answer, reached the long way: `SequenceMatcher` with
+    autojunk off is quadratic in the worst case, and it ran on every
+    part of every build when the two views agreed — which is nearly
+    always. The answer is the same; the matcher is not asked."""
+    from docxkit import _tracked_gates
+
+    def matcher(*_a: object, **_k: object) -> None:
+        raise AssertionError("compared two equal paragraph lists")
+
+    monkeypatch.setattr(_tracked_gates, "SequenceMatcher", matcher)
+    body = "".join(para(run(f"Paragraph {i}.")) for i in range(7))
+
+    assert unaccepted(make_parts(body), make_parts(body)) == []
+    assert _tracked_gates.untracked(make_parts(body),
+                                    make_parts(body)) == []
 
 
 def test_257_equations_that_all_agree_are_no_finding():
@@ -496,11 +624,12 @@ def test_BORDERS_compare_by_meaning_not_by_spelling():
 def test_a_CELL_PROPERTIES_only_refusal_does_not_blame_a_move():
     from docxkit.tracked import _structure_refusal
 
+    # one view's lines, as each view's list holds them since 2026-12-15
     props = _structure_refusal(
-        ["rejected: cell properties: 358 cell(s) differ — table 1 row 1",
-         "accepted: cell properties: 360 cell(s) differ — table 1 row 1"])
-    counts = _structure_refusal(["rejected: tbl 4 -> 5",
-                                 "accepted: cell properties: 3 cell(s)"])
+        ["cell properties: 358 cell(s) differ — table 1 row 1",
+         "cell properties: 360 cell(s) differ — table 2 row 1"])
+    counts = _structure_refusal(["tbl: 4 -> 5",
+                                 "cell properties: 3 cell(s)"])
 
     assert "not a move" in props and "moves=False" not in props
     assert "A move is the usual cause" in counts

@@ -397,6 +397,37 @@ def test_the_neighbour_route_WRITES_no_revision_content():
     assert len(ids) == len(set(ids))
 
 
+def test_the_build_says_a_HELD_marker_as_a_WARNING_and_a_repair_as_a_note():
+    """Review of 2026-12-15: rejecting puts this marker on OTHER words,
+    and the build said so in a note among the repairs that need no look.
+    A warning now, in a list of its own; the exact route stays a note."""
+    from docxkit._report import Severity
+
+    def step(parts: dict[str, bytes]) -> tuple[tracked.BuildReport,
+                                                list[str]]:
+        said: list[str] = []
+        round_ = tracked._Round(
+            parts=parts, original={DOC: ORIGINAL.encode()},
+            revised=dict(parts), report=tracked.BuildReport(),
+            say=said.append, carry=(), whitespace=True, classify=None,
+            generic=None, tables="", author="A")
+        tracked._step_replant(round_)
+        return round_.report, said
+
+    held, held_said = step(_redline(DELETED, KEPT, NEIGHBOUR, CARRIED))
+    exact, exact_said = step(_redline(NEIGHBOUR, INSERTED, DELETED))
+
+    (note,) = held.replanted_elsewhere
+    assert held.replanted_bookmarks == []
+    assert "holds it in the rejected view" in note
+    assert held_said == [f"  WARNING: {note}"]
+    assert [(f.code, f.severity) for f in held.findings()] == [
+        ("REPLANTED_ELSEWHERE", Severity.WARNING)]
+    assert exact.replanted_elsewhere == []
+    assert exact_said == [f"  {n}" for n in exact.replanted_bookmarks]
+    assert all(f.severity is not Severity.WARNING for f in exact.findings())
+
+
 def test_a_deletion_AFTER_the_insertion_holds_it_the_same_way():
     after = (f'<w:del w:id="13" {REV}>' + _drun("ly") + _drun(" so")
              + "</w:del>")

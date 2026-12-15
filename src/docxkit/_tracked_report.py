@@ -33,11 +33,23 @@ from .errors import PackageError
 #: Life_Expectancy, where the refusal was RIGHT — two unterminated
 #: bookmarks Compare would have dropped — and the repair was to fix the
 #: manuscript, not to bypass the gate.
+#:
+#: And a caller passing a `policy` turns the switch off IN the policy —
+#: ``dataclasses.replace(policy, accept_check=False)`` — since a switch
+#: passed beside a policy that disagrees with it is refused (review of
+#: 2026-12-15: the advice was a TypeError for exactly those callers).
 _ACCEPT_ESCAPE = (
     "To build it anyway and look at it, call `tracked.build(..., "
-    "accept_check=False)` from Python; the CLI has no flag for this on "
-    "purpose. The refusal is usually right, and the repair is usually "
-    "in the manuscript rather than in the switch.")
+    "accept_check=False)` from Python — with a `policy`, "
+    "`dataclasses.replace(policy, accept_check=False)`; the CLI has no "
+    "flag for this on purpose. The refusal is usually right, and the "
+    "repair is usually in the manuscript rather than in the switch.")
+
+#: The reject side's way out, said the same way.
+_REJECT_ESCAPE = (
+    "Pass reject_check=False — with a `policy`, "
+    "`dataclasses.replace(policy, reject_check=False)` — to build the "
+    "file anyway and inspect it.")
 
 #: The same sentence for the LINT gate, which had no escape at all.
 #:
@@ -54,8 +66,10 @@ _ACCEPT_ESCAPE = (
 #: deliverable is wrong, but that Word will refuse to open it.
 _LINT_ESCAPE = (
     "To build it anyway and look at it, call `tracked.build(..., "
-    "lint_check=False)` from Python; the CLI has no flag for this on "
-    "purpose. What that costs is this gate's whole claim: the package "
+    "lint_check=False)` from Python — with a `policy`, "
+    "`dataclasses.replace(policy, lint_check=False)`; the CLI has no "
+    "flag for this on purpose. What that costs is this gate's whole "
+    "claim: the package "
     "may be one Word will not open at all, and the findings above are "
     "the classes that say so here rather than in a dialog on a "
     "reader's screen.")
@@ -200,7 +214,10 @@ PROBE = BuildPolicy(reject_check=False, accept_check=False,
 BLOCKING: tuple[tuple[str, str], ...] = (
     ("lint", "LINT"),
     ("structure_diff", "STRUCTURE"),
+    ("accepted_structure", "ACCEPTED_STRUCTURE"),
     ("unrejectable", "UNREJECTABLE"),
+    ("unrejectable_links", "UNREJECTABLE_LINK"),
+    ("unrejectable_glyphs", "UNREJECTABLE_GLYPH"),
     ("accepted_losses", "ANCHOR"),
     ("orphan_notes", "ORPHAN"),
     ("unaccepted", "UNACCEPTED"),
@@ -215,8 +232,8 @@ ADVISORY: tuple[str, ...] = (
     "carried_properties", "shown_markup", "restored_glyphs",
     "declined_glyphs", "display_lost", "accepted_extras",
     "returned_spaces",
-    "replanted_bookmarks", "hoisted_links", "deduped_comments",
-    "uncommented", "repair_breaks", "phases",
+    "replanted_bookmarks", "replanted_elsewhere", "hoisted_links",
+    "deduped_comments", "uncommented", "repair_breaks", "phases",
 )
 
 #: The advisory lists that want a person's LOOK — a Word call that
@@ -225,7 +242,7 @@ ADVISORY: tuple[str, ...] = (
 #: not a finding, and is left out.
 _WARNINGS = frozenset({"suppressed", "dropped", "declined_glyphs",
                        "display_lost", "accepted_extras", "uncommented",
-                       "repair_breaks"})
+                       "repair_breaks", "replanted_elsewhere"})
 
 
 class BuildReport:
@@ -279,6 +296,20 @@ class BuildReport:
         #: `reject_check` is on, which is the default — the build then
         #: refuses to publish while this is non-empty.
         self.unrejectable: list[Untracked] = []
+        #: Links a reject-all does not give back as the original has
+        #: them — lost, retargeted or gained — from the reject side's one
+        #: text judge, :func:`docxkit.tracked.reject_text`, which
+        #: `revision validate` asks too. Refused with `reject_check`; a
+        #: direct build had no link judge until 2026-12-15, and published
+        #: a redline whose Reject All lost one.
+        self.unrejectable_links: list[str] = []
+        #: Text parts whose CHARACTERS a reject-all does not give back,
+        #: once Word's own downgrade inside an equation is taken out —
+        #: an equation changed with no revision on it. Asked only of a
+        #: build that resolved no math: an accepted math revision is one
+        #: the author was never offered, by design, and the math pass
+        #: says how many. Refused with `reject_check`.
+        self.unrejectable_glyphs: list[str] = []
         #: Paragraphs an accept-all does not reproduce from the CLEAN
         #: copy. Always computed, and not advisory while `accept_check`
         #: is on: a defect Compare baked into an insertion is invisible
@@ -286,10 +317,18 @@ class BuildReport:
         #: before that comparison happens. See :func:`unaccepted`.
         self.unaccepted: list[Unaccepted] = []
         #: The glyph-less carriers — tables, rows, section breaks by
-        #: count, bookmarks by NAME — that the built redline does not
-        #: resolve back to the documents it came from. See
-        #: :func:`structure_counts` and :func:`bookmark_changes`.
+        #: count, bookmarks by NAME — that the REJECTED view does not
+        #: carry as the original does. See
+        #: :func:`docxkit.tracked.reject_structure`. Refused with
+        #: `reject_check`.
         self.structure_diff: list[str] = []
+        #: The same carriers, of the ACCEPTED view against the clean copy
+        #: (:func:`docxkit.tracked.accept_structure`). A list of its own
+        #: since 2026-12-15: its lines were prefixed ``accepted:`` into
+        #: `structure_diff` and refused only under `reject_check`, which
+        #: `revision build` turns off — and no later gate reads that view.
+        #: Refused with `accept_check`.
+        self.accepted_structure: list[str] = []
         #: Equations the ACCEPTED view does not reproduce from the
         #: clean copy. Refused with `accept_check`. See
         #: :func:`accepted_math`.
@@ -353,6 +392,13 @@ class BuildReport:
         #: keeps them. See
         #: :func:`docxkit.tracked.replant_reinserted_bookmarks`.
         self.replanted_bookmarks: list[str] = []
+        #: The bookmarks that replant holds in the rejected view only on
+        #: OTHER words — the deletion beside the label, where no single
+        #: range can mark both copies (Month_of_birth R27) — kept out of
+        #: the list above. A WARNING, not a note: a back-link
+        #: from the reference list lands next to the citation on reject,
+        #: not on it, and the author should know before the verdict.
+        self.replanted_elsewhere: list[str] = []
         #: Links Compare wrote INSIDE a run-level tracked change (a
         #: `w:moveTo` over a composed paragraph, Month_of_birth R35),
         #: turned inside out so the link wraps the change. See

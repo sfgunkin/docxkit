@@ -420,8 +420,10 @@ def build(paper: Paper, revised: str | Path, out: str | Path | None = None,
     # `accept_check` is left ON, and the asymmetry is deliberate. The
     # reject side has a legitimate cause the protocol can see and gate 5
     # can judge (below); the accept side has none — a redline whose
-    # accepted text is not the clean copy is not a batch to hand back,
-    # and no later gate looks at that view.
+    # accepted text, or accepted STRUCTURE, is not the clean copy's is
+    # not a batch to hand back, and no later gate looks at that view.
+    # (Its structure was refused only under `reject_check` until
+    # 2026-12-15, so this build published it: `accepted_structure`.)
     #
     # `PROTOCOL` is that policy: `reject_check=False` and Word asked to
     # reopen the batch (`verify_in_word`), `force` from the caller.

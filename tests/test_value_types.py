@@ -104,6 +104,7 @@ VALUES = [
     "styles.Resolved",
     "styles.Style",
     # in the XML half since 2026-09-11; reachable as `tracked.<Name>`
+    "_tracked_gates.RejectText",   # the reject side's one text judge
     "_tracked_gates.Unaccepted",
     "_tracked_gates.Untracked",
     "_tracked_replant._Candidate",

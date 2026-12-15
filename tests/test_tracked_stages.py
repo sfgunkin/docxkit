@@ -31,16 +31,63 @@ def test_the_presets_are_the_three_combinations_the_callers_spelled_out():
         verify_in_word=False, force=True) == tracked.PROBE
 
 
-def test_a_policy_BESIDE_a_switch_moved_off_its_default_is_refused(sources):
+@pytest.mark.parametrize(("preset", "switch", "value"), [
+    ("PROTOCOL", "reject_check", True),   # the one dropped in silence
+    ("PROBE", "lint_check", True),
+    ("DIRECT", "verify_in_word", False),
+])
+def test_a_switch_that_DISAGREES_with_the_policy_beside_it_is_refused(
+        monkeypatch, sources, preset, switch, value):
     """Two answers to one question; preferring either silently makes the
-    other a lie in the caller's source."""
+    other a lie in the caller's source. A switch written AT its default
+    is an answer too: `PROTOCOL, reject_check=True` dropped the True and
+    published an unrejectable redline (review of 2026-12-15). The way
+    out it names is one value."""
     original, revised, out = sources
+    monkeypatch.setattr(tracked, "_word", _FakeWordModule(clean_document()))
+    policy = getattr(tracked, preset)
 
-    with pytest.raises(TypeError, match="not both") as refused:
-        tracked.build(original, revised, out, policy=tracked.PROBE,
-                      reject_check=False)
-    assert "reject_check=False" in str(refused.value)
+    with pytest.raises(TypeError, match="disagree") as refused:
+        tracked.build(original, revised, out, policy=policy,
+                      **{switch: value})
+
+    said = str(refused.value)
+    assert f"{switch}={value}" in said
+    assert f"dataclasses.replace(policy, {switch}={value})" in said
     assert not out.exists()
+
+
+@pytest.mark.parametrize("preset", ["DIRECT", "PROTOCOL", "PROBE"])
+def test_switches_that_AGREE_with_the_policy_are_the_policy(
+        monkeypatch, sources, preset):
+    """The same answer twice is one answer: every switch written out
+    beside the policy it spells builds as the policy alone does. A
+    switch moved off DIRECT's default was refused here whatever the
+    policy said."""
+    original, revised, out = sources
+    monkeypatch.setattr(tracked, "_word", _FakeWordModule(clean_document()))
+    policy = dataclasses.replace(getattr(tracked, preset),
+                                 verify_in_word=False)
+
+    tracked.build(original, revised, out, policy=policy,
+                  **dataclasses.asdict(policy))
+
+    assert out.exists()
+
+
+def test_a_switch_LEFT_OUT_takes_the_policy_and_alone_spells_DIRECT():
+    """Read off the call, not the value: the defaults stay in the
+    signature, which every paper reads (`tools/api_check.py`)."""
+    import inspect
+
+    stated = tracked._resolve_policy
+    params = inspect.signature(tracked.build).parameters
+
+    assert {n: params[n].default for n in tracked._SWITCHES} == \
+        dataclasses.asdict(tracked.DIRECT)
+    assert stated(tracked.PROBE) == tracked.PROBE
+    assert stated(None, reject_check=False) == tracked.PROTOCOL
+    assert stated(None) == tracked.DIRECT
 
 
 def test_a_policy_DECIDES_what_refuses(monkeypatch, sources):
@@ -152,6 +199,117 @@ def test_a_pass_that_changes_only_MARKUP_keeps_the_words():
     assert round_.report.repair_breaks == []
 
 
+def _keeps(name: str) -> str:
+    return next(r.keeps for r in tracked.REPAIRS + tracked.AFTER_GATES
+                if r.name == name)
+
+
+def _rewritten(body: str, **extra: str) -> tracked._Round:
+    parts = make_parts(body, extra=extra)
+    return dataclasses.replace(_round("x"), parts=parts,
+                               original=dict(parts), revised=dict(parts))
+
+
+def _breaks(round_: tracked._Round, keeps: str, **parts: str) -> bool:
+    """Whether a pass writing `parts` (by name) breaks `keeps`."""
+    def writes(run_: tracked._Round) -> None:
+        for name, xml in parts.items():
+            run_.parts[name.replace("_", "/", 1) + ".xml"] = (
+                make_parts(xml)[DOCUMENT] if name == "word_document"
+                else xml.encode("utf-8"))
+
+    tracked._repair(round_, (tracked.Repair("p", writes, keeps),))
+    return bool(round_.report.repair_breaks)
+
+
+_CITE = para(run("See "), '<w:hyperlink w:anchor="Lee2010">'
+             + run("Lee 2010") + "</w:hyperlink>", run("."))
+
+
+def _entries(*names: str) -> str:
+    """The reference list, its three entries marked by `names` in turn."""
+    words = ["Kim, J. (2012).", "Lee, K. (2010).", "Wu, L. (2014)."]
+    return "".join(
+        para(f'<w:bookmarkStart w:id="{i}" w:name="{name}"/>' + run(entry)
+             + f'<w:bookmarkEnd w:id="{i}"/>')
+        for i, (name, entry) in enumerate(zip(names, words, strict=True),
+                                          3))
+
+
+@pytest.mark.parametrize("step", ["carry rewrites", "comment revisions",
+                                  "people registry", "hoist links"])
+def test_a_pass_that_moves_ANCHORS_is_named_by_its_invariant(step):
+    """Review of 2026-12-15: the passes that cut anchors in and out
+    declared only the words, and a link onto another target or a
+    bookmark onto other words keeps every word in place. Each such pass
+    names it now."""
+    body = _CITE + _entries("Kim2012", "Lee2010", "Wu2014")
+    retargeted = body.replace('w:anchor="Lee2010"', 'w:anchor="Wu2014"')
+    moved = _CITE + _entries("Kim2012", "Wu2014", "Lee2010")
+
+    assert _breaks(_rewritten(body), _keeps(step), word_document=retargeted)
+    assert _breaks(_rewritten(body), _keeps(step), word_document=moved)
+    assert not _breaks(_rewritten(body), _keeps(step),
+                       word_document=body.replace("<w:r>", "<w:r >"))
+
+
+def test_the_replant_may_give_the_REJECTED_view_its_bookmark_and_no_more():
+    """What the replant is FOR moves an anchor: the rejected view gains
+    the bookmark Compare left on inserted text. So it keeps the words
+    and the ACCEPTED view's anchors, and the stronger invariant would
+    call its one repair a break."""
+    label = "Chen and Park 2021"
+    stamp = 'w:author="Revision" w:date="2026-07-29T00:00:00Z"'
+    deleted = (f'<w:del w:id="91" {stamp}><w:r><w:delText>{label}'
+               f"</w:delText></w:r></w:del>")
+    inserted = f'<w:ins w:id="92" {stamp}>{run(label)}</w:ins>'
+    start = '<w:bookmarkStart w:id="7" w:name="Chen2021txt"/>'
+    end = '<w:bookmarkEnd w:id="7"/>'
+    compared = para(deleted + f'<w:ins w:id="92" {stamp}>{start}'
+                    f"{run(label)}{end}</w:ins>")
+    replanted = para(start + deleted + inserted + end)
+    keeps = _keeps("replant bookmarks")
+
+    assert not _breaks(_rewritten(compared), keeps,
+                       word_document=replanted)
+    assert _breaks(_rewritten(compared), "the words and anchors",
+                   word_document=replanted)
+    # off the label in the ACCEPTED view, every word where it was
+    assert _breaks(_rewritten(compared), keeps, word_document=para(
+        deleted + inserted + start + end))
+
+
+def test_a_FOOTER_is_one_of_the_stories_an_invariant_reads():
+    """No repair exists to change what every page prints, and none was
+    measured there: the footer was not a story, so a pass rewriting it
+    stopped at the short-circuit."""
+    footer = ('<w:ftr xmlns:w="http://schemas.openxmlformats.org/'
+              'wordprocessingml/2006/main">{}</w:ftr>')
+    round_ = _rewritten(para(run("Body.")),
+                        **{"word/footer3.xml": footer.format(
+                            para(run("Working paper 2025")))})
+
+    assert _breaks(round_, "the words", word_footer3=footer.format(
+        para(run("Working paper 2026"))))
+
+
+@pytest.mark.parametrize(("prose", "math", "broken"), [
+    ("1990–2000", "a−b", False),   # Word's own downgrade: kept
+    ("1990-2000", "a−b", True),         # an edited prose dash: a break
+])
+def test_math_glyphs_aside_folds_INSIDE_equations_only(prose, math, broken):
+    """The fold excused the prose too, so an edited en dash in the text
+    read as Word's equation downgrade — the narrowing `validate` made on
+    2026-11-25, missed here."""
+    def body(text: str, maths: str) -> str:
+        return para(run(text), f"<m:oMath><m:r><m:t>{maths}</m:t></m:r>"
+                    "</m:oMath>")
+    round_ = _rewritten(body("1990–2000", "a-b"))
+
+    assert _breaks(round_, _keeps("restore math glyphs"),
+                   word_document=body(prose, math)) is broken
+
+
 # ------------------------------------------- the shared reject-side judge
 
 
@@ -197,3 +355,227 @@ def test_reject_structure_is_the_three_judgments_in_order():
         + tracked.bookmark_changes(base, rejected, Counter())
         + tracked.cell_property_changes(base, rejected))
     assert any("kept" in f for f in found)
+
+
+def test_validate_asks_the_SAME_text_judge_as_the_build(monkeypatch,
+                                                        tmp_path):
+    """The TEXT half of the reject side was validate's alone until
+    2026-12-15 — and read no endnote, and `build` read no link. One
+    judge now, asked by both, as the structure half already was."""
+    from conftest import write
+
+    from docxkit import revision
+
+    asked: list[str] = []
+    real = tracked.reject_text
+
+    def judge(who):
+        def _judge(base, rejected):
+            asked.append(who)
+            return real(base, rejected)
+        return _judge
+
+    monkeypatch.setattr(revision._validate, "reject_text", judge("validate"))
+    monkeypatch.setattr(tracked, "reject_text", judge("build"))
+    body = make_parts(para(run("Same.")))
+    batch = write(tmp_path / "batch.docx", body)
+    base = write(tmp_path / "prev.docx", body)
+
+    tracked._judge_views(_round("Same."))
+    revision.validate(batch, base, use_word=False)
+
+    assert asked == ["build", "validate"]
+
+
+# ------------------------- the build over a package Compare "returned"
+
+_STAMP = 'w:author="Revision" w:date="2026-07-29T00:00:00Z"'
+
+
+def _build_over(monkeypatch, tmp_path, original, revised, redline, **kw):
+    """`build` with Compare's answer given as a package: every stage after
+    it runs for real, on endnotes, links and pictures the Flat OPC fake
+    has no room for."""
+    from conftest import write
+
+    o = write(tmp_path / "original.docx", original)
+    v = write(tmp_path / "revised.docx", revised)
+    out = tmp_path / "redline.docx"
+    monkeypatch.setattr(tracked, "_compare_in_word",
+                        lambda *_a, **_k: dict(redline))
+    return tracked.build(o, v, out, **kw), o, out
+
+
+def _endnotes(*texts: str) -> str:
+    from conftest import NS
+    return (f"<w:endnotes {NS}>" + "".join(
+        f'<w:endnote w:id="{i}">{para(run(t))}</w:endnote>'
+        for i, t in enumerate(texts, 1)) + "</w:endnotes>")
+
+
+def _noted(*texts: str) -> dict[str, bytes]:
+    refs = "".join(f'<w:r><w:endnoteReference w:id="{i}"/></w:r>'
+                   for i in range(1, len(texts) + 1))
+    return make_parts(para(run("Body text"), refs, run(".")),
+                      extra={"word/endnotes.xml": _endnotes(*texts)})
+
+
+#: Three endnotes, the third rewritten with no revision on it.
+_NOTES = ("Data are from the 2019 survey.", "Weights are household.",
+          "Prices are in 2010 dollars.")
+_NOTES_NOW = (*_NOTES[:2], "Prices are in 2015 dollars.")
+
+
+def test_an_ENDNOTE_changed_with_no_revision_FAILS_both_ladders(
+        monkeypatch, tmp_path):
+    """Review of 2026-12-15: a direct build refused it and `revision
+    validate` passed it, because gate 5 compared the body's paragraphs
+    and the body's and footnotes' characters only."""
+    from docxkit import revision
+    from docxkit.errors import PackageError
+
+    direct = dataclasses.replace(tracked.DIRECT, verify_in_word=False)
+    with pytest.raises(PackageError, match="does NOT reproduce"):
+        _build_over(monkeypatch, tmp_path, _noted(*_NOTES),
+                    _noted(*_NOTES_NOW), _noted(*_NOTES_NOW), policy=direct)
+    report, base, out = _build_over(
+        monkeypatch, tmp_path, _noted(*_NOTES), _noted(*_NOTES_NOW),
+        _noted(*_NOTES_NOW),
+        policy=dataclasses.replace(direct, reject_check=False))
+    checked = revision.validate(out, base, use_word=False)
+
+    assert checked.reject_matches_baseline is False
+    assert checked.exit_code != 0
+    assert report.unrejectable, "built, and still said"
+    assert checked.reject_detail["endnotes"] is False
+    assert checked.reject_detail["paragraphs"] is False
+    assert [g for g in checked.glyph_diff if g.startswith("(endnotes)")]
+
+
+def test_the_reject_refusal_names_a_way_out_a_POLICY_caller_can_TAKE(
+        monkeypatch, tmp_path):
+    """"Pass reject_check=False" beside a policy was a TypeError until
+    2026-12-15, and is still one beside a policy that says otherwise:
+    the advice names the one-value spelling, and taking it builds."""
+    from docxkit.errors import PackageError
+
+    direct = dataclasses.replace(tracked.DIRECT, verify_in_word=False)
+    with pytest.raises(PackageError) as refused:
+        _build_over(monkeypatch, tmp_path, _noted(*_NOTES),
+                    _noted(*_NOTES_NOW), _noted(*_NOTES_NOW), policy=direct)
+    advice = "dataclasses.replace(policy, reject_check=False)"
+
+    assert advice in str(refused.value)
+    _report, _base, out = _build_over(
+        monkeypatch, tmp_path, _noted(*_NOTES), _noted(*_NOTES_NOW),
+        _noted(*_NOTES_NOW),
+        policy=dataclasses.replace(direct, reject_check=False))
+    assert out.exists()
+
+
+def _cited(*inner: str) -> dict[str, bytes]:
+    entry = para('<w:bookmarkStart w:id="1" w:name="Smith2020"/>'
+                 + run("Smith, J. 2020. A book.")
+                 + '<w:bookmarkEnd w:id="1"/>')
+    return make_parts("".join(inner) + entry)
+
+
+def _link(inner: str) -> str:
+    return f'<w:hyperlink w:anchor="Smith2020">{inner}</w:hyperlink>'
+
+
+def test_a_LINK_lost_on_reject_is_refused_by_the_build_validate_reads(
+        monkeypatch, tmp_path):
+    """Review of 2026-12-15: a direct build published a redline whose
+    Reject All lost a citation's link — every paragraph's words came
+    back — and `revision validate` failed it on LINKS. The build asks
+    the same judge now, and says what validate says."""
+    from docxkit import revision
+    from docxkit.errors import PackageError
+
+    original, revised = (
+        _cited(para(run(lead, preserve=True), _link(run("Smith 2020")),
+                    run(".")))
+        for lead in ("See ", "Read "))
+    # Compare's shape: the old words deleted whole, the link around an
+    # insertion — so rejecting gives the words back without it
+    redline = _cited(
+        f'<w:p><w:del w:id="10" {_STAMP}><w:r><w:delText xml:space='
+        f'"preserve">See Smith 2020</w:delText></w:r></w:del>'
+        f'<w:ins w:id="11" {_STAMP}>{run("Read ", preserve=True)}</w:ins>'
+        + _link(f'<w:ins w:id="12" {_STAMP}>{run("Smith 2020")}</w:ins>')
+        + run(".") + "</w:p>")
+    direct = dataclasses.replace(tracked.DIRECT, verify_in_word=False)
+
+    with pytest.raises(PackageError, match="links") as refused:
+        _build_over(monkeypatch, tmp_path, original, revised, redline,
+                    policy=direct)
+    report, base, out = _build_over(
+        monkeypatch, tmp_path, original, revised, redline,
+        policy=dataclasses.replace(direct, reject_check=False))
+    checked = revision.validate(out, base, use_word=False)
+
+    assert checked.lost_links
+    assert report.unrejectable_links == [
+        f"link LOST on reject: {x}" for x in checked.lost_links]
+    assert all(line in str(refused.value)
+               for line in report.unrejectable_links)
+
+
+def test_the_ACCEPTED_view_s_structure_refuses_under_PROTOCOL_too(
+        monkeypatch, tmp_path):
+    """Review of 2026-12-15: the accepted view's structure rode in the
+    rejected view's list, refused only under `reject_check` — which
+    `revision build` turns off, and no later gate reads that view. A
+    picture lost on accept published. Its own list now, refused under
+    `accept_check` with the accept side's way out, and said as found."""
+    from docxkit._tracked_report import _ACCEPT_ESCAPE
+    from docxkit.errors import PackageError
+
+    drawing = "<w:r><w:drawing/></w:r>"
+    original = make_parts(para(run("Intro.")))
+    revised = make_parts(para(drawing + run("Figure 1")) + para(run("Intro.")))
+    mark = f'<w:pPr><w:rPr><w:ins w:id="5" {_STAMP}/></w:rPr></w:pPr>'
+    redline = make_parts(f'<w:p>{mark}<w:ins w:id="6" {_STAMP}>'
+                         f"{run('Figure 1')}</w:ins></w:p>"
+                         + para(run("Intro.")))
+    protocol = dataclasses.replace(tracked.PROTOCOL, verify_in_word=False)
+
+    with pytest.raises(PackageError, match="accepted view") as refused:
+        _build_over(monkeypatch, tmp_path, original, revised, redline,
+                    policy=protocol)
+    said: list[str] = []
+    report, _, _out = _build_over(
+        monkeypatch, tmp_path, original, revised, redline,
+        policy=dataclasses.replace(protocol, accept_check=False),
+        progress=said.append)
+
+    assert report.structure_diff == []
+    assert report.accepted_structure
+    assert all(d in str(refused.value) for d in report.accepted_structure)
+    assert str(refused.value).endswith(_ACCEPT_ESCAPE)
+    assert [s for s in said if "STRUCTURE once accepted" in s] == [
+        f"  STRUCTURE once accepted: {d}" for d in report.accepted_structure]
+    assert "ACCEPTED_STRUCTURE" in {f.code for f in report.blocking()}
+
+
+def test_validate_judges_a_picture_by_its_BYTES(tmp_path):
+    """Review of 2026-12-15: gate 1 read `lost_parts` by name, so
+    Compare renumbering the media from 1 reported the renamed pictures
+    lost and the one really gone kept — its name held another."""
+    from conftest import write
+
+    from docxkit import revision
+
+    body = make_parts(para(run("Text.")))
+    pictures = [b"\x89PNG-chart", b"\x89PNG-map", b"\x89PNG-photo"]
+    base = write(tmp_path / "prev.docx", {**body, **{
+        f"word/media/image{n}.png": blob
+        for n, blob in zip((1, 3, 5), pictures, strict=True)}})
+    batch = write(tmp_path / "batch.docx", {
+        **body, "word/media/image1.png": pictures[2],
+        "word/media/image2.png": pictures[1]})
+
+    checked = revision.validate(batch, base, use_word=False)
+
+    assert checked.lost_parts == ["word/media/image1.png"]

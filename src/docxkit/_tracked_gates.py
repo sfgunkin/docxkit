@@ -30,6 +30,7 @@ from . import footnotes as _footnotes
 from . import revisions as _revisions
 from ._xml import (
     BOOKMARK_NAME_RE,
+    BOOKMARK_TAG_RE,
     COMMENT_ID_RE,
     COMMENTS,
     DOCUMENT,
@@ -39,6 +40,7 @@ from ._xml import (
     NOTE_REF_RE,
     PARA_RE,
     TEXT_PARTS,
+    WORD_ANCHOR,
     Parts,
     element_spans,
     field_anchors,
@@ -50,14 +52,18 @@ from ._xml import (
     visible_text,
     word_minted,
 )
-from .citations import delete_bookmark
 from .compare import BUCKETS as _BUCKETS
 from .compare import compare_figures as _compare_figures
 from .compare import compare_paras as _compare_paras
 from .compare import load_parts as _load_compare
 from .compare import pair_parts as _pair_parts
 from .equations import OMATH_RE
-from .hygiene import CARRIED_PROPERTIES, prune_media, section_properties
+from .hygiene import (
+    CARRIED_PROPERTIES,
+    _downgraded,
+    prune_media,
+    section_properties,
+)
 from .package import core_property, regenerated_by_word
 from .revisions import accept as _accept
 from .revisions import reject as _reject
@@ -132,14 +138,11 @@ def compare_collateral(revised: Parts,
     them back in :func:`build` before this runs — what survives to be
     reported is what the carry could not reach.
     """
-    # A picture is its BYTES. Compare renumbers `word/media/*` from 1, so
-    # a clean copy's image22.png is the redline's image21.png when the
-    # numbering has gaps — AFI r8 (2026-12-11) was told image22 was
-    # LOST while Figure A7 drew from its bytes under the new name.
-    carried = {blob for name, blob in redline.items()
-               if name.startswith(_MEDIA)}
-    lost = sorted(p for p in set(revised) - set(redline)
-                  if not (p.startswith(_MEDIA) and revised[p] in carried))
+    # A picture is its BYTES (:func:`lost_media`), everything else its
+    # name.
+    lost = sorted({p for p in set(revised) - set(redline)
+                   if not p.startswith(_MEDIA)}
+                  | set(lost_media(revised, redline)))
     notes = [f"part LOST: {p} — nothing regenerates this; it is gone from "
              f"the redline unless you put it back"
              for p in lost if not regenerated_by_word(p)]
@@ -158,6 +161,27 @@ def compare_collateral(revised: Parts,
               if (was := core_property(revised, tag))
               and not core_property(redline, tag)]
     return notes + moved_note_risks(redline)
+
+
+def lost_media(was: Parts, now: Parts) -> list[str]:
+    """The ``word/media`` parts of `was` whose BYTES no picture of `now`
+    holds, by their name in `was`.
+
+    A picture is its bytes, not its name. Compare renumbers the media
+    from 1, so a clean copy's image22.png is the redline's image21.png
+    when the numbering has gaps (AFI r8, 2026-12-11: told image22 was
+    LOST while Figure A7 drew from it under the new name). And judged
+    by NAME first, a picture that really went was hidden whenever a
+    renumbered one took its name — ``{image1: A, image3: B}`` against
+    ``{image1: B}`` answered nothing (review of 2026-12-15).
+
+    By DISTINCT content, not as a multiset: two parts holding the same
+    bytes are one picture to a reader, and a package Word saves may
+    store it once.
+    """
+    held = {blob for name, blob in now.items() if name.startswith(_MEDIA)}
+    return sorted(name for name, blob in was.items()
+                  if name.startswith(_MEDIA) and blob not in held)
 
 
 #: A move's destination with its content. Open tags only, and `\b` keeps
@@ -278,20 +302,28 @@ def _displays(parts: Parts) -> Counter[tuple[str, str]]:
     ``m:defJc``. "default" names that second place, and an
     ``m:oMathPara`` that states no ``m:jc`` too. An equation beside text
     is inline and is not counted.
+
+    EACH equation of a zone, which ECMA-376 lets hold "one or more"
+    ``m:oMath``: a paragraph with two of them used to be skipped whole,
+    so a lost display of a two-line derivation went unreported (review
+    of 2026-12-15). A paragraph holding no zone is still counted only
+    when its one equation stands alone — two bare ``m:oMath`` side by
+    side are not a layout this reads as display.
     """
     out: Counter[tuple[str, str]] = Counter()
     for _name, xml in text_parts(parts):
         for p in PARA_RE.finditer(xml):
             para = p.group(0)
+            zones = [z.group(0) for z in _OMATHPARA_RE.finditer(para)]
+            for zone in zones:
+                jc = _MJC_RE.search(zone)
+                where = jc.group(1) if jc is not None else "default"
+                for m in OMATH_RE.finditer(zone):
+                    out[(visible_text(m.group(0)), where)] += 1
             maths = OMATH_RE.findall(para)
-            if len(maths) != 1:
-                continue
-            zone = _OMATHPARA_RE.search(para)
-            if zone is None and visible_text(OMATH_RE.sub("", para)).strip():
-                continue
-            jc = _MJC_RE.search(zone.group(0)) if zone is not None else None
-            out[(visible_text(maths[0]),
-                 jc.group(1) if jc is not None else "default")] += 1
+            if (not zones and len(maths) == 1
+                    and not visible_text(OMATH_RE.sub("", para)).strip()):
+                out[(visible_text(maths[0]), "default")] += 1
     return out
 
 
@@ -571,6 +603,14 @@ def _mismatched_paras[R](got: Parts, want: Parts,
         label = _PART_LABELS[name]
         mine = [keep(t) for t in _paras(_root(got, name))]
         theirs = [keep(t) for t in _paras(_root(want, name))]
+        # The usual answer, and the dear one to reach the long way:
+        # `autojunk=False` makes the matcher quadratic in REPEATED
+        # paragraphs, and a table's empty cells are thousands of equal
+        # ones — 17.7 s of a 19.4 s post-Compare build at 3,600 of them,
+        # over two lists that were equal (review of 2026-12-15). Equal
+        # lists have no opcode but "equal", so the answer is unchanged.
+        if mine == theirs:
+            continue
         for tag, i1, i2, j1, j2 in SequenceMatcher(
                 None, theirs, mine, autojunk=False).get_opcodes():
             if tag == "equal":
@@ -997,6 +1037,276 @@ def untracked(parts: Parts, baseline: Parts, *,
                              Untracked, limit)
 
 
+_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+_WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
+
+#: What Word's ``Range.Text`` returns where an INLINE ``w:drawing``
+#: sits: one U+002F SOLIDUS, measured on a synthetic package whose only
+#: content was a picture and two letters (``'A/B\r'``, ord 47).
+#:
+#: This is deliberately NOT a fold in `revision._norm`. Folding ``/``
+#: away would blind the gate to every "and/or" and every URL in the
+#: manuscript; emitting the same character the other side emits keeps
+#: both.
+#:
+#: Three things the same probe settled, each of which would otherwise
+#: have been guessed:
+#:
+#: * an ANCHORED drawing (``wp:anchor``, a floating figure) contributes
+#:   NOTHING — it is not in the text stream at all;
+#: * the legacy inline forms, ``w:pict`` and ``w:object``, give U+0001
+#:   instead, which `_norm` already strips as a control character. They
+#:   need no placeholder, and giving them this one would break them;
+#: * a TEXT BOX's prose is a different STORY, and `doc.Paragraphs` does
+#:   not walk it — hence `main_story` below.
+_DRAWING_GLYPH = "/"
+
+
+def _glyph(root: _Element | None, *, main_story: bool = False,
+           downgrade_math: bool = False) -> str:
+    """Every rendered character, prose and math alike, in document order.
+
+    Moved here from `revision._losses` on 2026-12-15 with :func:`_links`,
+    so the reject side's text judge (:func:`reject_text`) is one function
+    both `build` and `revision validate` call.
+
+    `downgrade_math` flattens the EQUATION text through
+    :data:`~docxkit.hygiene.MATH_DOWNGRADES` and leaves the prose as it
+    is — the question `validate` asks of a glyph difference: is every
+    one of them a character Word flattens inside an equation? Downgrading
+    the whole stream answered a different one once the table gained the
+    dashes (2026-11-25), because prose is full of en dashes, and an
+    edit that turned one into a hyphen would have been labelled Word's
+    doing.
+
+    `main_story` narrows the walk to what Word's ``doc.Paragraphs``
+    covers, for the gate that compares this stream against Word's own:
+    a text box is a separate story, so its prose is absent from
+    ``Range.Text`` while it sits in ``document.xml`` like any other
+    paragraph. Left in, the gate reports a difference for every text box
+    in the manuscript — and it is off by default because the XML-to-XML
+    gate above WANTS that prose compared.
+
+    Pruning `w:txbxContent` also disposes of an `mc:AlternateContent`
+    hazard for free: Word writes a shape's text twice, once under
+    `mc:Choice` and once in the VML `mc:Fallback`, and only one of them
+    is ever rendered.
+    """
+    if root is None:
+        return ""
+    out: list[str] = []
+    stack: list[_Element] = [root]
+    while stack:
+        el = stack.pop()
+        # `object`, not the stubs' `str`: a comment's tag is the FUNCTION
+        # `etree.Comment`, and the guard below is live on every file
+        # Word wrote with one in it
+        tag: object = el.tag
+        if not isinstance(tag, str):
+            continue                       # a comment or a PI
+        if tag == W + "t":
+            out.append(el.text or "")
+            continue                       # a leaf: nothing below it
+        if tag == _M + "t":
+            out.append(_downgraded(el.text or "") if downgrade_math
+                       else el.text or "")
+            continue
+        if tag == W + "drawing":
+            if el.find(_WP + "inline") is not None:
+                out.append(_DRAWING_GLYPH)
+        elif main_story and tag == W + "txbxContent":
+            continue
+        stack.extend(reversed(list(el)))   # depth-first, document order
+    return "".join(out)
+
+
+def _links(parts: Parts) -> Counter[tuple[str, str]]:
+    """``(anchor, label)`` for every internal link, every text part.
+
+    The fourth thing gate 5 compares, and the one it was blind to: the
+    words of a link can come back from reject-all without the link, and
+    paragraphs and glyphs both compare TEXT. Parental Style T4(3) came
+    back 227 links against the baseline's 229, with `reject-all`
+    reporting OK and `citations` ALL CHECKS PASSED — both later
+    mentions, so nothing dangled — and the author two links short with
+    nothing anywhere saying so (2026-08-12).
+
+    That measurement, and Aging_Well R24's after it, were taken through
+    THIS package's reject, and until 2026-10-12 it did not restore a
+    deleted field's ``w:delInstrText`` — which is how Compare writes
+    almost every link it deletes. Word's Reject All does restore it. So
+    "Compare does not rebuild a link inside a rejected deletion", which
+    this docstring said, was the model's defect and not Word's; a link
+    still LOST here is one that went with no tracked change around it.
+
+    Measured with Word afterwards (2026-10-12): Reject All on each of
+    the 115 kept redlines on this machine, 17 of them carrying 119
+    deleted link fields, gave the same multiset as this package's
+    reject on 114 (21,772 links against 21,773).
+    The 115th (HPPA 2026-10-10) differs by a HYPERLINK field nested in
+    another to the same anchor, which Word's reject keeps as one link.
+    The build warning that predicted those losses ("shorten the move")
+    was retired the same day.
+
+    Counted as a MULTISET of pairs, not as a total: a link that survives
+    at a different place is not a link that was lost, and a total hides
+    a swap. Both link forms are read, because Word rewrites a field into
+    an element on every author save and the two must not read as one
+    lost and one gained.
+    """
+    out: Counter[tuple[str, str]] = Counter()
+    for _name, xml in text_parts(parts):
+        # Word's own anchor is re-minted on every Compare, so the NAME
+        # is not a fact about the document; the visible label is, and it
+        # is what a reader would miss. Keyed under one stand-in, a
+        # cross-reference that really went still reports as lost, and a
+        # rebuild of the same one does not.
+        out.update((WORD_ANCHOR if word_minted(a) else a, label)
+                   for a, label in internal_links(xml))
+    return out
+
+
+#: A year, with its disambiguating letter: "2010a" carries no WORD.
+_YEARS_RE = re.compile(r"\d{4}[a-z]?")
+
+
+def _paired_links(was: Counter[tuple[str, str]],
+                  now: Counter[tuple[str, str]], targets: Counter[str],
+                  ) -> tuple[list[tuple[str, str]],
+                             list[tuple[str, str, str]],
+                             list[tuple[str, str]]]:
+    """The links reject-all lost, the ones it only RENAMED — lost
+    ``(anchor, label)``, retargeted ``(old, new, label)`` — and the
+    gained ``(anchor, label)`` no rename explains.
+
+    A link the baseline has as ``Box2`` and the rejected view as
+    ``Box3``, with the same words, is a rename. A round that renumbers a
+    box as tracked text renames its anchor pair untracked after the
+    promote, since Compare cannot carry bookmarks, and every link still
+    resolves on both verdicts. Reported as LOST, it was handed the
+    rejected-deletion explanation, and a reader went looking for a
+    deletion that did not exist (Aging_Well R133, 2026-10-08).
+
+    Paired on the LABEL: a lost ``(X, label)`` meets a gained
+    ``(Y, label)``, one for one. The verdict does not move — the
+    rejected view still differs from the baseline — only the line that
+    explains it.
+
+    "Not a link lost" is a strong thing to print, so the pairing must
+    earn it (review of 2026-10-08). The label has to carry a WORD: an
+    empty one, or a year-only citation label like ``2010``, is shared
+    by unrelated links, and pairing on it turns a real loss into a
+    rename. And the new anchor has to EXIST in the rejected view
+    (`targets`): a gained link pointing nowhere is not a link that
+    still resolves.
+    """
+    candidates = [g for g in (now - was).elements()
+                  if any(ch.isalpha() for ch in _YEARS_RE.sub("", g[1]))
+                  and targets[g[0]]]
+    gained = list((now - was).elements())
+    lost: list[tuple[str, str]] = []
+    retargeted: list[tuple[str, str, str]] = []
+    for anchor, label in sorted((was - now).elements()):
+        match = next((g for g in candidates if g[1] == label), None)
+        if match is None:
+            lost.append((anchor, label))
+            continue
+        candidates.remove(match)
+        gained.remove(match)
+        retargeted.append((anchor, match[0], label))
+    return lost, retargeted, sorted(gained)
+
+
+@dataclass(frozen=True)
+class RejectText:
+    """What the REJECTED view's words, characters and links do to the
+    baseline's — the reject side's one TEXT judge, :func:`reject_text`.
+
+    `build` and `revision validate` each read these for themselves until
+    2026-12-15, and they disagreed: validate compared the body's
+    paragraphs and the body's and footnotes' characters, so an ENDNOTE
+    rewritten with no revision on it passed gate 5 while `build`
+    refused it; and only validate compared links, so a direct build
+    published a redline whose Reject All lost one. One judge now, as
+    :func:`reject_structure` is for structure, and each ladder applies
+    its own policy to the answer.
+    """
+
+    #: Every text part's paragraphs (``w:t``) equal, part by part.
+    paragraphs: bool
+    #: Each text part's characters, prose and maths (:func:`_glyph`):
+    #: ``part name -> (baseline, rejected)``, every part of
+    #: `TEXT_PARTS`, an absent one as "".
+    glyphs: dict[str, tuple[str, str]]
+    #: The same, with each EQUATION's text downgraded the way Word
+    #: re-serialises it, for the parts that differ even so: a difference
+    #: here is not Word's substitution.
+    beyond_math: dict[str, tuple[str, str]]
+    #: The internal links, ``(anchor, label)``, as a multiset each side.
+    links_was: Counter[tuple[str, str]]
+    links_now: Counter[tuple[str, str]]
+    #: Of those: lost, renamed under the same words (`old -> new`), and
+    #: gained with no loss to pair — see :func:`_paired_links`.
+    lost_links: list[str]
+    retargeted_links: list[str]
+    gained_links: list[str]
+
+    @property
+    def links(self) -> bool:
+        """The rejected view carries the baseline's links, every one."""
+        return self.links_was == self.links_now
+
+    def glyphs_equal(self, part: str) -> bool:
+        was, now = self.glyphs[part]
+        return was == now
+
+    @property
+    def ok(self) -> bool:
+        return (self.paragraphs and self.links
+                and all(self.glyphs_equal(p) for p in self.glyphs))
+
+    def link_findings(self) -> list[str]:
+        """Every link difference, said for a refusal."""
+        return ([f"link LOST on reject: {x}" for x in self.lost_links]
+                + [f"link RETARGETED on reject: {x}"
+                   for x in self.retargeted_links]
+                + [f"link GAINED on reject: {x}" for x in self.gained_links])
+
+    def glyph_findings(self) -> list[str]:
+        """Each part whose characters differ beyond Word's downgrade."""
+        return [f"{_PART_LABELS[name]}: the characters differ"
+                f"{_first_difference(was, now)}"
+                for name, (was, now) in self.beyond_math.items()]
+
+
+def reject_text(base: Parts, rejected: Parts) -> RejectText:
+    """The REJECTED view's text against `base`'s: paragraphs and
+    characters over EVERY text part, and the links. See
+    :class:`RejectText`."""
+    paragraphs = True
+    glyphs: dict[str, tuple[str, str]] = {}
+    beyond: dict[str, tuple[str, str]] = {}
+    for name in TEXT_PARTS:
+        was_root, now_root = _root(base, name), _root(rejected, name)
+        paragraphs = paragraphs and _paras(was_root) == _paras(now_root)
+        glyphs[name] = (_glyph(was_root), _glyph(now_root))
+        if glyphs[name][0] != glyphs[name][1]:
+            folded = (_glyph(was_root, downgrade_math=True),
+                      _glyph(now_root, downgrade_math=True))
+            if folded[0] != folded[1]:
+                beyond[name] = folded
+    was, now = _links(base), _links(rejected)
+    lost, retargeted, gained = _paired_links(was, now,
+                                             bookmark_names(rejected))
+    return RejectText(
+        paragraphs=paragraphs, glyphs=glyphs, beyond_math=beyond,
+        links_was=was, links_now=now,
+        lost_links=[f"-> {a} ({label[:40]!r})" for a, label in lost],
+        retargeted_links=[f"{old} -> {new} ({label[:40]!r})"
+                          for old, new, label in retargeted],
+        gained_links=[f"-> {a} ({label[:40]!r})" for a, label in gained])
+
+
 def package_counts(parts: Parts) -> dict[str, int]:
     """What the PACKAGE holds: insertions, deletions, comments.
 
@@ -1158,36 +1468,139 @@ def accepted_extras(revised: Parts, accepted: Parts) -> list[str]:
     file the author accepted while the clean build passed. Named here so
     the repair after the verdict is a call, not a discovery:
     :func:`drop_kept_bookmarks`. Word's own `_`-names are left out.
+
+    A name the clean copy still defines, kept MORE often than it has it,
+    is a duplicate rather than a deletion, and said as one: "the clean
+    copy deleted it" was false of it, and the repair it prescribed
+    skipped every name the clean copy defines, so the advice did nothing
+    (review of 2026-12-15). The repair now drops the surplus copies.
     """
     was, now = bookmark_names(revised), bookmark_names(accepted)
-    return [f"bookmark KEPT on accept: {name!r} — the clean copy deleted "
-            f"it, and no redline can (the reject side needs it); after "
-            f"the verdict, tracked.drop_kept_bookmarks(parts, clean)"
-            for name in sorted(now)
-            if now[name] > was[name] and not word_minted(name)]
+    out = []
+    for name in sorted(now):
+        if now[name] <= was[name] or word_minted(name):
+            continue
+        if was[name]:
+            out.append(
+                f"bookmark DUPLICATED on accept: {name!r} — {now[name]} "
+                f"copies where the clean copy has {was[name]}, so a link to "
+                f"it lands on whichever Word reads first; after the verdict, "
+                f"tracked.drop_kept_bookmarks(parts, clean) drops the "
+                f"surplus and keeps the copy on the clean copy's words")
+        else:
+            out.append(
+                f"bookmark KEPT on accept: {name!r} — the clean copy deleted "
+                f"it, and no redline can (the reject side needs it); after "
+                f"the verdict, tracked.drop_kept_bookmarks(parts, clean)")
+    return out
+
+
+#: One attribute of a bookmark tag, read after the tag is found whole:
+#: Word writes the attributes in either order.
+_BM_NAME_RE = re.compile(r'\bw:name="([^"]*)"')
+_BM_ID_RE = re.compile(r'\bw:id="([^"]*)"')
+
+
+def _bookmark_marks(xml: str) -> list[tuple[str, str]]:
+    """``(name, the words it marks)`` for every bookmark in `xml`, in the
+    order the starts stand; a start no end closes marks "". One walk
+    over the tags, ends paired to starts by id."""
+    marks: list[tuple[str, str]] = []
+    open_: dict[str, list[tuple[int, int]]] = {}     # id -> (slot, from)
+    for tag in BOOKMARK_TAG_RE.finditer(xml):
+        bid = _BM_ID_RE.search(tag.group(0))
+        key = bid.group(1) if bid is not None else ""
+        if tag.group(0).startswith("<w:bookmarkStart"):
+            named = _BM_NAME_RE.search(tag.group(0))
+            if named is not None:
+                open_.setdefault(key, []).append((len(marks), tag.end()))
+                marks.append((named.group(1), ""))
+        elif open_.get(key):
+            slot, start = open_[key].pop(0)
+            marks[slot] = (marks[slot][0],
+                           visible_text(xml[start:tag.start()]))
+    return marks
+
+
+def _bookmark_starts(xml: str, name: str) -> list[tuple[int, int, str]]:
+    """``(start, end, marked text)`` of every start tag of `name` in
+    `xml`, in document order; a start no end closes marks ""."""
+    found = []
+    for tag in BOOKMARK_TAG_RE.finditer(xml):
+        if not tag.group(0).startswith("<w:bookmarkStart"):
+            continue
+        named = _BM_NAME_RE.search(tag.group(0))
+        if named is None or named.group(1) != name:
+            continue
+        end = _end_of(xml, tag)
+        found.append((tag.start(), tag.end(), visible_text(
+            xml[tag.end():end.start() if end else tag.end()])))
+    return found
+
+
+def _end_of(xml: str, start: re.Match[str]) -> re.Match[str] | None:
+    """The ``w:bookmarkEnd`` that closes the bookmark `start` opens — the
+    first after it carrying its id — or None."""
+    bid = _BM_ID_RE.search(start.group(0))
+    if bid is None:
+        return None
+    for tag in BOOKMARK_TAG_RE.finditer(xml, start.end()):
+        found = _BM_ID_RE.search(tag.group(0))
+        if (tag.group(0).startswith("<w:bookmarkEnd") and found is not None
+                and found.group(1) == bid.group(1)):
+            return tag
+    return None
+
+
+def _drop_start_at(xml: str, at: int) -> str:
+    """`xml` without the bookmark whose start tag begins at `at`: the
+    start, and the first end after it carrying its id. A start no end
+    closes goes alone — it used to raise (`delete_bookmark: end of …
+    not unique`), and an unterminated bookmark is the commonest stray."""
+    start = BOOKMARK_TAG_RE.match(xml, at)
+    assert start is not None, at
+    if (end := _end_of(xml, start)) is not None:
+        xml = xml[:end.start()] + xml[end.end():]
+    return xml[:start.start()] + xml[start.end():]
 
 
 def drop_kept_bookmarks(parts: Parts, clean: Parts) -> list[str]:
-    """Delete from the ACCEPTED `parts` each bookmark `clean` does not
-    define and nothing in `parts` points at; in place. Returns the names.
+    """Delete from the ACCEPTED `parts` the bookmarks `clean` does not
+    define, and the copies of a name beyond as many as `clean` has; in
+    place. Returns the names.
 
     The repair :func:`accepted_extras` names, for after the author's
-    verdict, when the accepted file is the document. A name something
-    still links to is left: deleting it would turn a stray bookmark into
-    a dead link, which is the worse of the two.
+    verdict, when the accepted file is the document. A name `clean` does
+    not define that something still links to is left: deleting it would
+    turn a stray bookmark into a dead link, which is the worse of the
+    two. Of a duplicated name, the copies on words `clean`'s copies do
+    not mark go first, the last of them first; one copy always stays,
+    so a link to it still lands.
     """
     keep = bookmark_names(clean)
+    have = bookmark_names(parts)
     wanted = _depended_on(parts)
+    marks: dict[str, set[str]] = {}
+    for _part, xml in text_parts(clean):
+        for name in set(BOOKMARK_NAME_RE.findall(xml)):
+            marks.setdefault(name, set()).update(
+                text for _s, _e, text in _bookmark_starts(xml, name))
     gone: list[str] = []
     for part, was in text_parts(parts):
         xml = was
         for name in sorted(set(BOOKMARK_NAME_RE.findall(was))):
-            if keep[name] or word_minted(name) or name in wanted:
+            surplus = have[name] - keep[name]
+            if (surplus <= 0 or word_minted(name)
+                    or (not keep[name] and name in wanted)):
                 continue
-            start = re.compile(r"<w:bookmarkStart\b(?=[^>]*\bw:name="
-                               rf'"{re.escape(name)}")')
-            while start.search(xml):
-                xml = delete_bookmark(xml, name)
+            starts = _bookmark_starts(xml, name)
+            # stray words first, then from the back: the first copy of a
+            # name is the one Word reads
+            chosen = sorted(starts, key=lambda s: (
+                s[2] in marks.get(name, ()), -s[0]))[:surplus]
+            for at, _end, _text in sorted(chosen, reverse=True):
+                xml = _drop_start_at(xml, at)  # back to front: offsets hold
+            have[name] -= len(chosen)
             gone.append(name)
         if xml != was:
             parts[part] = xml.encode("utf-8")
@@ -1202,8 +1615,10 @@ def bookmark_additions(original: Parts, clean: Parts) -> list[str]:
                   .elements())
 
 
-#: A lost-bookmark line as :func:`bookmark_changes` writes it; `build`
-#: prefixes the view ("rejected: "), `revision validate` does not.
+#: A lost-bookmark line as :func:`bookmark_changes` writes it. Both
+#: ladders hand over the REJECTED view's list alone since 2026-12-15 —
+#: `build` used to prefix each view's lines into one list — and the
+#: prefixed spelling is still read, for a caller that kept it.
 _LOST_RE = re.compile(r"^(?:rejected: )?bookmarkStart: lost (.+)$")
 
 
@@ -1332,6 +1747,28 @@ def reject_structure(base: Parts, rejected: Parts,
             + paragraph_property_changes(base, rejected)
             + extent_changes(base, rejected)
             + section_changes(base, rejected))
+
+
+def accept_structure(clean: Parts, accepted: Parts,
+                     original: Parts) -> list[str]:
+    """What the ACCEPTED view does to `clean`'s structure that `original`
+    does not explain: cell properties, sections, tables, rows, drawings
+    and section breaks by count, bookmarks by name.
+
+    The accept side's judge, kept as a list of its own. `build` used to
+    prefix these lines ``accepted:`` into the reject side's list and
+    refuse the whole list under `reject_check` — so `revision build`,
+    which turns that refusal off and has no later gate reading the
+    accepted view, published a redline whose accept lost a drawing and
+    said nothing (review of 2026-12-15). It is refused under
+    `accept_check` now, beside the accepted text it belongs with.
+    """
+    return (cell_property_changes(clean, accepted)
+            + section_changes(clean, accepted)
+            + structure_diff(structure_counts(clean),
+                             structure_counts(accepted),
+                             skip=("bookmarkStart",))
+            + bookmark_changes(clean, accepted, original))
 
 
 def reject_causes(structure: list[str], redline: Parts, rejected: Parts,
