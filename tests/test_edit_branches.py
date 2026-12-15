@@ -238,6 +238,54 @@ def test_OCCURRENCE_counts_through_normalize_too():
     assert visible_text(out) == 'say “yes”, then "no"'
 
 
+def _eq(symbol: str) -> str:
+    return f"<m:oMath><m:r><m:t>{symbol}</m:t></m:r></m:oMath>"
+
+
+#: "() is" three times to a reader and five times in the runs' text:
+#: twice more where an equation's symbol sits between "(" and ")".
+_ACROSS_MATHS = para(run("we set ("), _eq("r"), run(") is fixed, ("), _eq("s"),
+                     run(") is free; then () is one, () is two and () is "
+                         "three."))
+_READER_HITS = ["then [] is one, () is two and () is three.",
+                "then () is one, [] is two and () is three.",
+                "then () is one, () is two and [] is three."]
+
+
+def test_OCCURRENCE_counts_what_a_READER_sees_not_a_hit_across_an_equation():
+    """Review, 2026-12-15. The anchor is matched in the runs' text,
+    where an equation is not, so "(" + [r] + ") is" reads there as "()
+    is" — a hit no reader sees, and one the write refuses as crossing the
+    equation. Counted anyway, it shifted every later index: the refusal
+    said "occurs 3 times" over two visible hits, and `occurrence=1`
+    edited the FIRST one the reader sees."""
+    with pytest.raises(AnchorError,
+                       match=r"occurs 3 times; pass occurrence=.*equation"):
+        replace_in_para(_ACROSS_MATHS, "() is", "[] is")
+    with pytest.raises(AnchorError, match=r"occurrence=3.*3 time"):
+        replace_in_para(_ACROSS_MATHS, "() is", "[] is", occurrence=3)
+
+    for k, said in enumerate(_READER_HITS):
+        out = replace_in_para(_ACROSS_MATHS, "() is", "[] is", occurrence=k)
+        assert visible_text(out).endswith(said), (k, visible_text(out))
+        assert out.count("<m:oMath>") == 2, "no equation moved"
+
+
+def test_every_writer_that_takes_OCCURRENCE_counts_the_same_hits():
+    """`replace_keeping_links` hands an `old` crossing no label to
+    `replace_in_para` with the SAME index, so the two must agree on what
+    index k is — the count lives in one place for that reason."""
+    from docxkit.edit import replace_keeping_links, replace_with_runs
+
+    for k in range(len(_READER_HITS)):
+        plain = replace_in_para(_ACROSS_MATHS, "() is", "[] is", occurrence=k)
+        assert replace_keeping_links(_ACROSS_MATHS, "() is", "[] is",
+                                     occurrence=k) == plain
+        runs = replace_with_runs(_ACROSS_MATHS, "() is", [("[] is", None)],
+                                 occurrence=k)
+        assert visible_text(runs) == visible_text(plain)
+
+
 # ----------------------------------------- a replacement that ends mid-run
 
 

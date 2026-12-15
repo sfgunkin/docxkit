@@ -459,9 +459,15 @@ def superscript(para_xml: str, text: str, *, normalize: bool = False,
                     normalize=normalize, within=within)
 
 
+#: What `_locate_anchor` counts, said in each refusal that gives a count.
+_COUNTED = ("counted in the paragraph's prose: an equation's text is not "
+            "in it, and a match that would run across one is not counted")
+
+
 def _locate_anchor(para_xml: str, visible: str, old: str, *,
                    normalize: bool, who: str = "replace_in_para",
-                   occurrence: int | None = None,
+                   occurrence: int | None = None, new: str = "",
+                   advice: str = "pass occurrence= (0-based) to say which",
                    ) -> tuple[int, int]:
     """Where `old` sits in the paragraph's EDITABLE text.
 
@@ -470,9 +476,17 @@ def _locate_anchor(para_xml: str, visible: str, old: str, *,
     reader (and `docxkit text`, and `para_slice`) sees it, and is not
     addressable by a run walk because it spans an equation.
 
-    `occurrence` (0-based, overlapping hits counted, as
-    :func:`replace_with_math` counts them) picks one of several hits;
-    without it a second hit refuses.
+    `occurrence` (0-based, overlapping hits counted) picks one of
+    several hits; without it a second hit refuses, with `advice`.
+
+    **A hit that would cross an equation is not a hit.** The runs' text
+    leaves the maths out, so "(" + [r] + ") is" reads there as "() is" —
+    a phrase no reader sees at that place, and one the write refuses
+    (:func:`_refuse_crossed_maths`). Counted, it shifted every later
+    index off the hits the reader counts: "occurs 3 times" over two
+    visible ones, and ``occurrence=1`` edited the FIRST the reader sees
+    (review, 2026-12-15). So those are dropped BEFORE indexing; when
+    every hit crosses one, the refusal is the maths one.
     """
     def missing(reason: str) -> AnchorError:
         if old in visible_text(para_xml):
@@ -485,23 +499,29 @@ def _locate_anchor(para_xml: str, visible: str, old: str, *,
 
     if not old:
         raise AnchorError(f"{who}: the anchor is empty")
-    if normalize:
-        hits = find_normalized(visible, old)
-    else:
-        hits = [(m.start(), m.start() + len(old))
-                for m in re.finditer(f"(?={re.escape(old)})", visible)]
+    hits = _hits(visible, old, normalize)
     if not hits:
         raise missing("not in paragraph")
+    # Only a reader's text longer than the runs' has an equation to cross.
+    if len(visible_text(para_xml)) != len(visible):
+        runs, spans = _run_walk(para_xml)
+        crossed = {h: maths for h in hits
+                   if (maths := _crossed_maths(para_xml, runs, spans, h))
+                   is not None}
+        if len(crossed) == len(hits):
+            raise _maths_refusal(who, crossed[hits[0]], new)
+        hits = [h for h in hits if h not in crossed]
     if occurrence is None:
         if len(hits) > 1:
             times = "twice" if len(hits) == 2 else f"{len(hits)} times"
             raise AnchorError(
-                f"{who}: {old[:60]!r} occurs {times}; "
-                f"pass occurrence= to say which")
+                f"{who}: {old[:60]!r} occurs {times}; {advice} "
+                f"({_COUNTED})")
         return hits[0]
     if not 0 <= occurrence < len(hits):
         raise AnchorError(f"{who}: occurrence={occurrence}, and "
-                          f"{old[:60]!r} occurs {len(hits)} time(s)")
+                          f"{old[:60]!r} occurs {len(hits)} time(s), "
+                          f"{_COUNTED}")
     return hits[occurrence]
 
 
@@ -729,7 +749,9 @@ def replace_in_para(para_xml: str, old: str, new: str,
     a phrase found twice refuses. A citation repeated in one paragraph
     ("(Ganieva et al., 2019; Kakhkharov & Ahunov, 2022)" twice in one
     Weddings Introduction paragraph, 2026-12-03) could otherwise only be
-    edited by widening the anchor until it was unique.
+    edited by widening the anchor until it was unique. The hits counted
+    are the ones a reader sees: a match that exists only because the
+    runs' text leaves an equation out is not one (:func:`_locate_anchor`).
     """
     runs, spans = _run_walk(para_xml)
 
@@ -741,7 +763,7 @@ def replace_in_para(para_xml: str, old: str, new: str,
     visible = editable_text(para_xml)
 
     at, end = _locate_anchor(para_xml, visible, old, normalize=normalize,
-                             occurrence=occurrence)
+                             occurrence=occurrence, new=new)
     return _rewrite_span(para_xml, runs, spans, (at, end), new,
                          allow_hyperlink=allow_hyperlink,
                          grow_link_label=grow_link_label,
@@ -1079,16 +1101,35 @@ def _refuse_crossed_maths(para_xml: str, runs: list[re.Match[str]],
     (:func:`run_spans`, which count maths) jump across it. Touching the
     equation at either edge is not crossing it.
     """
+    maths = _crossed_maths(para_xml, runs, spans, match)
+    if maths is not None:
+        raise _maths_refusal(who, maths, new)
+
+
+def _crossed_maths(para_xml: str, runs: list[re.Match[str]],
+                   spans: list[tuple[int, int]],
+                   match: tuple[int, int]) -> str | None:
+    """The text of the equation `match` CROSSES, or None.
+
+    The question :func:`_refuse_crossed_maths` refuses on and
+    :func:`_locate_anchor` counts by — one reading, so that a hit the
+    count keeps is a hit the write accepts.
+    """
     at, end = match
     _vruns, vspans, _cursor = run_spans(para_xml)
     for i in range(len(runs) - 1):
         if at < spans[i][1] < end and vspans[i + 1][0] > vspans[i][1]:
-            maths = visible_text(para_xml[runs[i].end():runs[i + 1].start()])
-            raise AnchorError(
-                f"{who}: the match crosses an equation ({maths[:30]!r}) -- "
-                f"it was found in the runs' text, where the maths is not, "
-                f"so writing {new[:40]!r} would put the equation after "
-                f"the new words. Anchor on one side of the equation.")
+            return visible_text(para_xml[runs[i].end():runs[i + 1].start()])
+    return None
+
+
+def _maths_refusal(who: str, maths: str, new: str) -> AnchorError:
+    """The refusal for a match that crosses the equation `maths`."""
+    return AnchorError(
+        f"{who}: the match crosses an equation ({maths[:30]!r}) -- "
+        f"it was found in the runs' text, where the maths is not, "
+        f"so writing {new[:40]!r} would put the equation after "
+        f"the new words. Anchor on one side of the equation.")
 
 
 def _refuse_crossed_empty_field(para_xml: str, runs: list[re.Match[str]],
@@ -1300,7 +1341,7 @@ def replace_keeping_links(para_xml: str, old: str, new: str, *,
     visible = editable_text(para_xml)
     at, end = _locate_anchor(para_xml, visible, old, normalize=normalize,
                              who="replace_keeping_links",
-                             occurrence=occurrence)
+                             occurrence=occurrence, new=new)
     labels = [lab for lab in _label_spans_in(para_xml, runs, spans)
               if overlaps((lab.start, lab.end), (at, end))]
     if not labels:
@@ -2194,11 +2235,19 @@ def replace_with_math(para_xml: str, old: str, omml: str, *,
     The match and every refusal are :func:`replace_in_para`'s: a link it
     starts in or crosses, a note reference, an equation already there.
 
+    Without `within`, `occurrence` (0-based) picks one of several hits
+    in the paragraph, counted as :func:`replace_in_para` counts them —
+    its refusal is what asks for one. Until 2026-12-15 it was counted
+    inside `old` itself, where the symbol is once, so following that
+    advice was refused in turn.
+
     `within` is for a symbol that is not unique in its paragraph ("τ"
     six times): a longer stretch of text that the paragraph contains
     exactly once. `old` must occur in it once, or `occurrence` says
     which (0-based) — the symbol "i" is inside "i in" twice, and the
-    shortest unique context is often like that. Only `old` is replaced. The
+    shortest unique context is often like that. A `within` found more
+    than once is refused in its own terms: `occurrence` cannot say
+    which, since it counts inside `within`. Only `old` is replaced. The
     rest of `within` keeps its own runs and their look —
     :func:`replace_in_para` narrows a match that crosses a formatting
     change to the part that changes, so a plain ")" after an italic
@@ -2222,25 +2271,36 @@ def replace_with_math(para_xml: str, old: str, omml: str, *,
     if _MATH_HERE in para_xml:
         raise AnchorError("replace_with_math: the paragraph already holds "
                           "the private marker U+E001")
-    context = old if within is None else within
-    hits = [m.start() for m in re.finditer(f"(?={re.escape(old)})", context)]
-    if not old or not hits:
-        raise AnchorError(f"replace_with_math: {old!r} is not in "
-                          f"within={context!r}")
-    if occurrence is None and len(hits) != 1:
-        raise AnchorError(
-            f"replace_with_math: {old!r} occurs {len(hits)} times in "
-            f"within={context!r}; pass occurrence= to say which")
-    if occurrence is not None and not 0 <= occurrence < len(hits):
-        raise AnchorError(
-            f"replace_with_math: occurrence={occurrence}, and {old!r} "
-            f"occurs {len(hits)} times in within={context!r}")
-    at = hits[occurrence or 0]
-    pre, post = context[:at], context[at + len(old):]
+    if within is None:
+        # the paragraph is the context, and `occurrence` indexes it
+        context, pre, post, in_para = old, "", "", occurrence
+    else:
+        context, in_para = within, None
+        # `within` first: one found twice is the caller's question, and
+        # an index into it cannot answer that
+        _locate_anchor(para_xml, editable_text(para_xml), within,
+                       normalize=False, who="replace_with_math", new=within,
+                       advice=f"widen within={within[:40]!r} until the "
+                              f"paragraph holds it once")
+        hits = [at for at, _end in _hits(within, old, False)]
+        if not old or not hits:
+            raise AnchorError(f"replace_with_math: {old!r} is not in "
+                              f"within={within!r}")
+        if occurrence is None and len(hits) != 1:
+            raise AnchorError(
+                f"replace_with_math: {old!r} occurs {len(hits)} times in "
+                f"within={within!r}; pass occurrence= to say which")
+        if occurrence is not None and not 0 <= occurrence < len(hits):
+            raise AnchorError(
+                f"replace_with_math: occurrence={occurrence}, and {old!r} "
+                f"occurs {len(hits)} times in within={within!r}")
+        at = hits[occurrence or 0]
+        pre, post = within[:at], within[at + len(old):]
     marked = replace_in_para(para_xml, context, pre + _MATH_HERE + post,
                              allow_hyperlink=allow_hyperlink,
                              allow_notes=allow_notes,
-                             allow_format_boundary=True)
+                             allow_format_boundary=True,
+                             occurrence=in_para)
     before, after = (list(RUN_RE.finditer(x)) for x in (para_xml, marked))
     if len(before) != len(after):
         raise AnchorError(
@@ -2261,11 +2321,14 @@ def replace_with_math(para_xml: str, old: str, omml: str, *,
 
 
 #: A paragraph's ``w:jc`` as the ``m:jc`` an equation takes. "both" and
-#: "distribute" justify LINES of text; one equation has no line to
-#: stretch, so it sits where justified text starts.
-_MATH_JC = {"left": "left", "start": "left", "both": "left",
-            "distribute": "left", "right": "right", "end": "right",
-            "center": "center"}
+#: "distribute" are absent on purpose: they justify LINES of text and say
+#: nothing about where one equation sits, and a body paragraph states
+#: "both" directly in these papers — read as "left", a paragraph replaced
+#: whole became a left display where the house display is centred, with
+#: no gate reading an `m:jc` (review, 2026-12-15). Unmapped, such a
+#: paragraph is left to `m:defJc`, as one stating no alignment is.
+_MATH_JC = {"left": "left", "start": "left", "right": "right",
+            "end": "right", "center": "center"}
 
 
 def _displayed_at_own_jc(para_xml: str) -> str:
@@ -2283,8 +2346,10 @@ def _displayed_at_own_jc(para_xml: str) -> str:
     A paragraph that states no ``w:jc`` is left alone: its alignment
     comes from a style this function cannot see, and a whole body
     paragraph turned into an equation is the house display case, which
-    ``m:defJc`` already centres. The ``w:jc`` inside a tracked formatting
-    change is the OLD alignment and is not read.
+    ``m:defJc`` already centres. So is one that states ``both`` or
+    ``distribute`` — justified body text, the same case (`_MATH_JC`).
+    The ``w:jc`` inside a tracked formatting change is the OLD alignment
+    and is not read.
 
     The wrap is :func:`equations.display`'s, written here because
     `equations` sits above this module: the runs outside the maths (none
@@ -2372,10 +2437,17 @@ def _split_run(para_xml: str, run: re.Match[str], offset: int, content: str,
                at: int) -> str:
     """Rebuild ONE run as two, with `content` between the halves.
 
-    Rebuilt through `set_run_text` rather than spliced: locating the
-    reopening tag by hand with ``rfind("<w:r")`` matches ``<w:rPr`` too,
-    and that spliced a paragraph mid-properties and destroyed an
-    equation label two screens away.
+    Rebuilt rather than spliced: locating the reopening tag by hand with
+    ``rfind("<w:r")`` matches ``<w:rPr`` too, and that spliced a
+    paragraph mid-properties and destroyed an equation label two screens
+    away.
+
+    Cut by :func:`_xml.split_run`, not rebuilt twice by `set_run_text`:
+    that kept the WHOLE run's structure in each half, so a heading run
+    "1." + ``w:tab`` + "Introduction" split inside printed its tab twice,
+    once in each half and neither where it stood (review, 2026-12-15).
+    A tab, a break, a no-break hyphen are content, and ride to the side
+    of the cut they stood on.
     """
     if not allow_hyperlink and _HYPERLINK_RUN in run.group(0):
         raise AnchorError(
@@ -2390,11 +2462,9 @@ def _split_run(para_xml: str, run: re.Match[str], offset: int, content: str,
                 f"insert_in_para: offset {at} splits a run that is inside "
                 f"{what}. Insert on one side of it, or pass the matching "
                 f"allow_ flag.")
-    body = visible_text(run.group(0))
-    return (para_xml[:run.start()]
-            + set_run_text(run.group(0), body[:offset]) + content
-            + set_run_text(run.group(0), body[offset:])
-            + para_xml[run.end():])
+    left, right = split_run(run.group(0), offset)
+    return para_xml[:run.start()] + left + content + right \
+        + para_xml[run.end():]
 
 
 def _between_runs(runs: list[re.Match[str]], spans: list[tuple[int, int]],

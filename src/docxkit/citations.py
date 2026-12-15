@@ -57,6 +57,7 @@ from ._cite_grammar import REF_STOPS as REF_STOPS
 from ._cite_grammar import YEAR_PATTERN as YEAR_PATTERN
 from ._cite_grammar import Citation as Citation
 from ._cite_grammar import Reference as Reference
+from ._cite_grammar import _author_list as _author_list
 from ._cite_grammar import anchor_names as anchor_names
 from ._cite_grammar import bookmark as bookmark
 from ._cite_grammar import citation_shape as citation_shape

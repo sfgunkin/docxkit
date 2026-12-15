@@ -286,6 +286,29 @@ def test_the_END_of_a_long_paragraph_that_ENDS_on_an_equation():
     assert out.index("</m:oMath>") < out.index("holds")
 
 
+_NUMBERED = ('<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>1.</w:t><w:tab/>'
+             '<w:t>Introduction</w:t><w:br/><w:t>and scope</w:t></w:r></w:p>')
+
+
+@pytest.mark.parametrize("at", [1, 3, 5, 15])
+def test_a_split_run_prints_its_TAB_and_BREAK_once_where_they_stood(at):
+    """Review, 2026-12-15: a heading run "1." + tab + "Introduction"
+    split inside was rebuilt as two copies of the whole run with the
+    text cut between them, so the tab printed in BOTH halves — "1." tab
+    "X" "Introduction" tab. A printing child is content, not structure,
+    and belongs to the side of the cut it stood on (`_xml.split_run`)."""
+    from docxkit._xml import printed_text
+
+    before = printed_text(_NUMBERED)
+
+    out = insert_in_para(_NUMBERED, at, "X")
+
+    shown = printed_text(out)
+    assert shown.replace("X", "", 1) == before, shown
+    assert out.count("<w:tab/>") == 1 and out.count("<w:br/>") == 1
+    assert out.count("<w:b/>") == 3, "every half keeps the run's look"
+
+
 def test_a_run_BOUNDARY_in_a_long_paragraph_is_still_a_boundary():
     """The same identity trap, on the other comparison: the run whose
     span starts exactly at the offset is found with `s == at`."""

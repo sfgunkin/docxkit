@@ -16,6 +16,7 @@ import unicodedata
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from typing import NamedTuple
 
 from ._xml import (
     RUN_OPEN_RE,
@@ -265,33 +266,125 @@ class Reference:
         return key_for(self.surname, self.year)
 
 
-#: A co-author as these entries write one — initials, then the surname:
-#: "Ajwad, M. I., and J. Berger Gonzalez. 2018." — kept only when the
-#: surname is two capitalised words or more; one word the grammar reads
-#: on its own. The name class has no period, so the stop after the name
-#: is not taken into it.
+#: A surname of two capitalised words or more — the only kind of
+#: co-author :func:`known_surnames` hands the scanner; one word the
+#: grammar reads on its own. The name class has no period.
 _PLAIN_NAME = rf"[A-ZÀ-ÿĀ-ſ{_CYRILLIC_UPPER}][\w'’\-]*"
-_CO_AUTHOR_RE = re.compile(
-    rf"(?:,|&|\band\b)\s*(?:[A-Z]\.(?:\s*-?[A-Z]\.)*\s+)+"
-    rf"({_PLAIN_NAME}(?:\s+{_PLAIN_NAME})+)(?=\s*(?:[,.(&]|\band\b|$))")
+_MULTI_WORD_NAME_RE = re.compile(rf"{_PLAIN_NAME}(?:\s+{_PLAIN_NAME})+")
+#: The separators of an entry's author field: a comma, "&", or the word
+#: "and" — or "и", a Russian entry's.
+_AUTHOR_SEP_RE = re.compile(r",|&|\band\b|\bи\b")
+#: "et al." closing an author field, with whatever separates it.
+_ET_AL_TAIL_RE = re.compile(r"[\s,]*\bet\.?\s+al\b\.?$")
+#: Given names past this many words are a TITLE, not a name: the field
+#: before the year of "Rodrik, Dani. The globalization paradox: ...
+#: 2011" is the title, and read as names it filed the entry by "dani the
+#: globalization paradox democracy" — 20 corpus findings, 2026-12-11.
+_MAX_GIVEN_WORDS = 3
+
+
+def _is_initials(text: str) -> bool:
+    """True for initials as these lists write them — "A.", "J.-P.",
+    "M.I.", or a bare "J" when the year's terminator took the period.
+    A field made only of these is a name's given half, never a surname.
+    Read by `str.isupper`, so "É." and a Cyrillic "А." are initials as
+    "A." is: an ASCII class made "É. Berger Gonzalez" a co-author no
+    reader saw (review, 2026-12-15)."""
+    letters = [t for t in re.split(r"[\s.\-‐]+", text.strip()) if t]
+    return bool(letters) and all(len(t) == 1 and t.isupper() for t in letters)
+
+
+class _AuthorList(NamedTuple):
+    """An entry's author field, read as names: what an entry files by."""
+
+    #: the first author's given names, as written ("M. I.")
+    given: str
+    #: each co-author's SURNAME, as written ("Berger Gonzalez")
+    co: tuple[str, ...]
+    #: the field closes on "et al.", which names no one
+    et_al: bool
+
+
+def _author_list(text: str) -> _AuthorList | None:
+    """An entry's first-author given names and co-authors' surnames.
+
+    THE co-author reader. There were two, with two rules: the scanner's
+    (`known_surnames`) knew ASCII initials and the initials-first shape
+    only, and `refstyle`'s sort read an inverted two-word surname by its
+    last word — so "Ajwad, M. I., & Berger Gonzalez, J. (2018)" told the
+    scanner nothing and "Ajwad and Berger Gonzalez (2018)" was read as
+    a citation of "Gonzalez (2018)", reported missing (review,
+    2026-12-15). One reader, both consumers.
+
+    The author field is everything before the year that dates the entry
+    (:data:`_REF_YEAR_RE`, as :func:`parse_reference` reads it). Its
+    first segment is the lead surname and its second the lead's given
+    names. Every later segment is a co-author in one of the shapes these
+    lists use:
+
+    * initials first ("J. Berger Gonzalez", house style): the surname is
+      what follows the initials;
+    * inverted ("Berger Gonzalez, J.", APA, after "," "&" or "and"): the
+      segment before an initials-only segment is the surname whole;
+    * inverted with no comma ("Rees H."): the surname is what precedes
+      the initials;
+    * a full given name first ("Gani Aldashev", Chicago): its last word,
+      since nothing in the text says where the given names stop.
+
+    A closing "et al." is no name: `et_al` says it was there.
+
+    None when the field is not a list of names — no year to end it, or
+    given names past :data:`_MAX_GIVEN_WORDS` words, which is a title.
+    """
+    year = _REF_YEAR_RE.search(text)
+    if year is None:
+        return None
+    field = text[:year.start()].strip().rstrip(" .,")
+    et_al = (tail := _ET_AL_TAIL_RE.search(field)) is not None
+    if tail is not None:
+        field = field[:tail.start()]
+    parts = [p.strip() for p in _AUTHOR_SEP_RE.split(field)]
+    parts = [p for p in parts if p]
+    given = parts[1] if len(parts) > 1 else ""
+    if len(given.split()) > _MAX_GIVEN_WORDS:
+        return None
+    rest = parts[2:]
+    co: list[str] = []
+    for i, part in enumerate(rest):
+        if _is_initials(part):
+            continue
+        words = part.split("(")[0].split() or part.split()
+        lo, hi = 0, len(words)
+        while lo < hi - 1 and _is_initials(words[lo]):
+            lo += 1
+        while hi - 1 > lo and _is_initials(words[hi - 1]):
+            hi -= 1
+        if lo or hi < len(words):
+            co.append(" ".join(words[lo:hi]))
+        elif i + 1 < len(rest) and _is_initials(rest[i + 1]):
+            co.append(" ".join(words))
+        else:
+            co.append(words[-1])
+    return _AuthorList(given=given, co=tuple(co), et_al=et_al)
 
 
 def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
     """Every surname the reference list spells, for :func:`find_citations`.
 
     Each entry's lead surname, and each CO-author's surname of two
-    capitalised words. The second half is what the scanner cannot infer:
-    it refuses free capitalised adjacency, so "Ajwad and Berger Gonzalez
-    (2018)" read as a citation of "Gonzalez (2018)" — refstyle reported
-    a missing and an uncited reference for one correct citation, and
-    `link` left the mention plain (LFP_Inflows_ECA, KGZ note,
-    2026-12-02)."""
+    capitalised words, as :func:`_author_list` reads them. The second
+    half is what the scanner cannot infer: it refuses free capitalised
+    adjacency, so "Ajwad and Berger Gonzalez (2018)" read as a citation
+    of "Gonzalez (2018)" — refstyle reported a missing and an uncited
+    reference for one correct citation, and `link` left the mention
+    plain (LFP_Inflows_ECA, KGZ note, 2026-12-02)."""
     lead: set[str] = set()
     co: set[str] = set()
     for ref in entries:
         lead.add(ref.surname)
-        head = reference_head(ref.text) or ""
-        co.update(m.group(1) for m in _CO_AUTHOR_RE.finditer(head))
+        names = _author_list(ref.text)
+        if names is not None:
+            co.update(n for n in names.co if _MULTI_WORD_NAME_RE.fullmatch(n))
     return tuple(sorted(n for n in lead | co if n))
 
 

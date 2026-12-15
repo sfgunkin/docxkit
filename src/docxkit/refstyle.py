@@ -40,6 +40,7 @@ from ._xml import (
     FOOTNOTES,
     PARA_RE,
     Parts,
+    element_spans,
     internal_links,
     live_properties,
     matching_close,
@@ -57,6 +58,7 @@ from .citations import (
     YEAR_PATTERN,
     Citation,
     Reference,
+    _author_list,
     _entry_keys,
     find_citations,
     key_for,
@@ -1072,7 +1074,8 @@ def _list_key(surname: str, text: str) -> _ListKey:
     Same-author entries then run oldest first on their own, since the
     year is the next thing that differs. Both orderings survive the
     co-author term: a single author has no co-authors, and an empty
-    tuple sorts before any other.
+    tuple sorts before any other. "et al." sorts after every co-author
+    list that names its authors.
     """
     flat = unicodedata.normalize("NFKD", text.strip())
     whole = "".join(c for c in flat
@@ -1081,68 +1084,47 @@ def _list_key(surname: str, text: str) -> _ListKey:
     return _fold(surname), given, co, whole
 
 
-#: Where an entry's author field ends: its year, stopped by punctuation
-#: or closed by a bracket and a space ("(2016) Title"), as the
-#: reference grammar dates an entry.
-_AUTHORS_END_RE = re.compile(
-    rf"\(?\b({YEAR_PATTERN})\b(?:\)?\s*[.,]|\)\s)")
+#: Where "et al." files among co-authors: after every name, being none.
+#: The last code point, above any character `_fold` can leave in a name.
+_ET_AL = "\U0010ffff"
 
 
-def _is_initials(text: str) -> bool:
-    """True for initials as these lists write them — "A.", "J.-P.", or a
-    bare "J" when the year's terminator took the period. A field made
-    only of these is a name's given half, never a surname. Read by
-    `str.isupper`, so a Cyrillic initial counts as a Latin one does."""
-    letters = [t.rstrip(".") for t in re.split(r"[\s-]+", text.strip()) if t]
-    return bool(letters) and all(len(t) == 1 and t.isupper() for t in letters)
-#: The separators of an author field: a comma, "&", or the word "and".
-_AUTHOR_SEP_RE = re.compile(r",|&|\band\b")
+def _folded(text: str) -> str:
+    """`_fold`, with its runs of whitespace closed up to one space."""
+    return " ".join(_fold(text).split())
 
 
 def _co_authors(text: str) -> tuple[str, tuple[str, ...]]:
     """An entry's first-author given names and its co-authors' surnames,
-    both folded.
+    both folded, as :func:`citations._author_list` reads them.
 
-    The author field is everything before the year. Its first segment
-    is the lead surname (already known) and its second the lead's given
-    names. Every later segment is a co-author in one of the two shapes
-    these lists use: initials first ("A. Danzer", house style), where
-    the surname is what follows the initials; or inverted ("Ellison,
-    M.", APA), where the surname is a segment of its own and the
-    initials after it are skipped, or follow it without a comma ("Rees
-    H."). A full given name written first ("Gani Aldashev") files by its
-    last word.
+    That reader is the citation scanner's too (`known_surnames`). Until
+    2026-12-15 this module had a reader of its own, with its own rules,
+    and the two read one entry's names two ways: an inverted two-word
+    co-author ("& Berger Gonzalez, J.") filed here by "gonzalez" and
+    reached the scanner not at all.
 
-    Nothing, when the field is not a list of names: an entry with its
-    year at the END ("Rodrik, Dani. The globalization paradox: ... 2011")
-    puts the title before the year, and its "given names" ran to
-    "dani the globalization paradox democracy" and filed it — 20
-    findings over the corpus (2026-12-11). Given names past three words
-    are that case; the whole text then decides, as it did before.
+    **"et al." files LAST.** It stands for the authors the entry does
+    not name, and read as a name it filed "Smith, A., et al." as the
+    co-author "al" — between Abbott and Jones — and "Smith, A. et al."
+    with the given names "a et al". It is a co-author term of its own,
+    :data:`_ET_AL`, after every surname.
+
+    **A field that is not a list of names files by its text.** No year
+    to end it ("(n.d.)", "(forthcoming)"), or given names that run on
+    into a title ("Rodrik, Dani. The globalization paradox: ... 2011",
+    20 corpus findings on 2026-12-11): the text after the first comma
+    is its given names and it has no co-author term. It used to get
+    the given names "", which sort before every name — so the book
+    filed AHEAD of "Rodrik, D. (2008)", where the whole text had put it
+    after, and the audit called the right order wrong (review,
+    2026-12-15).
     """
-    year = _AUTHORS_END_RE.search(text)
-    if year is None:
-        return "", ()
-    field = text[:year.start()].strip().rstrip(" .,")
-    parts = [p.strip() for p in _AUTHOR_SEP_RE.split(field)]
-    parts = [p for p in parts if p]
-    given = _fold(parts[1]) if len(parts) > 1 else ""
-    if len(given.split()) > 3:
-        return "", ()
-    co: list[str] = []
-    for part in parts[2:]:
-        if _is_initials(part):
-            continue
-        words = part.split()
-        lo, hi = 0, len(words)
-        while lo < hi - 1 and _is_initials(words[lo]):
-            lo += 1
-        while hi - 1 > lo and _is_initials(words[hi - 1]):
-            hi -= 1
-        name = (" ".join(words[lo:hi]) if lo or hi < len(words) else
-                words[-1] if len(words) > 1 else part)
-        co.append(_fold(name))
-    return given, tuple(co)
+    names = _author_list(text)
+    if names is None:
+        return _folded(text.partition(",")[2]), ()
+    co = tuple(_folded(n) for n in names.co)
+    return _folded(names.given), co + ((_ET_AL,) if names.et_al else ())
 
 
 def _order_findings(entries: list[Reference]) -> list[Issue]:
@@ -1405,18 +1387,6 @@ _TBL_OPEN_RE = re.compile(r"<w:tbl\b[^>]*(?<!/)>")
 _TR_OPEN_RE = re.compile(r"<w:tr\b[^>]*(?<!/)>")
 
 
-def _table_spans(doc: str) -> list[tuple[int, int]]:
-    """The span of every table, a nested one inside its parent's."""
-    spans: list[tuple[int, int]] = []
-    for tbl in _TBL_OPEN_RE.finditer(doc):
-        try:
-            end = matching_close(doc, tbl.end(), "tbl")
-        except ValueError:          # a table that never closes: to the end
-            end = len(doc)
-        spans.append((tbl.start(), end))
-    return spans
-
-
 def _row_label(authors: str, surnames: frozenset[str],
                common: frozenset[str]) -> bool:
     """A table cell's "Cutoff 2015": a word and a year, not a citation.
@@ -1431,11 +1401,52 @@ def _row_label(authors: str, surnames: frozenset[str],
     The last three stay readable as citations: no lowercase twin, or an
     acronym ("WHO" is an organisation, "who" a pronoun), so a study
     table's "Kowalski 2021" is still cross-checked.
+
+    **This is a first reading, and `audit` keeps the cell.** A surname is
+    a lowercase word too — Card, Case, Young, Rose — and a cell this
+    reads as a label is a MISSING reference never reported (review,
+    2026-12-15). So the cell is held until the whole paper is read, and
+    counted as a citation after all when the paper says the word is a
+    name: it cites the word as an author somewhere else ("Card (2001)",
+    before the table or after it), or the same table holds a cell that
+    IS a citation of a listed entry, which makes it a table of studies.
+    Neither says "Cutoff" is a name in Month_of_birth's results table.
     """
     word = authors.strip()
     return (" " not in word and not word.isupper()
             and _fold(word) not in surnames
             and word.lower() in common)
+
+
+#: A cell `_row_label` read as a label, held until the paper is read:
+#: the citation it would be, its text, where, and its table's index.
+_HeldCell = tuple[Citation, str, str, int]
+
+
+def _tables(doc: str) -> list[tuple[int, int]]:
+    """The OUTERMOST tables' spans: a nested table's cells are its
+    parent's, for "is this paragraph in a table" and "which table
+    cites". None at all when a table never closes, which the shared
+    walk refuses: then every bare cell reads as a citation, which
+    reports too much and hides no missing reference."""
+    try:
+        return element_spans(doc, "tbl")
+    except ValueError:
+        return []
+
+
+def _table_at(tables: list[tuple[int, int]], at: int) -> int | None:
+    """The index of the table holding offset `at`, or None."""
+    return next((k for k, (a, b) in enumerate(tables) if a <= at < b), None)
+
+
+def _names_after_all(held: list[_HeldCell], citing_tables: set[int],
+                     named: set[str]) -> list[_HeldCell]:
+    """The held cells the whole paper says are citations: their word is
+    a lead the paper cites elsewhere, or their table cites a listed
+    entry in a cell of its own. See :func:`_row_label`."""
+    return [cell for cell in held
+            if cell[3] in citing_tables or _fold(cell[0].surname) in named]
 
 
 def _header_rows(doc: str) -> list[tuple[int, int]]:
@@ -1792,9 +1803,24 @@ def audit(parts: Parts, style: Style = HOUSE, *,
     folded = frozenset(_fold(s) for s in surnames)
     common = frozenset(w for t in texts for w in re.findall(r"[\w-]+", t)
                        if w.islower())
+    # ...and what overrules it, once the whole paper is read: the leads
+    # the paper cites anywhere, and the tables with a cell citing a
+    # listed entry. The cells it read as labels wait for both.
+    named: set[str] = set()
+    citing_tables: set[int] = set()
+    held: list[_HeldCell] = []
+
+    def cite(found: Citation, text: str, where: str) -> str | None:
+        """Count one citation; its resolved lead, folded, or None."""
+        c = _resolve_lead(found, known=listed, ignore=ignored)
+        if c.surname.casefold() in ignored:
+            return None
+        key = key_for(filed_as.get(c.surname, c.surname), c.year)
+        cited.setdefault(key, (where, text[c.start:c.end]))
+        return _fold(c.surname)
 
     def prose(text: str, where: str, xml: str, *,
-              in_header: bool = False, in_table: bool = False) -> None:
+              in_header: bool = False, table: int | None = None) -> None:
         cites = _trust_the_links(
             text, find_citations(text, surnames),
             _credit_links(xml, entry_anchors, where, linked))
@@ -1806,29 +1832,36 @@ def audit(parts: Parts, style: Style = HOUSE, *,
         # where `Base 1990` is a label and a reference is not cited
         # from one (backlog S4, HCW: two headers per paper, cleared
         # by a per-paper ignore list that then hides real misses).
-        # And in a body row, a row LABEL: see `_row_label`.
+        # And in a body row, a row LABEL — held, see `_row_label`.
+        bare = None
         if not cites and not in_header and (
-                m := _BARE_CITE_RE.fullmatch(text.strip())) and not (
-                in_table and _row_label(m.group(1), folded, common)):
-            cites = [Citation(authors=m.group(1), year=m.group(2),
-                              start=0, end=len(text), narrative=False)]
+                m := _BARE_CITE_RE.fullmatch(text.strip())):
+            bare = Citation(authors=m.group(1), year=m.group(2),
+                            start=0, end=len(text), narrative=False)
+            if table is not None and _row_label(m.group(1), folded, common):
+                held.append((bare, text, where, table))
+                return
+            cites = [bare]
         for found in cites:
-            c = _resolve_lead(found, known=listed, ignore=ignored)
-            if c.surname.casefold() in ignored:
-                continue
-            key = key_for(filed_as.get(c.surname, c.surname), c.year)
-            cited.setdefault(key, (where, text[c.start:c.end]))
+            lead = cite(found, text, where)
+            if lead is not None:
+                named.add(lead)
+                if found is bare and table is not None and lead in folded:
+                    citing_tables.add(table)
 
-    tables = _table_spans(doc)
+    tables = _tables(doc)
     for i, text in enumerate(texts):
         if head_idx is not None and head_idx <= i <= last_entry:
             continue              # the reference section is not prose
         at = matches[i].start()
         prose(text, f"¶{i + 1}", matches[i].group(0),
               in_header=any(a <= at < b for a, b in header_rows),
-              in_table=any(a <= at < b for a, b in tables))
+              table=_table_at(tables, at))
     for xml, text, where in _note_paragraphs(parts):
         prose(text, where, xml)
+    for found, text, where, _table in _names_after_all(held, citing_tables,
+                                                       named):
+        cite(found, text, where)
     _credit_unread(linked, entry_keys, cited)
 
     istyles = _italic_styles(parts.get("word/styles.xml"))

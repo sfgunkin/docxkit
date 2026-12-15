@@ -1071,7 +1071,15 @@ def link(xml: str, *, labels: tuple[str, ...] = DEFAULT_LABELS,
         # exited 0, wrote a file and repaired nothing (Aging_Well R11,
         # 2026-08-24). The paper carried a script whose whole job was to
         # call `wrap_link_in_bookmark` by hand.
-        if have_cap and not have_txt and cap.name in reaches | fielded:
+        #
+        # A BODY link, not one from `other_parts`: the marker is rebuilt
+        # around a link in `xml`, and a footnote's link — `link_notes`
+        # writes one to every exhibit a note names — is not the body's
+        # surviving forward link. Read from every part, it sent an
+        # exhibit the body names in plain text here, where the wrap
+        # found nothing to wrap and the exhibit stayed unlinked, "half-
+        # linked, not repaired" (review, 2026-12-15).
+        if have_cap and not have_txt and cap.name in reaching(xml):
             xml, have_txt = _repair_marker(xml, cap, other_parts, report)
             if have_txt and cap.mention_name in reaches:
                 continue
@@ -1282,13 +1290,16 @@ def audit(xml: str, *,
     quirk twice before it was read as the bug it is. Captions are still
     sought in `xml` only — those live in the body.
 
-    ``note_only``: the caption is bookmarked, has no in-text marker, and
-    a link in one of the `also` parts reaches it — an exhibit cited only
-    from a footnote or endnote, linked there by :func:`link_notes`. It
-    has no ``<key>txt`` to come back to by construction, and counting it
-    as ``caption_only`` made that bucket mean "uncited OR cited from a
-    note", so a paper's gate had to exempt it wholesale and a note
-    mention that LOST its link went unseen (Month_of_birth R26).
+    ``note_only``: the caption is bookmarked, has no in-text marker, a
+    link in one of the `also` parts reaches it, and the BODY never names
+    it — an exhibit cited only from a footnote or endnote, linked there
+    by :func:`link_notes`. It has no ``<key>txt`` to come back to by
+    construction, and counting it as ``caption_only`` made that bucket
+    mean "uncited OR cited from a note", so a paper's gate had to exempt
+    it wholesale and a note mention that LOST its link went unseen
+    (Month_of_birth R26). An exhibit the body names is never one: its
+    missing marker is the body's, and it stays in ``caption_only``
+    whatever a note links (review, 2026-12-15).
     """
     others = [also] if isinstance(also, str) else list(also)
     every = [xml, *others]
@@ -1307,7 +1318,8 @@ def audit(xml: str, *,
     paras = [m.start() for m in PARA_RE.finditer(xml)]
     linked, caption_only, mention_only, misnamed = [], [], [], []
     misplaced, unlinked, unreached, note_only = [], [], [], []
-    for cap in find_captions(xml, labels=labels):
+    captions = find_captions(xml, labels=labels)
+    for cap in captions:
         has_cap = cap.name in names
         has_txt = cap.mention_name in names
         if has_cap and has_txt:
@@ -1320,7 +1332,8 @@ def audit(xml: str, *,
                 unreached.append(f"{cap.name}: " + " and ".join(gone))
             else:
                 linked.append(cap.name)
-        elif has_cap and cap.name in from_notes:
+        elif (has_cap and cap.name in from_notes
+              and _find_mention(xml, cap, captions) is None):
             note_only.append(cap.name)
         elif has_cap:
             caption_only.append(cap.name)

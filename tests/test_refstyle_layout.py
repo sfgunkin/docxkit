@@ -382,12 +382,79 @@ def test_an_entry_with_its_year_at_the_END_gets_no_co_author_term():
     """"Rodrik, Dani. The globalization paradox: ... 2011": the field
     before the year is the title, and it filed the entry by "dani the
     globalization paradox democracy" — 20 corpus findings, 2026-12-11.
-    The whole text decides instead, as before the co-author term."""
-    from docxkit.refstyle import _co_authors
+    No co-author is read out of a title; its given names are the text
+    after its first comma, which is what the whole text filed it by."""
+    from docxkit.refstyle import _co_authors, _fold
 
-    assert _co_authors("Rodrik, Dani. The globalization paradox: democracy "
-                       "and the future of the world economy. WW Norton & "
-                       "Company, 2011.") == ("", ())
+    text = ("Rodrik, Dani. The globalization paradox: democracy and the "
+            "future of the world economy. WW Norton & Company, 2011.")
+
+    given, co = _co_authors(text)
+
+    assert co == ()
+    assert given.split() == _fold(text.partition(",")[2]).split()
+
+
+_RODRIK = [
+    "Rodrik, D. (2008). One Economics, Many Recipes. Princeton: PUP.",
+    "Rodrik, D., and A. Subramanian. (2005). From Hindu Growth. IMF.",
+    "Rodrik, Dani. The Globalization Paradox: Democracy and the Future of "
+    "the World Economy. New York: Norton, 2011.",
+]
+
+
+def test_an_entry_whose_author_field_does_not_parse_files_by_its_TEXT():
+    """Review, 2026-12-15: an entry whose author field does not read as
+    names got the given names "", which sort before every name — so
+    Rodrik's year-at-the-end book filed AHEAD of "Rodrik, D. (2008)",
+    the audit called the right order wrong and `refile` would have
+    moved it. The docstring said "the whole text then decides, as it
+    did before"; it did not. It files where its text files."""
+    paras = [entry(t, pid=f"0000000{i}") for i, t in enumerate(_RODRIK, 1)]
+
+    assert not refile(make_parts(reflist(*paras))).moved
+    assert refile(make_parts(reflist(paras[2], paras[0], paras[1]))).moved
+
+
+def test_an_UNDATED_entry_files_after_the_same_author_s_dated_ones():
+    """"(n.d.)" and "(forthcoming)" give no year to end the author field
+    at, so the entry's given names are its text after the comma — after
+    the dated work's "a", as the whole text put it."""
+    from docxkit.refstyle import _list_key
+
+    dated = "Smith, A. (2010). Growth. Journal of Things 3(1): 1-9."
+    for undated in ("Smith, A. (n.d.). Decline. Journal of Things.",
+                    "Smith, A. (forthcoming). Decline. Journal of Things.",
+                    "Smith, A. (in press). Decline. Journal of Things."):
+        assert sorted([undated, dated],
+                      key=lambda t: _list_key("Smith", t)) == [dated, undated]
+
+
+_SMITHS = ["Smith, A. (2010). Solo. Journal.",
+           "Smith, A., and C. Abbott. (2012). With Abbott. Journal.",
+           "Smith, A., and B. Jones. (2008). With Jones. Journal.",
+           "Smith, A., Jones, B., and Brown, C. (2007). Jones, Brown. J."]
+
+
+@pytest.mark.parametrize("et_al", [
+    "Smith, A., et al. (2009). Et al. with a comma. Journal.",
+    "Smith, A. et al. (2009). Et al. without one. Journal.",
+])
+def test_ET_AL_closes_the_author_list_and_files_after_every_named_one(et_al):
+    """"et al." was read as a NAME: with a comma it filed as the
+    co-author "al", between Abbott and Jones; without one it joined the
+    first author's given names ("a et al"). It stands for the authors
+    the entry does not name, so it files after every list that names
+    them, and both spellings file alike."""
+    from docxkit.refstyle import _list_key
+
+    paras = [entry(t, pid=f"0000000{i}")
+             for i, t in enumerate([*_SMITHS, et_al], 1)]
+
+    assert not refile(make_parts(reflist(*paras))).moved
+    assert refile(make_parts(reflist(paras[0], paras[4], *paras[1:4]))).moved
+    assert _list_key("Smith", et_al)[:3] == _list_key(
+        "Smith", "Smith, A., et al. (2009). Et al. with a comma. Journal.")[:3]
 
 
 def test_the_first_author_is_one_PERSON_before_any_co_author():

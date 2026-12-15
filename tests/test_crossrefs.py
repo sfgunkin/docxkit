@@ -2780,20 +2780,35 @@ def test_a_GHOST_forward_link_is_no_link_and_the_mention_is_linked():
 
 
 def test_a_forward_link_it_cannot_WRAP_is_reported_not_called_repaired():
-    """The surviving forward link sits in a NOTE, and the marker is rebuilt
-    in the body `link` was handed, where `wrap_link_in_bookmark` finds no
-    link and raises. Saying so beats reporting a repair that did not
-    happen."""
+    """The surviving forward link is a REF field, which names its bookmark
+    unquoted, so `wrap_link_in_bookmark` finds no link to wrap and
+    raises. Saying so beats reporting a repair that did not happen."""
+    xml = doc(para(run("As ") + _ref_field("Figure2")
+                   + run(" shows, the gap widens.")), _FIGURE2_CAPTION)
+
+    _, report = crossrefs.link(xml, labels=("Figure",))
+
+    assert report.repaired == [], report.format()
+    assert "half-linked, not repaired" in report.notes.get("Figure2", ""), \
+        report.format()
+
+
+def test_a_link_in_a_NOTE_is_no_surviving_forward_link_of_the_body():
+    """Until 2026-12-15 the case above was a NOTE's link: read from every
+    part, it sent the exhibit to the half-linked repair, which then
+    failed in the body. A note's link is :func:`link_notes`'s; the body
+    never names Figure 2, and that is what the report says."""
     note = ('<w:footnotes><w:footnote w:id="1"><w:p>'
             '<w:hyperlink w:anchor="Figure2">' + run("Figure 2")
             + "</w:hyperlink></w:p></w:footnote></w:footnotes>")
     xml = doc(para(run("As shown below, the gap widens.")), _FIGURE2_CAPTION)
 
-    _, report = crossrefs.link(xml, labels=("Figure",), other_parts=[note])
+    out, report = crossrefs.link(xml, labels=("Figure",), other_parts=[note])
 
-    assert report.repaired == [], report.format()
-    assert "half-linked, not repaired" in report.notes.get("Figure2", ""), \
-        report.format()
+    assert (report.repaired, report.notes) == ([], {}), report.format()
+    assert report.no_mention == ["Figure2"]
+    assert out == xml
+    assert crossrefs.audit(out, also=note)["note_only"] == ["Figure2"]
 
 
 def test_a_GHOST_link_neither_REACHES_nor_MENTIONS_an_exhibit():
@@ -3540,6 +3555,51 @@ def test_audit_files_an_exhibit_cited_only_from_a_note_as_NOTE_ONLY():
     assert found["caption_only"] == ["TableA4"]
     assert plain["note_only"] == []
     assert plain["caption_only"] == ["TableA3", "TableA4"]
+
+
+def _named_in_body_and_note() -> tuple[str, str]:
+    """Tables A3 and A4, each named in the BODY in plain text, and A3
+    again in a footnote that `link_notes` has linked."""
+    body = doc(para(run("Table A3 and Table A4 give the estimates.")),
+               para(run("Table A3. Estimates by cohort")),
+               para(run("Table A4. Estimates by region")))
+    return crossrefs.link_notes(
+        body, _notes(para(run("Table A3 reports these."))))[:2]
+
+
+def test_an_exhibit_the_BODY_names_is_not_NOTE_ONLY_for_a_linked_note():
+    """Review, 2026-12-15: `note_only` asked only whether a note links to
+    the caption, so an exhibit the body names — its first mention plain,
+    the state before `link` runs — was filed as one only a note cites,
+    the bucket a paper's gate exempts. Its missing marker is the body's
+    to fix, and `caption_only` is where a gate sees it: the note's link
+    changes nothing about how the audit files it."""
+    body, notes = _named_in_body_and_note()
+
+    found = crossrefs.audit(body, also=notes)
+    unlinked_note = crossrefs.audit(
+        body, also=_notes(para(run("Table A3 reports these."))))
+
+    assert found["note_only"] == []
+    assert found["caption_only"] == ["TableA3"]
+    assert found == unlinked_note
+
+
+def test_link_gives_the_BODY_mention_its_marker_whatever_a_note_links():
+    """`link`'s half-linked repair read "a link reaches the caption" from
+    every part, the notes too, so the footnote's link was taken for the
+    body's surviving forward link: the repair could not wrap it there,
+    noted "half-linked, not repaired" and left A3 unlinked. Only a BODY
+    link is a surviving forward link; A3 links as A4 does."""
+    body, notes = _named_in_body_and_note()
+
+    out, report = crossrefs.link(body, other_parts=[notes])
+
+    assert report.notes == {}
+    assert report.repaired == []
+    assert sorted(report.linked) == ["TableA3", "TableA4"]
+    assert crossrefs.audit(out, also=notes)["linked"] == ["TableA3",
+                                                          "TableA4"]
 
 
 # --- the caption bookmark's TWO places (backlog S4, 2026-11-20) ------

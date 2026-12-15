@@ -14,6 +14,7 @@ import re
 import pytest
 
 from docxkit import equations
+from docxkit._xml import visible_text
 from docxkit.edit import replace_with_math
 from docxkit.errors import AnchorError
 
@@ -75,6 +76,22 @@ def test_the_edit_wrap_IS_equations_display(beside):
     assert out == equations.display(inline, jc="right")
 
 
+@pytest.mark.parametrize("w_jc", ["both", "distribute"])
+def test_a_JUSTIFIED_paragraph_made_maths_only_is_left_to_defJc(w_jc):
+    """Review, 2026-12-15: body text in these papers states `w:jc="both"`
+    on the paragraph itself, and a paragraph replaced whole became a
+    display set at `m:jc="left"` — the house display is centred, and no
+    gate reads an `m:jc`. Justification stretches LINES of text; it says
+    nothing about where one equation sits, so it is left to `m:defJc`,
+    as a paragraph stating no alignment is."""
+    para = f"<w:p>{_jc(w_jc)}{r('p', ITALIC)}</w:p>"
+
+    out = replace_with_math(para, "p", EQ)
+
+    assert out == f"<w:p>{_jc(w_jc)}{EQ}</w:p>"
+    assert "<m:jc" not in out
+
+
 def test_a_paragraph_stating_NO_alignment_is_left_to_its_style():
     """Its alignment comes from a style this cannot see — and a body
     paragraph turned into an equation is the house display case, which
@@ -124,6 +141,39 @@ def test_occurrence_picks_the_symbol_inside_a_context_holding_it_twice():
 
     assert out.count("<m:oMath>") == 1
     assert out.endswith(EQ + r(" is a pupil") + "</w:p>")
+
+
+_THRICE = p(r("set tau here, "), r("tau", ITALIC), r(" there and tau last."))
+
+
+def test_the_ADVICE_of_the_refusal_can_be_followed_without_within():
+    """Review, 2026-12-15: with no `within`, a symbol found three times
+    is refused by `replace_in_para`, which says "pass occurrence= to say
+    which" — and `occurrence` was then counted inside `old` itself, where
+    the symbol is once, so following the advice was refused too. With no
+    `within` the paragraph is the context, and the index is the one the
+    refusal meant."""
+    with pytest.raises(AnchorError, match="occurs 3 times; pass occurrence="):
+        replace_with_math(_THRICE, "tau", EQ)
+
+    for k, said in enumerate(["set x here, tau there and tau last.",
+                              "set tau here, x there and tau last.",
+                              "set tau here, tau there and x last."]):
+        out = replace_with_math(_THRICE, "tau", EQ, occurrence=k)
+        assert visible_text(out) == said, k
+        assert out.count("<m:oMath>") == 1
+
+
+def test_a_WITHIN_that_is_not_unique_is_refused_in_terms_of_within():
+    """`occurrence` counts inside `within`, so "pass occurrence=" is
+    advice the caller cannot take when it is `within` that repeats."""
+    para = p(r("the tau in x, the tau in y and the tau in z."))
+
+    with pytest.raises(AnchorError, match="within=") as refused:
+        replace_with_math(para, "tau", EQ, within="tau in", occurrence=0)
+
+    assert "occurs 3 times" in str(refused.value)
+    assert "pass occurrence=" not in str(refused.value)
 
 
 def test_the_equation_takes_the_SIZE_of_the_text_it_replaces():

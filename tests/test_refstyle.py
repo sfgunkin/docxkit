@@ -2527,6 +2527,84 @@ def test_a_ROW_LABEL_of_a_word_and_a_year_is_not_a_missing_citation():
                 if i.code == "missing-ref" and "Cutoff" in i.snippet]
 
 
+def _card_table(*study_rows: str) -> str:
+    """A table of studies in which "Card 1999" is one row, in a paper
+    whose prose writes "card" as a word, and whose list holds no Card."""
+    return ("<w:tbl>" + _cells("Study", "Effect")
+            + "".join(_cells(s, "0.3") for s in study_rows) + "</w:tbl>")
+
+
+def _missing(report) -> list[str]:
+    return [i.snippet for i in report.issues if i.code == "missing-ref"]
+
+
+def test_a_lowercase_twin_the_paper_also_CITES_is_no_row_label():
+    """Review, 2026-12-15: a surname the paper also writes as a word —
+    Card, Case, Young, Rose — was skipped as a row label, so a MISSING
+    reference in a table of studies was never reported. "Card (2001)"
+    in the prose says what the word is in this paper; that it comes
+    AFTER the table is why the decision waits for the whole paper."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each card was coded twice."))
+           + _card_table("Card 1999")
+           + para(run("Card (2001) finds the same."))
+           + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert "card_1999" in report.cited, report.cited
+    assert {"Card 1999", "Card (2001)"} <= set(_missing(report))
+
+
+def test_a_lowercase_twin_in_a_table_that_CITES_listed_works_is_no_label():
+    """The table says it too: a cell of it that IS a citation of a
+    listed entry — "Acemoglu 2020" — makes it a table of studies, and
+    its "Card 1999" one of them."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each card was coded twice."))
+           + _card_table("Acemoglu 2020", "Card 1999", "Angrist 2009")
+           + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert "card_1999" in report.cited, report.cited
+    assert _missing(report) == ["Maestas et al. (2023)", "Card 1999"]
+
+
+def test_a_table_that_never_CLOSES_is_read_not_raised_on():
+    """The tables' spans come from the shared `_xml.element_spans` since
+    2026-12-15, which raises on a table with no end tag; the walk it
+    replaced ran such a table to the end of the document. The audit
+    reports, it does not raise: with no table it can trust it reads
+    every bare cell as a citation — too much, never a miss hidden."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each cutoff moves the entry age."))
+           + "<w:tbl>" + _cells("Cohort", "Estimate")
+           + _cells("Cutoff 2015", "0.4") + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert "cutoff_2015" in report.cited, report.cited
+
+
+def test_ROW_LABELS_stay_labels_beside_a_table_that_cites():
+    """The other direction, per table: the Month_of_birth R49 rows are
+    still labels in a paper whose OTHER table cites listed works, and
+    whose prose cites people — neither says "Cutoff" is a name."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each cutoff moves the entry age."))
+           + _card_table("Acemoglu 2020", "Angrist 2009")
+           + "<w:tbl>" + _cells("Cohort", "Estimate")
+           + _cells("Cutoff 2015", "0.4") + _cells("Cutoff 2016", "0.5")
+           + _cells("Cutoff 2017", "0.6") + "</w:tbl>"
+           + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert not any("cutoff" in k for k in report.cited), report.cited
+    assert _missing(report) == ["Maestas et al. (2023)"]
+
+
 @pytest.mark.parametrize("cell", ["Kowalski 2021", "WHO 2023",
                                   "Nowak et al. 2019"])
 def test_a_body_cell_with_NO_lowercase_twin_is_still_a_citation(cell):

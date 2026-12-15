@@ -423,3 +423,82 @@ def test_known_surnames_takes_ONLY_multi_word_co_authors():
 
     assert known_surnames(refs) == ("Ajwad", "Berger Gonzalez", "Card",
                                     "Van Der Klaauw", "de São José")
+
+
+#: One entry of the KGZ note in each shape its co-author can take, the
+#: lead "Ajwad" and the co-author "Berger Gonzalez" in every one.
+_CO_AUTHOR_SHAPES = {
+    "house, initials first": "Ajwad, M. I., and J. Berger Gonzalez. 2018. ",
+    "APA, inverted, &": "Ajwad, M. I., & Berger Gonzalez, J. (2018). ",
+    "APA, inverted, and": "Ajwad, M. I., and Berger Gonzalez, J. (2018). ",
+    "house, accented initial": "Ajwad, M. I., and É. Berger Gonzalez. 2018. ",
+    "house, unspaced": "Ajwad, M.I., and J.P. Berger Gonzalez. 2018. ",
+}
+
+
+@pytest.mark.parametrize("head", list(_CO_AUTHOR_SHAPES.values()),
+                         ids=list(_CO_AUTHOR_SHAPES))
+def test_a_TWO_WORD_co_author_is_read_whole_in_EVERY_entry_shape(head):
+    """Review, 2026-12-15: two co-author readers with two rules. The
+    citation scanner's knew one shape — ASCII initials, then the name —
+    so an APA entry ("& Berger Gonzalez, J.") or an accented initial
+    ("É. Berger Gonzalez") gave it only "Ajwad", and the correct
+    "Ajwad and Berger Gonzalez (2018)" was read as "Gonzalez (2018)":
+    `missing-ref` and `uncited-ref` for one right citation, as on the
+    KGZ note before 13fb297."""
+    body = (para(run("Earnings fell (Ajwad and Berger Gonzalez 2018), and "
+                     "Ajwad and Berger Gonzalez (2018) explain why."))
+            + para(run("References"))
+            + para(run(head), irun("Jobs in the Kyrgyz Republic"),
+                   run(". Washington, DC: World Bank.")))
+
+    report = audit(make_parts(body), page_layout=None)
+
+    assert list(report.cited) == ["ajwad_2018"], report.cited
+    assert not {i.code for i in report.issues} & {"missing-ref",
+                                                   "uncited-ref"}, [
+        (i.code, i.snippet) for i in report.issues]
+
+
+def test_CYRILLIC_initials_are_initials_to_the_co_author_reader():
+    """The same entry in Cyrillic: "А. И." is a pair of initials and
+    "Б. Петров Водкин" a co-author whose surname is two words."""
+    body = (para(run("Как показали Иванов and Петров Водкин (2018), "
+                     "занятость растёт."))
+            + para(run("Литература"))
+            + para(run("Иванов, А. И., and Б. Петров Водкин. 2018. "),
+                   irun("Работа"), run(". Москва: Наука.")))
+
+    report = audit(make_parts(body), page_layout=None)
+
+    assert list(report.cited) == ["иванов_2018"], report.cited
+    assert not {i.code for i in report.issues} & {"missing-ref",
+                                                   "uncited-ref"}
+
+
+_ENTRIES_FOR_BOTH_READERS = [
+    *(head + "Jobs. Washington, DC." for head in _CO_AUTHOR_SHAPES.values()),
+    "Burgess, S., Propper, C., Rees H. and A. Shearer (2003). The class.",
+    "Card, D., A. Krueger, and J. Van Der Klaauw. 1999. Work.",
+    "Scott, A., Ellison, M., and D. Sinclair. (2021). Aging. Nature.",
+    "Smith, J., Gani Aldashev, and Mary Jane Brown. 2020. Prose. Journal.",
+    "Иванов, А. И., и Б. Петров Водкин. 2018. Работа. Москва.",
+]
+
+
+@pytest.mark.parametrize("text", _ENTRIES_FOR_BOTH_READERS)
+def test_the_scanner_and_the_sort_read_ONE_set_of_co_authors(text):
+    """The surnames `known_surnames` hands the scanner and the ones
+    `refstyle` files an entry by come from one reader, so a name the one
+    reads whole the other cannot read in part: every multi-word name the
+    scanner is told is a co-author the sort files by, and the reverse."""
+    from docxkit.citations import known_surnames, parse_reference
+    from docxkit.refstyle import _co_authors, _fold
+
+    ref = parse_reference(text, 3)
+    assert ref is not None
+    told = {_fold(n) for n in known_surnames([ref]) if n != ref.surname}
+
+    _given, filed = _co_authors(text)
+
+    assert told == {n for n in filed if " " in n}, (told, filed)
