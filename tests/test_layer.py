@@ -13,9 +13,11 @@ import re
 import pytest
 from conftest import make_parts, para, run
 
+from docxkit import layer as layer_module
 from docxkit import revisions
-from docxkit._xml import PARA_RE, visible_text
+from docxkit._xml import PARA_RE, printed_text, visible_text
 from docxkit.layer import Layer, LayerError
+from docxkit.lint import lint_parts
 
 ME, THEM = "Michael Lokshin", "Earlier Reviser"
 DATE = "2026-12-02T00:00:00Z"
@@ -379,6 +381,7 @@ def test_an_equation_edit_leaves_the_STRUCTURE_and_the_rest_alone():
     ("∂fk/∂cim", [("x", "y")], "∂fk/∂cim", "no maths run reads 'x'"),
     ("∂fk/∂cim", [("k", "j")], "∂fj/∂cij′", "not '∂fj/∂cij′'"),
     ("∂fk/∂cim", [("k", "k")], "∂fk/∂cim", "no change"),
+    ("∂fk/∂cim", [("k", "j"), ("k", "n")], "∂fj/∂cim", "named twice"),
 ])
 def test_an_equation_edit_that_does_not_read_as_said_is_REFUSED(
         before, subs, after, said):
@@ -854,3 +857,473 @@ def test_WORD_rejects_a_tracked_COLUMN_to_the_old_widths(tmp_path, at,
     assert seen["accept"] == (1, [str(w) for w in accepted], [accepted] * 3)
     by = seen["by"]
     assert isinstance(by, dict) and by.get(THEM) == 1 and by.get(ME)
+
+
+# ------------------------------------------- review of 2026-12-15 -------
+#
+# Eleven findings against master, each first reproduced on a synthetic
+# shape Word writes. Every wrong output below PASSED `check()`, which
+# reads the reject view's words; so each edit now also holds its accept
+# view's PRINTED text to what it promised.
+
+
+def _printed_accepted(parts: dict[str, bytes]) -> list[str]:
+    """The accept view, paragraph by paragraph, as it PRINTS: tabs,
+    breaks and no-break hyphens included (`printed_text`)."""
+    return [printed_text(m.group(0)) for m in PARA_RE.finditer(
+        revisions.accept(_body(parts)))]
+
+
+def _printed_rejected(parts: dict[str, bytes]) -> list[str]:
+    return [printed_text(m.group(0)) for m in PARA_RE.finditer(
+        revisions.reject(_body(parts)))]
+
+
+#: Word hoists a reference entry's head bookmark into the gap BEFORE its
+#: paragraph, and ends a range that wraps a whole paragraph right AFTER it.
+_HEAD = '<w:bookmarkStart w:id="7" w:name="BBC2018"/>'
+_WRAP_END = '<w:bookmarkEnd w:id="8"/>'
+
+
+def _hoisted() -> dict[str, bytes]:
+    return make_parts(
+        para(run("Agresti, A. (2017). Statistics."))
+        + _HEAD + para(run("BBC (2018). Ageing report."),
+                       '<w:bookmarkEnd w:id="7"/>')
+        + '<w:bookmarkStart w:id="8" w:name="_Ref1"/>'
+        + para(run("Cutler, D. (2006). Health.")) + _WRAP_END
+        + para(run("Deaton, A. (2013). Escape.")))
+
+
+@pytest.mark.parametrize("how", ["paragraphs", "block"])
+def test_new_entries_go_OUTSIDE_the_ranges_Word_put_in_the_gaps(how):
+    """BACKLOG S2 2026-09-24, fixed in `body.insert_before`/`after` and
+    not here: spliced at the anchor's own `<w:p>`, the new entry took
+    BBC2018's head bookmark, and every link to BBC arrived one early."""
+    layer = Layer(_hoisted(), ME, date=DATE)
+
+    def put(text: str, **where: str) -> None:
+        if how == "paragraphs":
+            layer.insert_paragraphs([text], **where)
+        else:
+            layer.insert_block(para(run(text)), **where)
+
+    put("Banerjee, A. (2011).", before="BBC (2018)")
+    put("Chetty, R. (2014).", after="Cutler, D.")
+    out = _body(layer.finish())
+
+    assert out.index("Banerjee") < out.index(_HEAD) < out.index("BBC (2018)")
+    assert out.index("Cutler") < out.index(_WRAP_END) < out.index("Chetty")
+    assert [t[:3] for t in _accepted_texts(layer.parts)] == [
+        "Agr", "Ban", "BBC", "Cut", "Che", "Dea"]
+
+
+def test_new_paragraphs_take_the_PROSE_look_and_not_a_link_label_s():
+    """The first run that shows text is a citation's label: copied, it
+    printed three new paragraphs blue, linking nowhere (`body.prose_props`
+    has said why since LI7, 2026-08-15)."""
+    prose = ('<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space='
+             '"preserve"> shows the effect is small.</w:t></w:r>')
+    parts = make_parts(
+        para('<w:hyperlink w:anchor="Card1999">'
+             + run("Card (1999)", style="Hyperlink") + "</w:hyperlink>",
+             prose) + para(run("Next.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_paragraphs(["One.", "Three.", "Five."],
+                            after="the effect is small")
+    out = _body(layer.finish())
+
+    new = [m.group(0) for m in PARA_RE.finditer(out)
+           if visible_text(m.group(0)) in ("One.", "Three.", "Five.")]
+    assert len(new) == 3
+    assert all("Hyperlink" not in p and '<w:sz w:val="20"/>' in p
+               for p in new)
+
+
+def test_a_new_COLUMN_s_cells_take_the_donor_s_PROSE_look():
+    label = ('<w:hyperlink w:anchor="n1">' + run("[1]", style="Hyperlink")
+             + "</w:hyperlink>")
+    parts = _with_table()
+    parts["word/document.xml"] = _body(parts).replace(
+        "<w:r><w:rPr><w:b/></w:rPr><w:t>Entrants</w:t></w:r>",
+        label + "<w:r><w:rPr><w:b/></w:rPr><w:t>Entrants</w:t></w:r>",
+    ).encode("utf-8")
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_column("Table 2", 2, ["Labor force", "9.1", "10.4"], 1680)
+    out = _body(layer.finish())
+
+    header = _CELLS_RE.findall(revisions.accept(out))[2]
+    assert visible_text(header) == "Labor force"
+    assert "<w:b/>" in header and "Hyperlink" not in header
+
+
+@pytest.mark.parametrize(("runs", "anchor", "new", "promised"), [
+    (["<w:r><w:t>1.</w:t><w:tab/><w:t>Introduction</w:t></w:r>"],
+     "1.", "1", "1.1\tIntroduction"),
+    (["<w:r><w:t>1.</w:t><w:tab/></w:r>", run("Introduction")],
+     "1.", "1", "1.1\tIntroduction"),
+    (["<w:r><w:t>Line one.</w:t><w:br/><w:t>Line two.</w:t></w:r>"],
+     "Line one.", " More.", "Line one. More.\nLine two."),
+], ids=["tab-in-the-run", "tab-ends-the-run", "break"])
+def test_an_insertion_goes_BEFORE_what_prints_after_its_anchor(
+        runs, anchor, new, promised):
+    """`split_run` gives the left half every child standing at the cut,
+    so the words went in AFTER the tab: "1.<TAB>1Introduction"."""
+    parts = make_parts(para(*runs))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_after(anchor, new)
+    out = layer.finish()
+
+    assert _printed_accepted(out) == [promised]
+    assert _printed_rejected(out) == _printed_rejected(parts)
+
+
+def test_words_after_an_EQUATION_go_before_the_tab_that_follows_it():
+    """No run holds the text before the point, the maths does: the words
+    go in front of the next run whole, its leading tab included."""
+    parts = make_parts(para(run("Assume ", preserve=True), A5C,
+                            "<w:r><w:tab/><w:t>holds.</w:t></w:r>"))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_after("∂fk/∂cim", ", for every k,")
+    done = revisions.accept(_body(layer.finish()))
+
+    assert (done.index("</m:oMath>") < done.index(", for every k,")
+            < done.index("<w:tab/>") < done.index("holds."))
+
+
+def test_new_paragraphs_after_ONLY_link_labels_take_no_look():
+    """No prose run to copy: no properties, which a reader sees through,
+    rather than a label's."""
+    parts = make_parts(
+        para('<w:hyperlink w:anchor="Card1999">'
+             + run("Card (1999)", style="Hyperlink") + "</w:hyperlink>")
+        + para(run("Next.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_paragraphs(["One.", "Three.", "Five."], after="Card (1999)")
+    out = _body(layer.finish())
+
+    assert out.count("Hyperlink") == 1, "the label's own"
+    assert _accepted_texts(layer.parts)[1:4] == ["One.", "Three.", "Five."]
+
+
+@pytest.mark.parametrize("runs", [
+    ["<w:r><w:t>1.</w:t><w:tab/><w:t>Introduction</w:t></w:r>"],
+    [run("1."), "<w:r><w:tab/><w:t>Introduction</w:t></w:r>"],
+], ids=["one-run", "tab-leads-the-next-run"])
+def test_words_added_IN_FRONT_of_a_rewrite_go_after_the_tab_before_it(runs):
+    """The other side of the same cut: new words that lead the rewritten
+    text belong to it, so a tab before it stays before them."""
+    parts = make_parts(para(*runs))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.rewrite("Introduction", "The Introduction")
+
+    assert _printed_accepted(layer.finish()) == ["1.\tThe Introduction"]
+
+
+def test_the_paragraph_s_TAB_STOPS_are_no_tabs_to_an_edit():
+    """A tab stop is spelled `<w:tab …/>` like the character. The edit
+    check reads the stops in both views alike, so edits at the very start,
+    inside and at the end of a paragraph with stops all go through, and
+    each view prints what it should."""
+    stops = "".join(f'<w:tab w:val="left" w:pos="{p}"/>'
+                    for p in (3000, 5000, 7000))
+    parts = make_parts(
+        f'<w:p w14:paraId="11111111"><w:pPr><w:tabs>{stops}</w:tabs></w:pPr>'
+        + run("Results\tthree, five and seven.") + "</w:p>")
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.rewrite("Results", "Main Results")
+    layer.insert_after("three,", " four,")
+    layer.replace("and seven.", "seven.", "seven in all.")
+    out = layer.finish()
+
+    assert _printed_accepted(out) == [
+        "Main Results\tthree, four, five and seven in all."]
+    assert _printed_rejected(out) == ["Results\tthree, five and seven."]
+
+
+@pytest.mark.parametrize(("glyph", "prints"), [
+    ("<w:noBreakHyphen/>", "‑"), ("<w:softHyphen/>", "­")])
+def test_a_replacement_keeps_the_HYPHEN_after_the_word_it_replaces(
+        glyph, prints):
+    """"low-income" with "low" replaced read "middleincome": the hyphen
+    stood at the cut, rode left, and was deleted with the word."""
+    parts = make_parts(para(f"<w:r><w:t>low</w:t>{glyph}"
+                            "<w:t>income households</w:t></w:r>"))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.replace("low", "low", "middle")
+    out = layer.finish()
+
+    assert _printed_accepted(out) == [f"middle{prints}income households"]
+    assert _printed_rejected(out) == [f"low{prints}income households"]
+
+
+def test_a_replacement_keeps_the_SYMBOL_after_the_number_it_replaces():
+    sym = '<w:sym w:font="Symbol" w:char="F0B0"/>'
+    parts = make_parts(para(
+        f"<w:r><w:t>rose to 5</w:t>{sym}<w:t>C in July</w:t></w:r>"))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.replace("rose to 5", "5", "6")
+    out = _body(layer.finish())
+
+    assert not re.search(r"<w:del\b(?:(?!</w:del>).)*<w:sym", out, re.DOTALL)
+    accepted = revisions.accept(out)
+    assert accepted.count(sym) == 1
+    assert accepted.index(">6<") < accepted.index(sym)
+
+
+def test_an_edit_that_would_not_READ_as_it_promised_is_refused(monkeypatch):
+    """`check()` compares the reject view's words, which a misplaced tab
+    leaves alone; so each edit holds its accept view's PRINTED text to
+    what it promised. Put the tab back on the wrong side: refused, and
+    nothing written."""
+    monkeypatch.setattr(layer_module, "_shed",
+                        lambda left, right, _start: (left, right))
+    parts = make_parts(para(
+        "<w:r><w:t>1.</w:t><w:tab/><w:t>Introduction</w:t></w:r>"))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="promised"):
+        layer.insert_after("1.", "1")
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+_NOTE = ('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>'
+         '<w:footnoteReference w:id="2"/></w:r>')
+
+
+def _edges() -> dict[str, bytes]:
+    return make_parts(
+        para(run("Wages rose."), _NOTE, run(" Prices fell.", preserve=True))
+        + para(run("As ", preserve=True),
+               '<w:hyperlink w:anchor="Card1999">' + run("Card (1999)")
+               + "</w:hyperlink>", run(" shows.", preserve=True)))
+
+
+@pytest.mark.parametrize(("anchor", "new"), [
+    ("Wages rose.", " Rents rose too."),        # a note mark starts there
+    ("As ", "in "),                             # a link STARTS there
+    ("Card (1999)", " et al."),                 # a link ends there
+], ids=["note", "link-left-edge", "link-right-edge"])
+def test_an_insertion_at_the_EDGE_of_a_note_mark_or_a_link_is_refused(
+        anchor, new):
+    """Only the run on the LEFT of the point was asked, so the words went
+    in before the note mark (the note then followed the NEW sentence) and
+    a link's left edge was taken while its right edge was refused."""
+    layer = Layer(_edges(), ME, date=DATE)
+
+    with pytest.raises(LayerError):
+        layer.insert_after(anchor, new)
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def _mark_deleted_by_them() -> dict[str, bytes]:
+    """THEIR pending deletion of the first paragraph's MARK: accepted, the
+    first two paragraphs are one."""
+    flag = f'<w:del w:id="5" w:author="{THEM}" w:date="{DATE}"/>'
+    return make_parts(
+        f"<w:p><w:pPr><w:rPr>{flag}</w:rPr></w:pPr>"
+        f"{run('First half,')}</w:p>"
+        + para(run(" second half.", preserve=True)) + para(run("Next.")))
+
+
+@pytest.mark.parametrize("where", [{"after": "First half,"},
+                                   {"before": "second half."}],
+                         ids=["after", "before"])
+@pytest.mark.parametrize("how", ["paragraphs", "block"])
+def test_nothing_goes_in_after_a_paragraph_MARK_another_author_deleted(
+        how, where):
+    """In between, THEIR deletion joins the first half to OUR paragraph
+    on accept; rejecting our round restores the input, so `check()` was
+    satisfied either way."""
+    layer = Layer(_mark_deleted_by_them(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match="paragraph mark"):
+        if how == "paragraphs":
+            layer.insert_paragraphs(["Mine."], **where)
+        else:
+            layer.insert_block(para(run("Mine.")), **where)
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def test_a_paragraph_still_goes_after_one_THIS_round_inserted():
+    layer = Layer(_doc(), ME, date=DATE)
+
+    layer.insert_paragraphs(["One."], after="Employment rose")
+    layer.insert_paragraphs(["Three.", "Five."], after="One.")
+
+    assert _accepted_texts(layer.finish())[:4] == [
+        "Employment rose by 3 percent in 2020.", "One.", "Three.", "Five."]
+
+
+def test_ids_continue_above_the_COMMENTS_part_too():
+    """A comment edited with Track Changes on holds a revision whose id
+    comes off the same counter; `lint` counts it, and refused the round
+    `finish()` had passed."""
+    parts = make_parts(para('<w:bookmarkStart w:id="3" w:name="x"/>',
+                            run("Wages rose by 3 percent."),
+                            '<w:bookmarkEnd w:id="3"/>'))
+    check = run("Check ", preserve=True)
+    parts["word/comments.xml"] = (
+        f'<w:comments xmlns:w="http://schemas.openxmlformats.org/'
+        f'wordprocessingml/2006/main"><w:comment w:id="7" w:author="{THEM}"'
+        f' w:date="{DATE}"><w:p>{check}<w:ins w:id="5" '
+        f'w:author="{THEM}" w:date="{DATE}">{run("this")}</w:ins></w:p>'
+        "</w:comment></w:comments>").encode()
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.replace("by 3 percent", "3", "5")
+    out = layer.finish()
+
+    assert lint_parts(out) == []
+    mine = re.findall(rf'w:id="(\d+)" w:author="{ME}"', _body(out))
+    assert len(mine) == 2 and min(int(i) for i in mine) > 7
+
+
+def test_a_block_with_two_tables_TOUCHING_inside_it_is_refused():
+    """Word joins adjacent tables; the block's own edges were checked and
+    its inside was not."""
+    tbl = _table([["a", "b"]], [4680, 4680])
+    layer = Layer(_with_table(), ME, date=DATE)
+
+    with pytest.raises(LayerError, match="table straight after a table"):
+        layer.insert_block(tbl + tbl + para(run("Source: x.")),
+                           after="Population. The single")
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def _drawing(docpr: int) -> str:
+    return ('<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.'
+            'openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+            f'<wp:extent cx="100" cy="100"/><wp:docPr id="{docpr}" '
+            f'name="Picture {docpr}"/></wp:inline></w:drawing></w:r>')
+
+
+def test_a_COPIED_drawing_gets_an_id_no_other_drawing_has():
+    """`wp:docPr` ids are unique across the package, a header's included;
+    Word "repairs" a clash by dropping one of the two pictures."""
+    parts = make_parts(para(run("Figure 1. Entrants")) + para(_drawing(3))
+                       + para(_drawing(5)) + para(run("Source: x.")))
+    parts["word/header1.xml"] = (
+        '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml'
+        f'/2006/main">{para(_drawing(7))}</w:hdr>').encode()
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.insert_block(para(run("Figure 1 (copy).")) + para(_drawing(3))
+                       + para(_drawing(5)), after="Source: x.")
+    out = layer.finish()
+
+    ids = [int(i) for name in ("word/document.xml", "word/header1.xml")
+           for i in re.findall(r'<wp:docPr\b[^>]*\bid="(\d+)"',
+                               out[name].decode("utf-8"))]
+    assert len(ids) == 5 and len(set(ids)) == 5
+    assert sorted(ids)[-2] > 7
+
+
+def test_an_OVERLAPPING_second_hit_is_a_second_hit():
+    """`str.count` skips an overlapping occurrence: "1:1" is twice in
+    "1:1:1", and "0.5, 0.5" twice in "0.5, 0.5, 0.5"."""
+    parts = make_parts(para(run("The ratio was 1:1:1 overall."))
+                       + para(run("Weights were 0.5, 0.5, 0.5 in turn.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="not exactly once"):
+        layer.replace("ratio was 1:1:1", "1:1", "2:1")
+    with pytest.raises(LayerError, match="2 times"):
+        layer.replace("0.5, 0.5", "0.5, 0.5", "0.6, 0.4")
+    assert layer.parts == layer.before
+
+
+def test_a_refusal_MIDWAY_through_an_edit_leaves_the_round_usable():
+    """The tab refusal fires on the second run, after the first run's
+    deletion was counted: every later edit of the round then failed
+    `finish()` on a mark never written."""
+    parts = make_parts(
+        para(run("Wages of low ", preserve=True),
+             "<w:r><w:rPr><w:b/></w:rPr><w:t>income</w:t><w:tab/></w:r>",
+             run("households rose."))
+        + para(run("Prices fell in 2020.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="tab or a break"):
+        layer.replace("of low income", "low income", "poor")
+    assert layer.parts == layer.before and layer.marks == 0
+
+    layer.replace("in 2020", "2020", "2021")
+    out = layer.finish()
+
+    assert layer.counts() == {"del": 1, "ins": 1}
+    assert _accepted_texts(out)[1] == "Prices fell in 2021."
+
+
+#: x_i + y_j + z_k: three subscripts, each one maths run.
+_XYZ = (f"<m:oMath>{_ssub('x', 'i')}{_mr('+')}{_ssub('y', 'j')}{_mr('+')}"
+        f"{_ssub('z', 'k')}</m:oMath>")
+_LET = run("Let ", preserve=True)
+
+
+def test_an_equation_edit_reads_every_pair_off_the_ORIGINAL_equation():
+    """Each pair matched the equation as the pairs before it had left
+    it, so a rotation of the indices hit the runs it had just written."""
+    layer = Layer(make_parts(para(_LET, _XYZ)), ME, date=DATE)
+
+    layer.math("xi+yj+zk", [("i", "j"), ("j", "k"), ("k", "i")], "xj+yk+zi")
+    out = layer.finish()
+
+    assert "xj+yk+zi" in _accepted_texts(out)[0]
+    assert visible_text(revisions.reject(_body(out))) == "Let xi+yj+zk"
+    assert layer.counts() == {"del": 3, "ins": 3}
+    assert lint_parts(out) == []
+
+
+def test_a_CHAIN_of_pairs_is_refused_and_writes_nothing():
+    """i -> k, k -> m: the equation holds no "k" to start from. Read off
+    the rewritten object, the chain nested a `w:ins` in a `w:del` and
+    wrote one id twice."""
+    layer = Layer(make_parts(para(_LET, _XYZ.replace(
+        _ssub("z", "k"), _ssub("z", "n")))), ME, date=DATE)
+
+    with pytest.raises(LayerError, match="no maths run reads 'k'"):
+        layer.math("xi+yj+zn", [("i", "k"), ("k", "m")], "xm+yj+zn")
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+def test_an_equation_inside_ANOTHER_author_s_insertion_is_refused():
+    """Prose inside their `w:ins` is refused; the maths was edited."""
+    parts = make_parts(para(
+        _LET, f'<w:ins w:id="3" w:author="{THEM}" w:date="{DATE}">'
+        f"{_XYZ}</w:ins>", run(" hold.", preserve=True)))
+    layer = Layer(parts, ME, date=DATE)
+
+    with pytest.raises(LayerError, match="pending revision"):
+        layer.math("xi+yj+zk", [("i", "n")], "xn+yj+zk")
+    assert layer.parts == layer.before and layer.marks == 0
+
+
+@pytest.mark.parametrize("zero", [
+    "<w:r><w:rPr><w:i/></w:rPr></w:r>",
+    "<w:r><w:lastRenderedPageBreak/></w:r>",
+    "<w:r><w:t></w:t></w:r>",
+], ids=["formatting-island", "page-break-marker", "empty-text"])
+def test_a_ZERO_WIDTH_run_inside_a_deletion_is_left_as_it_is(zero):
+    """It printed nothing and became an EMPTY `w:del`, counted as a mark."""
+    parts = make_parts(para(run("Wages of low ", preserve=True), zero,
+                            run("income ", preserve=True), zero,
+                            run("rose.")))
+    layer = Layer(parts, ME, date=DATE)
+
+    layer.replace("of low income rose", "low income", "poor")
+    out = _body(layer.finish())
+
+    assert layer.counts() == {"del": 2, "ins": 1}
+    assert not re.search(r"<w:del\b[^>]*(?<!/)></w:del>", out)
+    assert out.count(zero) == 2
+    assert _accepted_texts(layer.parts) == ["Wages of poor rose."]

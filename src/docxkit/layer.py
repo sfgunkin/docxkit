@@ -28,9 +28,11 @@ for paragraph, and the marks written must be the marks counted. The
     out = layer.finish()            # checks, then returns the parts
 
 What is refused, never guessed at: a context that is not in exactly one
-paragraph, or not exactly once in it; a change that would touch text
-inside an existing revision, a hyperlink, a field, a note reference or an
-equation; an insertion point that sits at the edge of one of those.
+paragraph, or not exactly once in it (overlapping hits counted); a change
+that would touch text inside an existing revision, a hyperlink, a field,
+a note reference or an equation; an insertion point that sits at the
+edge of one of those, on either side; a paragraph put in after a
+paragraph mark that carries an earlier round's pending revision.
 """
 from __future__ import annotations
 
@@ -42,9 +44,11 @@ from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from itertools import pairwise
 
+from ._tracked_replant import _top_id
 from ._xml import (
     DOCUMENT,
     HYPERLINK_ANY_RE,
+    MARK_REVISION_RE,
     PARA_OPEN_RE,
     PARA_RE,
     RUN_RE,
@@ -62,9 +66,13 @@ from ._xml import (
     split_run,
     visible_text,
 )
+from .authors import _W_AUTHOR_RE
+from .body import _past_closers, _split_markers
 from .equations import OMATH_RE
 from .errors import AnchorError
-from .paragraph import _BODY_MARKER_RE
+from .figures import _DOCPR_ID_RE, _next_docpr_id
+from .package import rels_name
+from .paragraph import _BODY_MARKER_RE, _NOT_PROSE_RPR, _PARA_ID_RE
 from .revisions import accept, by_author, reject, revision_elements
 from .tables import by_caption
 
@@ -87,8 +95,6 @@ _CUTTABLE_RE = re.compile(
     r"<w:(?!(?:r|rPr|t|tab|br|cr|noBreakHyphen|softHyphen|sym|"
     r"lastRenderedPageBreak)\b)[A-Za-z]+\b")
 _ID_RE = re.compile(r'\bw:id="(\d+)"')
-#: Read off an opening tag `revisions.revision_elements` hands back.
-_AUTHOR_ATTR_RE = re.compile(r'\bw:author="([^"]*)"')
 #: The paragraph mark's run properties inside a `w:pPr`, either spelling;
 #: the paired form guarded, so `<w:rPr/>` is never read as an opening tag.
 _MARK_PROPS_RE = re.compile(
@@ -108,6 +114,25 @@ _MATH_T_RE = re.compile(r"<m:t(?:\s[^>]*)?>([^<]*)</m:t>")
 #: A tab or break standing last in a deleted piece: `split_run` puts a mark
 #: AT the cut on the left, so it would be deleted with the words.
 _EDGE_MARK_RE = re.compile(r"<w:(?:tab|br|cr)\b[^>]*/>\s*</w:r>\s*$")
+#: The glyphs standing last in a deleted piece, at the same cut: a
+#: no-break or soft hyphen, a symbol. They belong to the word AFTER the
+#: cut — "low-income", its hyphen a no-break one, with "low" replaced
+#: read "middleincome" (review, 2026-12-15) — so they move to the right
+#: half rather than refuse.
+_EDGE_GLYPHS_RE = re.compile(
+    r"(?:<w:(?:noBreakHyphen|softHyphen|sym)\b[^>]*/>\s*)+(?=</w:r>\s*$)")
+#: What a paragraph SHOWS, piece by piece (:func:`_shown`): a deletion,
+#: whose text counts toward `visible_text`'s offsets and prints nothing;
+#: text (`w:t`, and the `m:t` `visible_text` also counts); and the
+#: children that print without being text (`_xml.PRINTED_CHILDREN`, and
+#: a symbol). A tab STOP in the paragraph's properties reads as a tab
+#: here, harmlessly: an edit never touches its paragraph's properties,
+#: so the stops head both sides of :meth:`Layer._edit`'s comparison alike.
+_SHOWN_RE = re.compile(
+    r"<w:del\b[^>]*(?<!/)>(?P<gone>.*?)</w:del>"
+    r"|<(?:w|m):t\b[^>]*>(?P<text>[^<]*)</(?:w|m):t>"
+    r"|(?P<glyph><w:(?:noBreakHyphen|softHyphen|tab|br|cr|sym)\b[^>]*/>)",
+    re.DOTALL)
 
 
 def _protected(para: str) -> list[tuple[int, int]]:
@@ -135,11 +160,16 @@ class Layer:
         self.author = author
         self.date = date or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._strip = frozenset(strip)
-        # Above every id the package uses, so this round's marks never
-        # collide with a pending revision, a bookmark or a comment.
-        self._next = max((int(i) for name in TEXT_PARTS if name in parts
-                          for i in _ID_RE.findall(
-                              parts[name].decode("utf-8"))), default=0)
+        # Above every id the PACKAGE uses, so this round's marks never
+        # collide with a pending revision, a bookmark or a comment. Every
+        # `word/*.xml` part: a comment edited with Track Changes on holds
+        # revisions off the same counter, `lint` counts them, and a round
+        # read over the body and notes alone passed `finish()` and was
+        # refused by `docxkit.save` (review, 2026-12-15). No part is read
+        # as other than it stands, hence the empty name.
+        self._next = _top_id(parts, "", "")
+        #: Ids at or below this were in the input; above it, this round's.
+        self._first = self._next
         self.marks = 0
 
     # ------------------------------------------------------------ helpers
@@ -156,7 +186,7 @@ class Layer:
     def _find(self, context: str) -> tuple[str, int, int]:
         """``(part, paragraph start, offset)`` of the one paragraph, in the
         body or the notes, whose visible text holds `context` once."""
-        found = [(name, m.start(), text.index(context), text.count(context))
+        found = [(name, m.start(), text.index(context), _hits(text, context))
                  for name in TEXT_PARTS if name in self.parts
                  for m in PARA_RE.finditer(self._xml(name))
                  if context in (text := visible_text(m.group(0)))]
@@ -181,32 +211,51 @@ class Layer:
         fenced = _protected(para)
         covered = [(r, s, e) for r, (s, e) in zip(runs, spans, strict=True)
                    if e > at and s < end]
-        if at == end:                   # an insertion point
-            covered = [(r, s, e) for r, (s, e) in zip(runs, spans,
-                                                       strict=True)
-                       if s < at <= e] or [
-                (r, s, e) for r, (s, e) in zip(runs, spans, strict=True)
-                if s == at and e > s]
         if not covered:
             raise LayerError(f"nothing editable at offsets [{at}, {end})")
         reach = covered[0][1]
         for r, s, e in covered:
-            if any(fs <= r.start() < fe for fs, fe in fenced):
-                raise LayerError(
-                    f"{visible_text(para)[max(0, at - 10):end + 10]!r}: the "
-                    f"edit touches a pending revision, a link or a field")
-            if _CUTTABLE_RE.search(_content(r.group(0))):
-                raise LayerError(
-                    f"{visible_text(r.group(0))!r}: the run holds a note "
-                    f"reference, a field or an object, and is not cut")
+            _refuse_run(para, r, fenced, at, end, cut=True)
             if s > reach:
                 raise LayerError(
                     f"[{at}, {end}): an equation or a link sits inside the "
                     f"span, between {reach} and {s}")
             reach = e
-        if at != end and reach < end:
+        if reach < end:
             raise LayerError(f"[{at}, {end}) runs past the editable text")
         return covered
+
+    def _point(self, para: str, at: int, lean_left: bool
+               ) -> tuple[tuple[re.Match[str], int, int], str]:
+        """The run an insertion at visible `at` goes into, with its span:
+        the one holding the text before the point (`lean_left`), else the
+        first that shows text from it. And the run the words are set
+        like: the one before the point wherever there is one, as Word
+        sets what is typed there.
+
+        Refused at the EDGE of what an edit may not touch, on either
+        side. Only the run on the left was asked until 2026-12-15, so a
+        note mark starting at the point was passed and the words went in
+        before it — the note then followed the new sentence — and a
+        link's left edge was taken while its right edge was refused. So
+        every run that starts at the point is asked as well: one inside a
+        revision, a link or a field, or one of no width holding a note
+        mark, a field character or an object."""
+        runs, spans, _end = run_spans(para)
+        fenced = _protected(para)
+        pairs = list(zip(runs, spans, strict=True))
+        left = [(r, s, e) for r, (s, e) in pairs if s < at <= e]
+        here = [(r, s, e) for r, (s, e) in pairs if s == at]
+        shows = [x for x in here if x[2] > x[1]][:1]
+        chosen = left + shows if lean_left else shows + left
+        if not chosen:
+            raise LayerError(f"nothing editable at offset {at}")
+        for r, _s, _e in left + here:
+            # the run that shows text from the point and is not cut is
+            # the one thing at the point whose content stands away from it
+            away = bool(shows) and r is shows[0][0] and r is not chosen[0][0]
+            _refuse_run(para, r, fenced, at, at, cut=not away)
+        return chosen[0], (left or chosen)[0][0].group(0)
 
     def _run(self, source: str, text: str) -> str:
         """A run of `text` set like `source`: its live properties, less
@@ -231,37 +280,91 @@ class Layer:
         self.parts[name] = (xml[:start] + new + xml[end:]).encode("utf-8")
 
     def _edit(self, name: str, start: int, at: int, end: int,
-              new: str) -> None:
+              new: str, *, lean_left: bool = True) -> None:
         """Visible ``[at, end)`` of the paragraph at `start` deleted, and
         `new` inserted in its place: a replacement, a deletion (`new`
-        empty) or an insertion (``at == end``). Every edit is this one."""
+        empty) or an insertion (``at == end``). Every edit is this one.
+
+        What prints at the cut without being text — a tab, a break, a
+        no-break hyphen — has a side. `split_run` gives the left half all
+        of it, so an insertion after "1." in "1.<tab>Introduction" read
+        "1.<tab>1Introduction", and a replaced "low" took the no-break
+        hyphen after it. An insertion goes right after the text before
+        the point (`lean_left`, an :meth:`insert_after`), before what
+        prints there; or, `lean_left` false, right before the text after
+        it (words a :meth:`rewrite` puts in front of its text). A deleted
+        piece leaves its trailing glyphs to the word after it.
+
+        Then the paragraph's ACCEPT view must print what the edit
+        promised (:func:`_promised`), or nothing is written and nothing
+        counted: :meth:`check` compares the reject view's words, and
+        every misplaced tab and lost hyphen above passed it. A refusal
+        partway through leaves the count as it found it, or every later
+        edit of the round failed :meth:`check` on a mark never written
+        (review, 2026-12-15)."""
         pm = self._para(name, start)
         para = pm.group(0)
+        marks, next_id = self.marks, self._next
+        try:
+            got = (self._inserted(para, at, new, lean_left) if at == end
+                   else self._replaced(para, at, end, new))
+            want = _promised(para, at, end, new, lean_left)
+            if _printed(got) != want:
+                raise LayerError(
+                    f"{visible_text(para)[max(0, at - 10):end + 10]!r}: "
+                    f"accepted, the edit would print {_printed(got)!r}, not "
+                    f"the {want!r} it promised")
+        except LayerError:
+            self.marks, self._next = marks, next_id
+            raise
+        self._put(name, pm.start(), pm.end(), got)
+
+    def _inserted(self, para: str, at: int, new: str,
+                  lean_left: bool) -> str:
+        """`para` with `new` tracked in at visible `at` (:meth:`_edit`)."""
+        if not new:
+            raise LayerError("nothing to insert")
+        lean = lean_left and at > 0
+        (r, s, _e), look = self._point(para, at, lean)
+        if lean and s == at:            # after maths: before all of the run
+            before, after = "", r.group(0)
+        else:
+            before, after = split_run(r.group(0), at - s)
+            text_end = before.rfind("</w:t>")
+            if lean and text_end >= 0:
+                before, after = _shed(before, after,
+                                      text_end + len("</w:t>"))
+        out = ((before if run_holds_content(before) else "")
+               + self._mark("ins") + self._run(look, new)
+               + "</w:ins>" + after)
+        return para[:r.start()] + out + para[r.end():]
+
+    def _replaced(self, para: str, at: int, end: int, new: str) -> str:
+        """`para` with visible ``[at, end)`` tracked deleted and `new`
+        tracked in after it (:meth:`_edit`)."""
         covered = self._editable(para, at, end)
         first, last = covered[0][0], covered[-1][0]
-        if at == end:
-            if not new:
-                raise LayerError("nothing to insert")
-            r, s, _e = covered[0]
-            before, after = split_run(r.group(0), at - s)
-            out = ((before if run_holds_content(before) else "")
-                   + self._mark("ins") + self._run(r.group(0), new)
-                   + "</w:ins>" + after)
-            self._put(name, pm.start(), pm.end(),
-                      para[:r.start()] + out + para[r.end():])
-            return
         segments: list[str] = []
         for k, (r, s, e) in enumerate(covered):
-            before, rest = split_run(r.group(0), max(at, s) - s)
+            # a later run starts INSIDE the span, so what leads it goes
+            # with the words on both sides of it
+            before, rest = (split_run(r.group(0), max(at, s) - s) if not k
+                            else ("", r.group(0)))
             mid, after = split_run(rest, min(end, e) - max(at, s))
-            if _EDGE_MARK_RE.search(mid):
-                raise LayerError(
-                    f"{visible_text(para)[at:end]!r}: a tab or a break ends "
-                    f"the deleted span, and would go with it; end the edit "
-                    f"before it")
+            if r is last:
+                glyphs = _EDGE_GLYPHS_RE.search(mid)
+                if glyphs is not None:
+                    mid, after = _shed(mid, after, glyphs.start())
+                if _EDGE_MARK_RE.search(mid):
+                    raise LayerError(
+                        f"{visible_text(para)[at:end]!r}: a tab or a break "
+                        f"ends the deleted span, and would go with it; end "
+                        f"the edit before it")
             seg = before if run_holds_content(before) else ""
-            seg += self._deleted(mid)
-            if k == len(covered) - 1:
+            # a run that prints nothing is no deletion: an empty `w:del`
+            # was written for it, and counted as a mark
+            seg += self._deleted(mid) if _printed(mid) else mid
+            if r is last:
                 if new:
                     seg += (self._mark("ins") + self._run(first.group(0), new)
                             + "</w:ins>")
@@ -273,14 +376,13 @@ class Layer:
                    in pairwise(covered)]
         out = segments[0] + "".join(
             gap + seg for gap, seg in zip(between, segments[1:], strict=True))
-        self._put(name, pm.start(), pm.end(),
-                  para[:first.start()] + out + para[last.end():])
+        return para[:first.start()] + out + para[last.end():]
 
     # ------------------------------------------------------------- edits
     def replace(self, context: str, old: str, new: str) -> None:
         """Track the deletion of `old` (once inside `context`) and the
         insertion of `new` after it. `new` may be empty: a deletion."""
-        if context.count(old) != 1 or not old:
+        if not old or _hits(context, old) != 1:
             raise LayerError(f"{old!r} is not exactly once in {context!r}")
         name, start, at = self._find(context)
         at += context.index(old)
@@ -312,14 +414,16 @@ class Layer:
         off = [0]
         for tok in a:
             off.append(off[-1] + len(tok))
-        marks = self.marks
+        marks, next_id = self.marks, self._next
         before = dict(self.parts)
         try:
             for i1, i2, j1, j2 in reversed(_phrases(a, b)):
+                # words added in FRONT of the text lead it; elsewhere they
+                # follow the word before them
                 self._edit(name, start, base + off[i1], base + off[i2],
-                           "".join(b[j1:j2]))
+                           "".join(b[j1:j2]), lean_left=i1 > 0)
         except LayerError:
-            self.parts, self.marks = before, marks
+            self.parts, self.marks, self._next = before, marks, next_id
             raise
 
     def insert_paragraphs(self, texts: Sequence[str], *,
@@ -340,6 +444,7 @@ class Layer:
         assert anchor is not None
         name, start, _at = self._find(anchor)
         pm = self._para(name, start)
+        lo, hi, lead, tail = self._place(name, pm, after=after is not None)
         source_para = pm.group(0)
         if like is not None:
             lname, lstart, _lat = self._find(like)
@@ -347,16 +452,53 @@ class Layer:
         own = own_properties(source_para, "pPr")
         ppr = live_properties(own[2]) if own else ""
         ppr = _MARK_PROPS_RE.sub("", SECTPR_RE.sub("", ppr))
-        source = next((r.group(0) for r in RUN_RE.finditer(source_para)
-                       if visible_text(r.group(0))), "<w:r></w:r>")
+        source = _prose_run(source_para)
         built = ""
         for text in texts:
             mark = self._mark("ins")[:-1] + "/>"     # the paragraph mark
             built += (f"<w:p><w:pPr>{ppr}<w:rPr>{mark}</w:rPr></w:pPr>"
                       + self._mark("ins") + self._run(source, text)
                       + "</w:ins></w:p>")
-        at = pm.end() if after is not None else pm.start()
-        self._put(name, at, at, built)
+        self._put(name, lo, hi, lead + built + tail)
+
+    def _place(self, name: str, pm: re.Match[str], *, after: bool
+               ) -> tuple[int, int, str, str]:
+        """Where whole blocks go beside the paragraph `pm`: put ``lead +
+        blocks + tail`` in place of ``xml[lo:hi]``.
+
+        OUTSIDE what Word writes in the gaps, as `body.insert_before` and
+        `body.insert_after` place them (BACKLOG S2, 2026-09-24): before a
+        paragraph, in front of the head bookmark Word hoisted out of it,
+        or the new paragraph takes it and every link to the entry arrives
+        one early; after one, past the ends of the ranges that wrap it.
+
+        Refused when the paragraph mark BEFORE that point carries a
+        revision from before this round: a deleted mark joins its
+        paragraph to the next on accept, and the next would be ours;
+        rejecting our round restores the input, so :meth:`check` passed
+        it (review, 2026-12-15)."""
+        xml = self._xml(name)
+        if after:
+            lo = hi = _past_closers(xml, pm.end())
+            lead = tail = ""
+            prev = pm.group(0)
+        else:
+            lo, lead, tail = _split_markers(xml, pm.start())
+            hi = pm.start()
+            end = _end_before(xml, lo)
+            paras = list(PARA_RE.finditer(xml, 0, end))
+            prev = paras[-1].group(0) if paras and paras[-1].end() == end \
+                else ""
+        own = own_properties(prev, "pPr") if prev else None
+        mark = _MARK_PROPS_RE.search(live_properties(own[2])) if own else None
+        for flag in MARK_REVISION_RE.findall(mark.group(0) if mark else ""):
+            rid = _ID_RE.search(flag)
+            if rid is None or int(rid.group(1)) <= self._first:
+                raise LayerError(
+                    f"{visible_text(prev)[:40]!r}: its paragraph mark carries "
+                    f"a pending revision, and a paragraph put in after it "
+                    f"would change what that revision does; settle it first")
+        return lo, hi, lead, tail
 
     def insert_block(self, xml: str, *, after: str | None = None,
                      before: str | None = None) -> None:
@@ -382,7 +524,16 @@ class Layer:
         Refused where it would land: a table straight after a table, or a
         table with no paragraph after it. Word joins two adjacent tables
         into one, and a cell or the document must end in a paragraph. End
-        the block with a paragraph.
+        the block with a paragraph. Two tables touching INSIDE the block
+        are refused for the same reason; only its edges were checked
+        until 2026-12-15. Placed outside the ranges Word writes in the
+        gaps, and refused after a paragraph mark carrying an earlier
+        round's revision, as :meth:`insert_paragraphs` is.
+
+        A drawing's ``wp:docPr`` id is renumbered to one no drawing in the
+        package has (:func:`figures._next_docpr_id`): a picture copied
+        from the document repeats it, and Word "repairs" the clash by
+        dropping one of the two.
         """
         if (after is None) == (before is None):
             raise LayerError("say where: after= or before=, one of them")
@@ -392,20 +543,31 @@ class Layer:
                 f"{bad.group(0)!r} inside the block: insert_block marks "
                 f"paragraphs and tables of plain runs; add links, fields "
                 f"and equations once it is in")
-        if not _whole_blocks(xml):
+        kinds = _whole_blocks(xml)
+        if not kinds:
             raise LayerError("the block is not a sequence of whole <w:p> "
                              "and <w:tbl> elements")
+        if ("tbl", "tbl") in pairwise(kinds):
+            raise LayerError("the block holds a table straight after a "
+                             "table, and Word joins the two; put a "
+                             "paragraph between them")
         anchor = after if after is not None else before
         assert anchor is not None
         name, start, _at = self._find(anchor)
         pm = self._para(name, start)
-        at = pm.end() if after is not None else pm.start()
-        _refuse_placement(self._xml(name), at, xml)
-        marked = self._flag_rows(_PARA_IDS_RE.sub("", xml))
+        lo, hi, lead, tail = self._place(name, pm, after=after is not None)
+        _refuse_placement(self._xml(name), lo, xml)
+        marked = self._flag_rows(_PARA_ID_RE.sub("", xml))
         marked = PARA_RE.sub(lambda m: self._flag_para(m.group(0)), marked)
         # after, or the paragraphs it writes would be flagged twice
         marked = PARA_OPEN_RE.sub(self._flag_empty_para, marked)
-        self._put(name, at, at, marked)
+        drawings = list(_DOCPR_ID_RE.finditer(marked))
+        if drawings:
+            top = _next_docpr_id(self.parts, name, self.parts.get(
+                rels_name(name), b"").decode("utf-8"))
+            marked = _splice(marked, [(m.start(1), m.end(1), str(top + k))
+                                      for k, m in enumerate(drawings)])
+        self._put(name, lo, hi, lead + marked + tail)
 
     def insert_column(self, caption: str, at: int, cells: Sequence[str],
                       width: int) -> None:
@@ -557,8 +719,7 @@ class Layer:
             raise LayerError("the cell beside the new column holds no "
                              "paragraph to set the new cells like")
         para = para_m.group(0)
-        source = next((r.group(0) for r in RUN_RE.finditer(para)
-                       if visible_text(r.group(0))), "<w:r></w:r>")
+        source = _prose_run(para)
         pown = own_properties(para, "pPr")
         ppr = "<w:pPr></w:pPr>" if pown is None else para[pown[0]:pown[1]]
         own = own_properties(template, "tcPr")
@@ -586,6 +747,14 @@ class Layer:
         whole content inside ``w:del`` — its ``m:t`` stays an ``m:t`` —
         and a copy with the new text inside ``w:ins`` beside it. The
         structure around the runs is not touched.
+
+        Every pair is read off the equation AS IT STANDS, in one pass:
+        read off the equation as the pairs before had left it, a swap
+        ``[("i", "j"), ("j", "i")]`` met its own new run and was refused,
+        and a chain ``[("i", "k"), ("k", "m")]`` nested a ``w:ins`` in a
+        ``w:del`` and wrote one id twice (review, 2026-12-15). An
+        equation inside a pending revision, a link or a field is refused,
+        as prose there is.
         """
         hits = [(name, m) for name in TEXT_PARTS if name in self.parts
                 for m in OMATH_RE.finditer(self._xml(name))
@@ -598,28 +767,41 @@ class Layer:
         if _CONTAINER_RE.search(obj):
             raise LayerError(f"{before!r}: the equation already carries a "
                              f"revision; edit it in Word")
-        marks = self.marks
+        host = next((p for p in PARA_RE.finditer(self._xml(name))
+                     if p.start() <= om.start() < p.end()), None)
+        if host is not None and any(
+                s <= om.start() - host.start() < e
+                for s, e in _protected(host.group(0))):
+            raise LayerError(f"{before!r}: the equation stands inside a "
+                             f"pending revision, a link or a field")
+        swaps: dict[str, str] = {}
         for old, new in subs:
             if not old or old == new:
                 raise LayerError(f"{old!r} -> {new!r} is no change")
-            runs = [m for m in _MATH_RUN_RE.finditer(obj)
-                    if _MATH_T_RE.findall(m.group(2)) == [
-                        html.escape(old, quote=False)]]
-            if not runs:
-                self.marks = marks
+            if html.escape(old, quote=False) in swaps:
+                raise LayerError(f"{old!r} is named twice")
+            swaps[html.escape(old, quote=False)] = html.escape(
+                new, quote=False)
+        runs = [(m, texts[0]) for m in _MATH_RUN_RE.finditer(obj)
+                if len(texts := _MATH_T_RE.findall(m.group(2))) == 1
+                and texts[0] in swaps]
+        for old, _new in subs:
+            if html.escape(old, quote=False) not in {t for _m, t in runs}:
                 raise LayerError(f"{before!r}: no maths run reads {old!r}")
-            for m in reversed(runs):
-                tag, inner = m.group(1), m.group(2)
-                t = _MATH_T_RE.search(inner)
-                assert t is not None            # the filter above found one
-                came = (inner[:t.start(1)] + html.escape(new, quote=False)
-                        + inner[t.end(1):])
-                pair = (f"{tag}{self._mark('del')}{inner}</w:del></m:r>"
-                        f"{tag}{self._mark('ins')}{came}</w:ins></m:r>")
-                obj = obj[:m.start()] + pair + obj[m.end():]
+        marks, next_id = self.marks, self._next
+        edits = []
+        for m, text in runs:
+            tag, inner = m.group(1), m.group(2)
+            t = _MATH_T_RE.search(inner)
+            assert t is not None                # the filter above found one
+            came = inner[:t.start(1)] + swaps[text] + inner[t.end(1):]
+            pair = (f"{tag}{self._mark('del')}{inner}</w:del></m:r>"
+                    f"{tag}{self._mark('ins')}{came}</w:ins></m:r>")
+            edits.append((m.start(), m.end(), pair))
+        obj = _splice(obj, edits)
         got = visible_text(accept(obj))
         if got != after or visible_text(reject(obj)) != before:
-            self.marks = marks
+            self.marks, self._next = marks, next_id
             raise LayerError(f"{before!r}: accepting the edit reads "
                              f"{got!r}, not {after!r}")
         self._put(name, om.start(), om.end(), obj)
@@ -635,7 +817,11 @@ class Layer:
         get the input back, reading as it did with them rejected too (the
         input may be a Compare batch by the same author, R143's case); and
         hold as many equations accepted as before. Raises
-        :class:`LayerError`."""
+        :class:`LayerError`.
+
+        The ACCEPT view's printed text is held edit by edit, where each
+        knows what it promised (:meth:`_edit`): read here, a tab on the
+        wrong side of new words reads the same in the reject view."""
         had = _by(self.before, self.author)
         written = sum(self.counts().values()) - sum(had.values())
         if written != self.marks:
@@ -673,6 +859,118 @@ def _content(run: str) -> str:
     and read as content they made every formatted run uncuttable."""
     own = own_properties(run, "rPr")
     return run if own is None else run[:own[0]] + run[own[1]:]
+
+
+def _refuse_run(para: str, r: re.Match[str], fenced: list[tuple[int, int]],
+                at: int, end: int, *, cut: bool) -> None:
+    """Raise if the run `r` of `para` is inside a protected stretch
+    (:func:`_protected`), or — when the edit `cut`s it, or writes at a
+    point where it stands — holds a note mark, a field character or an
+    object."""
+    near = visible_text(para)[max(0, at - 10):end + 10]
+    if any(fs <= r.start() < fe for fs, fe in fenced):
+        raise LayerError(
+            f"{near!r}: the edit touches a pending revision, a link or a "
+            f"field, or its edge")
+    if cut and _CUTTABLE_RE.search(_content(r.group(0))):
+        raise LayerError(
+            f"{near!r}: a run there holds a note reference, a field or an "
+            f"object, which an edit neither cuts nor writes beside")
+
+
+def _shed(left: str, right: str, start: int) -> tuple[str, str]:
+    """The two halves of one `split_run`, with `left`'s content from
+    `start` to its close moved to the FRONT of `right`'s — into a run set
+    like `left` when `right` is empty."""
+    close = left.rindex("</w:r>")
+    moved = left[start:close]
+    if not moved.strip():
+        return left, right
+    left = left[:start] + left[close:]
+    host = right or left
+    own = own_properties(host, "rPr")
+    head = own[1] if own is not None else host.index(">") + 1
+    if right:
+        return left, right[:head] + moved + right[head:]
+    return left, left[:head] + moved + "</w:r>"
+
+
+def _shown(xml: str) -> list[tuple[str, str]]:
+    """`xml` as ``(text, printed)`` pieces in document order
+    (:data:`_SHOWN_RE`): text is both; a printing child is printed only,
+    as its own tag, so two symbols differ; a deletion's text counts
+    toward `visible_text`'s offsets, as `m:t` kept in a tracked equation
+    does, and prints nothing."""
+    out: list[tuple[str, str]] = []
+    for m in _SHOWN_RE.finditer(xml):
+        if m.group("gone") is not None:
+            out += [(text, "") for text, _p in _shown(m.group("gone"))]
+        elif m.group("text") is not None:
+            text = html.unescape(m.group("text"))
+            out.append((text, text))
+        elif m.group("glyph") is not None:
+            out.append(("", m.group("glyph")))
+    return out
+
+
+def _printed(xml: str) -> str:
+    """What `xml` prints once every deletion in it is accepted."""
+    return "".join(printed for _text, printed in _shown(xml))
+
+
+def _promised(para: str, at: int, end: int, new: str, lean_left: bool
+              ) -> str:
+    """What `para` must print once an edit of visible ``[at, end)`` into
+    `new` is accepted (:meth:`Layer._edit`): the deleted span from right
+    before its first character to right after its last, and `new` there;
+    an insertion right after the text before it (`lean_left`) or right
+    before the text after it. What prints at a cut and is not text stays
+    on the side away from the edit."""
+    pieces = _shown(para)
+
+    def place(offset: int, after_text: bool) -> int:
+        seen = pos = 0
+        for text, printed in pieces:
+            if text and (seen < offset <= seen + len(text) if after_text
+                         else offset < seen + len(text)):
+                return pos + offset - seen
+            seen += len(text)
+            pos += len(printed)
+        return pos
+
+    printed = "".join(p for _t, p in pieces)
+    lo = place(at, lean_left and at > 0 and at == end)
+    hi = lo if at == end else place(end, True)
+    return printed[:lo] + new + printed[hi:]
+
+
+def _hits(text: str, sub: str) -> int:
+    """How often `sub` is in `text`, OVERLAPPING hits counted, as
+    `edit._locate_anchor` counts them: `str.count` skips them, so "1:1"
+    was once in "1:1:1" and the edit went to the first (review,
+    2026-12-15)."""
+    return sum(1 for _m in re.finditer(f"(?={re.escape(sub)})", text))
+
+
+def _prose_run(para: str) -> str:
+    """The run new text in or beside `para` is set like: the first that
+    shows text and is PROSE — not a link's label, a field's result or a
+    note mark (`paragraph._NOT_PROSE_RPR`). `body.prose_props`'s rule
+    (LI7, 2026-08-15), which the layer did not follow: copied, a
+    citation's look printed new paragraphs and cells blue, linking
+    nowhere (review, 2026-12-15). None at all: no look, which a reader
+    sees through, rather than a link's."""
+    fenced = [(m.start(), m.end()) for m in HYPERLINK_ANY_RE.finditer(para)]
+    fenced += [(s, e) for s, e, _body in field_spans(para)]
+    for r in RUN_RE.finditer(para):
+        if (not visible_text(r.group(0))
+                or any(s <= r.start() < e for s, e in fenced)):
+            continue
+        own = own_properties(r.group(0), "rPr")
+        live = live_properties(own[2]) if own is not None else ""
+        if not any(mark in live for mark in _NOT_PROSE_RPR):
+            return r.group(0)
+    return "<w:r></w:r>"
 
 
 def _phrases(a: list[str], b: list[str]
@@ -716,7 +1014,7 @@ def _by(parts: Parts, author: str) -> Counter[str]:
             continue
         for tag in revision_elements(parts[name].decode("utf-8")):
             kind = tag[len("<w:"):].split(None, 1)[0].rstrip("/>")
-            who = _AUTHOR_ATTR_RE.search(tag)
+            who = _W_AUTHOR_RE.search(tag)
             if (kind in _WRITTEN and who is not None
                     and html.unescape(who.group(1)) == author):
                 out[kind] += 1
@@ -741,9 +1039,6 @@ _UNBLOCKABLE_RE = re.compile(
     r"|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd"
     r"|commentReference|footnoteReference|endnoteReference)\b"
     r"|<m:oMath\b")
-#: The ids Word gives a paragraph or a row. A block copied from the
-#: document would repeat them; Word assigns new ones where there are none.
-_PARA_IDS_RE = re.compile(r'\s+w14:(?:paraId|textId)="[^"]*"')
 #: A row's opening tag, capturing the slash of an empty `<w:tr/>`.
 _ROW_OPEN_RE = re.compile(r"<w:tr\b[^>]*?(/?)>")
 _BLOCK_OPEN_RE = re.compile(r"\s*<w:(p|tbl)\b[^>]*?(/?)>")
@@ -758,21 +1053,35 @@ _MERGED_RE = re.compile(
     r"<w:(?:gridSpan|vMerge|hMerge|gridBefore|gridAfter)\b")
 
 
-def _whole_blocks(xml: str) -> bool:
-    """Is `xml` one or more whole ``w:p``/``w:tbl`` elements and nothing
-    else between them but white space?"""
-    pos, blocks = 0, 0
+def _whole_blocks(xml: str) -> list[str]:
+    """The kinds (``"p"``, ``"tbl"``) of the whole ``w:p``/``w:tbl``
+    elements `xml` is, in order; empty unless it is one or more of them
+    and nothing else between them but white space."""
+    pos, kinds = 0, []
     while pos < len(xml.rstrip()):
         m = _BLOCK_OPEN_RE.match(xml, pos)
         if m is None:
-            return False
+            return []
         try:
             pos = m.end() if m.group(2) else matching_close(
                 xml, m.end(), m.group(1))
         except ValueError:                  # never closed
-            return False
-        blocks += 1
-    return blocks > 0
+            return []
+        kinds.append(m.group(1))
+    return kinds
+
+
+def _end_before(part: str, at: int) -> int:
+    """Where the last block before `at` ends: the range markers Word
+    writes between blocks (`paragraph`'s `_BODY_MARKER_RE`) are no block,
+    and are looked past."""
+    before = part[:at].rstrip()
+    while before.endswith("/>"):
+        lt = before.rfind("<")
+        if _BODY_MARKER_RE.fullmatch(before[lt:]) is None:
+            break
+        before = before[:lt].rstrip()
+    return len(before)
 
 
 def _refuse_placement(part: str, at: int, block: str) -> None:
@@ -783,12 +1092,7 @@ def _refuse_placement(part: str, at: int, block: str) -> None:
     nxt = at
     while (m := _BODY_MARKER_RE.match(part, nxt)) is not None:
         nxt = m.end()
-    before = part[:at].rstrip()
-    while before.endswith("/>"):
-        lt = before.rfind("<")
-        if _BODY_MARKER_RE.fullmatch(before[lt:]) is None:
-            break
-        before = before[:lt].rstrip()
+    before = part[:_end_before(part, at)]
     first = _BLOCK_OPEN_RE.match(block)
     after = _BLOCK_OPEN_RE.match(part, nxt)
     if (first is not None and first.group(1) == "tbl"
