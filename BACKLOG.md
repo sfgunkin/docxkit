@@ -48,6 +48,106 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S3 — the cell gate reads a table Word RE-GRIDDED as hundreds of changed cells
+<!-- status: open -->
+
+Measured 2026-12-15 on the `flops` replay capture (`DOCXKIT_REPLAY`,
+Word's own Compare output, replayed by `tools/build_replay.py`). The
+redline holds 1,808 `w:gridSpan` and 273 `w:gridCol` against the
+original's 7 and 86 and the clean copy's 11 and 153, and 6
+`w:tblGridChange`: Compare laid the tables on a finer common grid.
+`cell_property_changes` then reports **1,563 cells on the rejected side
+and 68 on the accepted side** whose one difference is a `gridSpan` the
+view has and the source does not — `tcW` unchanged (`tcW 650` ->
+`tcW 650 + gridSpan 2`, 217 times). Both checks refuse. Base refused the
+same capture the same way; this is not from the 12-15 batch, which
+removed the other half of these lines (children compared in written
+order: 54 rejected and 253 accepted cells on `flops`, all 3 on
+`afi_v13`).
+
+**Not established: whether the layout changes.** A grid-sum check (each
+cell's `tcW` against the `gridCol`s it spans) was inconclusive — Word's
+grid counts the cell margins (8,640 -> 8,856 dxa is 2 x 108), so
+untouched two-column tables fail it too. Settling it is a render: the
+accepted view and the clean copy through Word, widths read off the
+table Word SAVES (the `insert_column` entry's method, archive
+2026-12-08). Fix, if the layout holds: compare a cell by the width of
+the grid columns it covers, not by its `gridSpan`. `le_aspir`'s 76
+refused cells (rejected side) were not examined. Workaround: none in
+use — `flops` refuses first for its lost bookmarks.
+
+### S2 — `find.heading_level` reads the outline level a tracked change REMEMBERS
+<!-- status: open -->
+
+Measured 2026-12-15: a paragraph whose live `w:pPr` has no
+`w:outlineLvl`, and whose `w:pPrChange` records an old level 1, reads
+as heading 2 — body text now, a heading only before the change. With a
+live level as well the live one wins, because it comes first. The
+pattern searches the whole paragraph. Callers include compare's
+structure layer, so a tracked demotion of a heading is not seen there.
+Fix: read `own_properties(para, "pPr")` and `live_properties` of it —
+what `_tracked_gates._cell_props` does for `w:tcPr`. Found by the 12-15
+hygiene fix (outline level 9 is body text), out of its scope.
+
+### S2 — a lone citation in a table with no other signal is still read as a row label
+<!-- status: open -->
+
+The 12-15 fix (`refstyle.audit`, review §cite-5) holds a cell that
+reads like a row label until the whole paper is read, and counts it as
+a citation when the paper cites that name anywhere else or its table
+cites a listed entry in a cell of its own. A bare `Card 1999` in a
+table with neither signal is still skipped — it cannot be told from
+R49's `Cutoff 2015` on synthetic fixtures. No low-confidence finding was
+added, because `refstyle` exits 1 on any issue and that brings back
+R49's exit 1. Next: measure both shapes on the corpus with `sweep.py
+--findings`.
+
+### S4 — `crossrefs.link` walks the whole body once per exhibit
+<!-- status: open -->
+
+Review 2026-12-15, synthetic paper with 3 mentions per exhibit: 60
+exhibits take 0.92 s on 0.51 MB, 3.0 s on 1.83 MB, 9.4 s on 5.39 MB; 120
+exhibits on 1.0 MB take 3.75 s against 0.92 s for 60 on 0.5 MB, so the
+cost is exhibits x size. At 1.83 MB: 391,980 `visible_text` calls;
+re-finding captions after each exhibit is 65 % of the time,
+`_find_mention` 22 %. `link_more`: 2.7 s at 1.87 MB, 6.5 s at 5.4 MB
+(`_plain_mentions` 1.1 s, `_rehome_markers` 0.95 s of 2.5 s). Fix: keep
+`find_captions`' result current as links are added instead of
+re-walking, and one combined pattern per label in `_plain_mentions`. No
+paper is blocked by it.
+
+### S4 — every `layer` edit re-reads every paragraph of every text part
+<!-- status: open -->
+
+Review 2026-12-15: 100 `replace` calls take 1.0 s at 0.9 MB, 4.1 s at
+3.8 MB and 8.4 s at 7.6 MB — about 20 ms per edit per MB. cProfile puts
+`_find` (`layer.py`, the scan of every paragraph of every part) at
+1.66 s of 1.92 s; `_put` adds about 4 ms per edit at 3.8 MB re-encoding
+the whole part. Fix: cache each part's paragraph texts and shift the
+offsets after `_put`.
+
+### S4 — four more paper imports of private helpers since 2026-11-20
+<!-- status: open -->
+
+The `PRIVATE` pin in `tests/test_consumers.py` held 34 module/name
+pairs at REVIEW_2026-11-20 (09fa037) and holds 38 now: `_xml.live_properties`
+(LFP_Inflows, c84b8d1), `_xml.normalize_glyphs` (AFI),
+`_cite_grammar.wrap_visible_span` (LI7, both 9005612) and
+`_cite_grammar.key_for` (LI7's apply_sir3.py and apply_sir4.py, recorded
+when consumers.txt was refreshed on 2026-12-15). `wrap_visible_span` and
+`key_for` are public in `docxkit.citations` already, so for those two
+the paper only needs the public path. The other two are helpers a paper
+needed and the public API does not offer: decide per name whether to
+publish it under a public module or give the paper a public call that
+does the job.
+
+The pin reads the module path only, so it does not see an underscore
+name imported from a PUBLIC module. `tools/consumers.txt` lists 20 of
+those, five of them new in the 2026-12-15 refresh: `comments._now`,
+`placement._flag`, `placement._ppr`, `placement._trpr` and
+`refstyle._list_key`. A pin on the name as well as the path would make
+them visible the way the 38 are.
+
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
 
