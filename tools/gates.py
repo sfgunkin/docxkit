@@ -392,6 +392,23 @@ def _durations(out: str, limit: int = 25) -> list[dict[str, object]]:
     return found[:limit]
 
 
+#: The sweep's count line: `SWEPT 2042 documents`.
+_SWEPT = re.compile(r"^SWEPT (\d+) documents", re.MULTILINE)
+
+
+def _documents(out: str) -> int | None:
+    """How many documents a sweep read, or None for any other gate.
+
+    A sweep's seconds mean nothing without it. The gate took 218 s on
+    2026-12-03 and 2,101 s on 12-12, and the record could not say
+    whether the code or the corpus had changed: it was the corpus, read
+    one document at a time, and finding that out took a scratch timing
+    of every routine at both commits.
+    """
+    found = _SWEPT.search(out)
+    return int(found.group(1)) if found else None
+
+
 def _record(entries: list[dict[str, object]], outcome: str,
             into: Path) -> Path | None:
     """Write one chain run's timings, in the shape a paper's batch uses.
@@ -581,6 +598,8 @@ def run(gates: Sequence[Gate] = tuple(GATES),
             entry["status"] = "ok"
             if (slowest := _durations(out)):
                 entry["slowest_tests"] = slowest
+            if (documents := _documents(out)) is not None:
+                entry["documents"] = documents
             say(f"ok      {name}  {_summary(out)[:90]}")
         return 0
     finally:

@@ -17,9 +17,12 @@ decision made before the first document is opened.
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import os
 import pathlib
+import pickle
 import sys
+import time
 import zipfile
 
 import pytest
@@ -40,6 +43,17 @@ def _sweep():
 
 
 SWEEP = _sweep()
+
+
+@pytest.fixture(autouse=True)
+def _importable_by_name(monkeypatch):
+    """The sweep runs in worker processes by default, and a worker
+    imports the job BY NAME — so for every test here this module IS
+    `sweep`, on a path a spawned worker inherits. Loaded from its file
+    and no more, the job cannot be pickled at all: each wiring test
+    below failed on exactly that the day the pool became the default."""
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    monkeypatch.setitem(sys.modules, "sweep", SWEEP)
 
 
 # --- where the corpus is ------------------------------------------------
@@ -276,6 +290,126 @@ def test_the_LIMIT_env_bounds_a_sweep(monkeypatch, capsys, tmp_path, limit):
 
     out = capsys.readouterr().out
     assert f"({limit} of 5 documents, strided)" in out
+
+
+# --- the sweep in worker processes --------------------------------------
+
+
+def _verdict(out: str) -> tuple[list[str], str]:
+    """The per-document lines, and everything from SWEPT to the timing
+    table — what a run SAYS, without the milliseconds, which differ
+    between any two runs."""
+    lines = [line for line in out.splitlines() if line.startswith("[")]
+    verdict = out[out.index("SWEPT"):out.index("TIMING")]
+    return lines, verdict
+
+
+def test_the_sweep_says_the_same_in_parallel_as_serially(monkeypatch, capsys,
+                                                         tmp_path):
+    """Five documents, one of them a `.docx` that is not a zip, at one
+    process and at three: the same lines, in the corpus's order, and
+    the same verdict. In order is the property that keeps a stalled run
+    readable — the document being waited on is the one after the last
+    line printed, as it was serially."""
+    for i, text in enumerate(["one", "two", "three", "four"]):
+        _docx(tmp_path / f"p{i}.docx", f"a paragraph numbered {text}")
+    (tmp_path / "p4.docx").write_bytes(b"PK\x03\x04 and no central directory")
+    said = {}
+    for jobs in (1, 3):
+        monkeypatch.setattr("sys.argv", ["sweep.py", str(tmp_path),
+                                         "--jobs", str(jobs)])
+        assert SWEEP.main() == 0
+        said[jobs] = _verdict(capsys.readouterr().out)
+
+    assert said[3] == said[1]
+    lines, verdict = said[3]
+    assert [line.split()[2] for line in lines] == [
+        f"p{i}.docx" for i in range(5)]
+    assert "NOT A DOCUMENT" in lines[4]
+    assert "SWEPT 4 documents, SKIPPED 1 not a document" in verdict
+
+
+def test_a_routine_that_raises_in_a_worker_is_a_FAILURE(monkeypatch,
+                                                         tmp_path):
+    """What the worker hands back for a routine that raised: the name,
+    the traceback, `FAIL` in its row — and the routines after it still
+    run, as they did serially."""
+    _docx(tmp_path / "p.docx", "prose")
+
+    def broken() -> object:
+        raise ValueError("the routine's own fault")
+
+    monkeypatch.setattr(SWEEP, "routines", lambda blob: {
+        "first": lambda: 3, "broken": broken, "last": lambda: 7})
+
+    swept = SWEEP._sweep_job(str(tmp_path / "p.docx"))
+
+    assert swept["opened"] == "ok"
+    assert swept["row"] == {"first": 3, "broken": "FAIL", "last": 7}
+    assert [name for name, _ in swept["failures"]] == ["broken"]
+    assert "the routine's own fault" in swept["failures"][0][1]
+    assert set(swept["ms"]) == {"first", "broken", "last"}
+
+
+def test_a_file_that_cannot_be_read_is_a_FAILURE_not_a_skip(tmp_path,
+                                                            capsys):
+    """Only a zip with no central directory is skipped. A file that is
+    not there is a failure of `open`, and the gate exits 1 on it."""
+    gone = tmp_path / "gone.docx"
+
+    swept = SWEEP._sweep_job(str(gone))
+    code = SWEEP.sweep([gone], slow_ms=250.0)
+
+    assert swept["opened"] == "unreadable"
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "UNREADABLE" in out
+    assert "gone.docx :: open" in out
+
+
+def test_a_worker_that_DIES_fails_the_gate_and_says_how_to_find_it(
+        monkeypatch, capsys, tmp_path):
+    """A crash below Python takes the worker with it, and the pool
+    cannot say which document it held. Exit 1, and the instruction that
+    names the document: the serial sweep stops on it."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    _docx(tmp_path / "p.docx", "prose")
+    first = SWEEP._sweep_job(str(tmp_path / "p.docx"))
+
+    def dies(paths, jobs):
+        yield first
+        raise BrokenProcessPool("a child process terminated abruptly")
+
+    monkeypatch.setattr(SWEEP, "_swept", dies)
+
+    code = SWEEP.sweep([tmp_path / "p.docx"] * 3, slow_ms=250.0, jobs=3)
+
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "a worker process died" in out
+    assert "--jobs 1" in out
+
+
+@pytest.mark.timeout(60)
+def test_a_job_that_never_reaches_a_worker_RAISES_and_leaves_none(
+        monkeypatch, tmp_path):
+    """The first version's hang. A job that cannot be pickled never
+    reaches a worker, and `shutdown(wait=True)` after it joined a pool
+    of live, idle workers forever — the test run ended only at
+    pytest-timeout, and the workers outlived it. Now the error comes
+    back at once and no worker is left behind."""
+    monkeypatch.delitem(sys.modules, "sweep")
+    for i in range(3):
+        _docx(tmp_path / f"p{i}.docx", "prose")
+
+    with pytest.raises(pickle.PicklingError):
+        SWEEP.sweep(sorted(tmp_path.glob("*.docx")), slow_ms=250.0, jobs=3)
+
+    deadline = time.monotonic() + 10
+    while multiprocessing.active_children() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert multiprocessing.active_children() == []
 
 
 # --- findings: what an audit change does to the corpus ------------------

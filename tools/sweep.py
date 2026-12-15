@@ -1,6 +1,6 @@
 r"""Run every read-only docxkit routine over a corpus of real manuscripts.
 
-    python tools/sweep.py [<root> ...] [--limit N] [--slow MS]
+    python tools/sweep.py [<root> ...] [--limit N] [--slow MS] [--jobs N]
     python tools/sweep.py [<root> ...] --findings after.json [--diff before.json]
     python tools/sweep.py --diff before.json after.json
 
@@ -25,7 +25,14 @@ what went and what came, by audit and kind, with the shape of the names
 involved (exhibit, author-year key, in-text citation) and the documents.
 It exits 0 whatever it finds: it is a measurement, not a gate, and
 "how many findings may a change move?" has no right number.
-``--jobs N`` (default 6) runs the documents in N processes.
+
+``--jobs N`` (default 6) runs the documents in N processes, in both
+modes. The routine sweep — the GATE — ran one document at a time until
+2026-12-15, while ``--findings`` already had the pool: about a second a
+document over a corpus of thousands was 33 minutes of a chain whose
+every other gate together is under two (2026-12-12), with one core of
+sixteen busy. ``--jobs 1`` is the serial sweep, for a run whose worker
+process died and has to name the document that killed it.
 
 **Where the corpus is.** With no roots on the command line this reads
 ``DOCXKIT_CORPUS`` — one or more directories, separated the way the
@@ -56,7 +63,9 @@ import time
 import traceback
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -212,51 +221,122 @@ def _scope_size(raw: dict[str, bytes]) -> int:
     return s.captions + s.notes + s.numbered_equations
 
 
-def sweep(paths: list[Path], slow_ms: float) -> int:
+#: One document's sweep as a worker hands it back — plain data, so it
+#: crosses a process boundary: `path`; how the file `opened` ("ok",
+#: "skipped", "unreadable") and `why` when it did not; each routine's
+#: result in `row`; the routines that raised, as (name, traceback), in
+#: `failures`; and each routine's wall time in `ms`.
+Swept = dict[str, Any]
+
+
+def _sweep_job(path: str) -> Swept:
+    """Every routine over one document.
+
+    Module level, like :func:`_findings_job`, so a worker process can
+    import it by name.
+    """
+    row: dict[str, object] = {}
+    failures: list[tuple[str, str]] = []
+    ms: dict[str, float] = {}
+    swept: Swept = {"path": path, "opened": "ok", "why": "", "row": row,
+                    "failures": failures, "ms": ms}
+    try:
+        calls = routines(read_bytes(path, skip_if_locked=False))
+    except zipfile.BadZipFile as exc:
+        # Not a manuscript: a `.docx` with a zip header and no
+        # central directory (`SPI_Case-Ezhik-PC.docx`, 2021) made
+        # this gate exit 1 on every run that reached it — the
+        # permanently-red shape BACKLOG ranks above a wrong answer.
+        # Skipped, COUNTED and named, and only this exception: a
+        # PermissionError or a raise inside docxkit is still a
+        # failure. Skipping `OSError` too would have swallowed the
+        # locked-file case the sweep exists to exercise.
+        swept.update(opened="skipped", why=str(exc))
+        return swept
+    except Exception as exc:
+        swept.update(opened="unreadable",
+                     why=f"{type(exc).__name__}: {exc}")
+        return swept
+    for name, call in calls.items():
+        start = time.perf_counter()
+        try:
+            row[name] = call()
+        except Exception:
+            failures.append((name, traceback.format_exc(limit=3)))
+            row[name] = "FAIL"
+        ms[name] = (time.perf_counter() - start) * 1000
+    return swept
+
+
+def _swept(paths: list[Path], jobs: int) -> Iterator[Swept]:
+    """Each document's sweep, in the order given, from `jobs` processes.
+
+    In ORDER, not as they finish, so the per-document lines read as they
+    did serially — and when the run stalls, the document it is waiting
+    on is still the one after the last line printed.
+    """
+    names = [str(p) for p in paths]
+    if jobs <= 1 or len(names) <= 1:
+        yield from map(_sweep_job, names)
+        return
+    pool = ProcessPoolExecutor(max_workers=min(jobs, len(names)))
+    try:
+        # One document a task: they run from 20 kB to 5 MB, and a chunk
+        # of large ones queued behind one worker is the run's whole tail.
+        yield from pool.map(_sweep_job, names, chunksize=1)
+    except BaseException:
+        # Anything short of a finished run — a raise, a dead worker,
+        # Ctrl-C, the caller leaving the loop — KILLS the workers rather
+        # than waiting on them. `finally: shutdown(wait=True)` was the
+        # first version, and after a job that could not be pickled (so
+        # never reached a worker) it hung for good, joining a pool whose
+        # workers were alive and idle (CPython 3.15, 2026-12-15).
+        pool.kill_workers()
+        raise
+    pool.shutdown()
+
+
+def sweep(paths: list[Path], slow_ms: float, jobs: int = 1) -> int:
     failures: list[tuple[Path, str, str]] = []
     skipped: list[Path] = []
     anomalies: list[tuple[Path, str]] = []
     timings: dict[str, list[float]] = defaultdict(list)
     results: dict[Path, dict[str, object]] = {}
 
-    for i, path in enumerate(paths, 1):
-        print(f"[{i:3}/{len(paths)}] {path.name[:62]:<62}", end="", flush=True)
-        try:
-            blob = read_bytes(path, skip_if_locked=False)
-            calls = routines(blob)
-        except zipfile.BadZipFile as exc:
-            # Not a manuscript: a `.docx` with a zip header and no
-            # central directory (`SPI_Case-Ezhik-PC.docx`, 2021) made
-            # this gate exit 1 on every run that reached it — the
-            # permanently-red shape BACKLOG ranks above a wrong answer.
-            # Skipped, COUNTED and named, and only this exception: a
-            # PermissionError or a raise inside docxkit is still a
-            # failure. Skipping `OSError` too would have swallowed the
-            # locked-file case the sweep exists to exercise.
-            print(f"  NOT A DOCUMENT ({exc})")
-            skipped.append(path)
-            continue
-        except Exception as exc:
-            print(f"  UNREADABLE ({type(exc).__name__})")
-            failures.append((path, "open", f"{type(exc).__name__}: {exc}"))
-            continue
-
-        row: dict[str, object] = {}
-        for name, call in calls.items():
-            start = time.perf_counter()
-            try:
-                row[name] = call()
-            except Exception:
-                failures.append((path, name, traceback.format_exc(limit=3)))
-                row[name] = "FAIL"
-            timings[name].append((time.perf_counter() - start) * 1000)
-        results[path] = row
-        print(f"  paras={row.get('text.final')}"
-              f" tbl={row.get('tables.read_all')}"
-              f" fig={row.get('figures.find_all')}"
-              f" eq={row.get('equations.all')}"
-              f" cite={row.get('citations.find')}")
-        anomalies.extend((path, a) for a in check(row))
+    try:
+        for i, swept in enumerate(_swept(paths, jobs), 1):
+            path = Path(swept["path"])
+            print(f"[{i:3}/{len(paths)}] {path.name[:62]:<62}", end="",
+                  flush=True)
+            if swept["opened"] == "skipped":
+                print(f"  NOT A DOCUMENT ({swept['why']})")
+                skipped.append(path)
+                continue
+            if swept["opened"] == "unreadable":
+                print(f"  UNREADABLE ({swept['why'].split(':', 1)[0]})")
+                failures.append((path, "open", swept["why"]))
+                continue
+            row: dict[str, object] = swept["row"]
+            failures.extend((path, name, detail)
+                            for name, detail in swept["failures"])
+            for name, ms in swept["ms"].items():
+                timings[name].append(ms)
+            results[path] = row
+            print(f"  paras={row.get('text.final')}"
+                  f" tbl={row.get('tables.read_all')}"
+                  f" fig={row.get('figures.find_all')}"
+                  f" eq={row.get('equations.all')}"
+                  f" cite={row.get('citations.find')}")
+            anomalies.extend((path, a) for a in check(row))
+    except BrokenProcessPool as exc:
+        # A worker died outright — a crash below Python, or the OS
+        # killing it — and the pool cannot say which document it held.
+        # The serial sweep stops ON that document, so it is the way to
+        # name it.
+        print(f"\nFAILED: a worker process died ({exc}). Rerun with "
+              f"--jobs 1: the serial sweep stops on the document that "
+              f"killed it.")
+        return 1
 
     report(failures, skipped, anomalies, timings, results, slow_ms=slow_ms)
     return 1 if failures else 0
@@ -440,7 +520,6 @@ def record_findings(paths: list[Path], out: Path, jobs: int, *,
     names = [str(p) for p in paths]
     keys = {name: document_key(Path(name), roots) for name in names}
     if jobs > 1:
-        from concurrent.futures import ProcessPoolExecutor  # noqa: PLC0415
         with ProcessPoolExecutor(max_workers=jobs) as pool:
             for i, (path, res) in enumerate(
                     pool.map(_findings_job, names, chunksize=4), 1):
@@ -648,7 +727,9 @@ def main() -> int:
                          "running the routines")
     ap.add_argument("--diff", type=Path, nargs="+", metavar="RECORD",
                     help="BEFORE (with --findings), or BEFORE AFTER")
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=6,
+                    help="worker processes, for the sweep and --findings "
+                         "alike (1 = serial)")
     args = ap.parse_args()
 
     if args.diff and len(args.diff) > 2:
@@ -707,7 +788,7 @@ def main() -> int:
         if before is not None:
             diff_findings(before, after)
         return 0
-    return sweep(chosen, args.slow)
+    return sweep(chosen, args.slow, jobs=max(1, args.jobs))
 
 
 def _load(path: Path) -> Record:

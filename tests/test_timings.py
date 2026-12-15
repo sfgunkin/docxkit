@@ -80,6 +80,23 @@ def test_a_record_is_written_when_a_caller_ASKS_for_one(tmp_path):
     assert got["steps"][0]["seconds"] >= 0
 
 
+def test_a_SWEEP_records_how_many_documents_it_read(tmp_path):
+    """Seconds over an unknown corpus compare with nothing: 218 s and
+    2,101 s nine days apart could not say whether the code or the corpus
+    had changed. The count rides with the step that printed it, and
+    only with that one."""
+    sweep = ["python", "-c", "print('SWEPT 7 documents, SKIPPED 3 not a "
+                             "document')"]
+    mentions = ["python", "-c", "print('see SWEPT 5 documents above')"]
+
+    GATES.run([("first", OK, False), ("sweep", sweep, False),
+               ("third", mentions, False)],
+              say=lambda _s: None, timings=tmp_path)
+
+    got = json.loads(next(tmp_path.glob("*.json")).read_text(encoding="utf-8"))
+    assert [s.get("documents") for s in got["steps"]] == [None, 7, None]
+
+
 def test_a_FAILED_chain_still_records_what_it_measured(tmp_path):
     """The run that matters most: a chain that died at gate four still
     says how long the three before it took."""
