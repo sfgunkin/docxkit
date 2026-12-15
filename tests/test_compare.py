@@ -1434,7 +1434,7 @@ def test_every_field_word_RECALCULATES_is_masked():
     which is the same gate going quiet the other way round. Either way
     the list here is where the reason gets written down.
     """
-    from docxkit._compare_read import VOLATILE_FIELDS, mask_volatile_fields
+    from docxkit.compare import VOLATILE_FIELDS, mask_volatile_fields
 
     assert set(VOLATILE_FIELDS) == _RECALCULATED_BY_WORD
 
@@ -3212,6 +3212,69 @@ def test_a_DELETE_beside_an_EDITED_neighbour_names_the_deleted_one(tmp_path):
     assert edit["context"].startswith("Children born just after"), edit
 
 
+def _reworded(k: int, word: str) -> str:
+    topic = ("labour", "pensions", "health", "migration", "wages")[k % 5]
+    return (f"Paragraph {k} on {topic}: in these {word} the {topic} share "
+            f"moved by {k}.{k % 7} points between rounds {k} and {k + 1}.")
+
+
+@pytest.mark.parametrize("n", [50, 51, 57])
+def test_a_block_past_the_OLD_cap_still_names_the_paragraph_DELETED(n):
+    """The R38 shape at scale: the first paragraph deleted and one word
+    changed in every other — a terminology pass — is ONE replace block
+    of n against n - 1. The cap counted n x m pairs, so from 51 x 50
+    (2,550 > 2,500) the block fell back to positional pairing and named
+    the LAST paragraph deleted, its links lost (review, 2026-12-15).
+    The pairing can only reach a band of n x 2 cells here."""
+    from docxkit.compare import compare_docs, load_parts
+
+    a = make_parts("".join(para(run(_reworded(k, "countries")))
+                           for k in range(n)))
+    b = make_parts("".join(para(run(_reworded(k, "economies")))
+                           for k in range(1, n)))
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    (gone,) = [s for s in report["structure"] if s["type"] == "DELETE"]
+    assert gone["text"] == _reworded(0, "countries")[:len(gone["text"])]
+    assert [e["word_diff"] for e in report["text"]] == [
+        ['"countries" -> "economies"']] * (n - 1)
+
+
+def test_the_cap_is_on_the_BAND_the_pairing_reaches(monkeypatch):
+    """A block of 7 against 5 can only pair inside a band 3 wide: 5 x 3
+    similarities, not 7 x 5. At a cap of exactly the band it pairs by
+    content and computes nothing outside it; one under, positionally."""
+    from docxkit import _compare_diff as cd
+    from docxkit._compare_read import Para
+
+    left = [Para(para(run(_reworded(k, "countries")))) for k in range(7)]
+    right = [Para(para(run(_reworded(k, "economies")))) for k in (1, 3, 4,
+                                                                  5, 6)]
+    computed = []
+
+    class Counting(cd.SequenceMatcher[str]):
+        def ratio(self) -> float:
+            computed.append(1)
+            return super().ratio()
+
+    def paired() -> list[tuple[int | None, int | None]]:
+        return [(None if x is None else left.index(x),
+                 None if y is None else right.index(y))
+                for x, y in cd._pair_block(left, right)]
+
+    monkeypatch.setattr(cd, "SequenceMatcher", Counting)
+    monkeypatch.setattr(cd, "_PAIR_CAP", 5 * 3)
+
+    assert paired() == [(0, None), (1, 0), (2, None), (3, 1), (4, 2),
+                        (5, 3), (6, 4)]
+    assert len(computed) == 5 * 3
+
+    monkeypatch.setattr(cd, "_PAIR_CAP", 5 * 3 - 1)
+    assert paired() == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4),
+                        (5, None), (6, None)]
+
+
 # ----------------------------------------- machinery a block really lost ---
 #
 # The "Word deleted my hyperlink field" layer, and the one whose false
@@ -4623,6 +4686,53 @@ def test_the_pair_sharing_MOST_slots_in_the_document_pairs_first():
     x, y = foot("word/footer7.xml", 1, 2, 3, 4), foot("word/footer8.xml", 0)
 
     assert pair_parts([one, two], [x, y]) == [(one, y), (two, x)]
+
+
+def _sectioned(stated: list[str | None],
+               footers: dict[str, str]) -> dict[str, bytes]:
+    """One section per entry of `stated`, each naming that footer part as
+    its default or naming none (and inheriting); `footers` is part ->
+    what it prints."""
+    rid = {name: f"rId{i + 10}" for i, name in enumerate(footers)}
+
+    def sect(name: str | None) -> str:
+        ref = (f'<w:footerReference w:type="default" r:id="{rid[name]}"/>'
+               if name else "")
+        return f"<w:sectPr {_RELS_NS}>{ref}</w:sectPr>"
+
+    body = "".join(f"<w:p><w:pPr>{sect(name)}</w:pPr>{run(f'part {k}')}</w:p>"
+                   for k, name in enumerate(stated[:-1]))
+    rels = "".join(f'<Relationship Id="{rid[n]}" Target="{n[len("word/"):]}"/>'
+                   for n in footers)
+    return make_parts(body + para(run("last")) + sect(stated[-1]), extra={
+        "word/_rels/document.xml.rels":
+            f"<Relationships>{rels}</Relationships>",
+        **{n: hdr(para(run(said)), foot=True) for n, said in footers.items()}})
+
+
+def test_a_footer_the_author_DELETED_is_removed_not_the_one_left_untouched():
+    """Five sections; the first prints "Main", the second states the
+    appendix footer and the last three inherit it. The author removes the
+    appendix footer, so all five print "Main". Ranked by shared slots,
+    footer2 shares four with the far footer1 and footer1 only one, so
+    the UNTOUCHED footer was reported removed and the appendix footer
+    rewritten into it — a text edit nobody made (review, 2026-12-15)."""
+    from docxkit._compare_read import load_parts
+    from docxkit.compare import compare_docs
+
+    main, appendix = "Main running footer", "Appendix running footer"
+    a = _sectioned(["word/footer1.xml", "word/footer2.xml", None, None, None],
+                   {"word/footer1.xml": main, "word/footer2.xml": appendix})
+    b = _sectioned(["word/footer1.xml", None, None, None, None],
+                   {"word/footer1.xml": main})
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    assert [(s["type"], s["part"], s["text"]) for s in report["structure"]] \
+        == [("PART REMOVED", "footer2", appendix)]
+    assert report["text"] == []
+    assert [(f["from"], f["to"]) for f in report["furniture"]] == [
+        (f"{appendix} | | 0", f"{main} | | 0")]
 
 
 def test_a_paragraph_carries_WORDS_id_not_the_attribute_it_sits_in():

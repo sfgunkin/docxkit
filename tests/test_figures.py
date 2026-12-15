@@ -263,6 +263,21 @@ def test_section_properties_returns_the_body_sectpr():
     assert section_properties(doc) == sect
 
 
+def test_the_template_is_the_section_AS_IT_STANDS_and_closes():
+    """A body section with a tracked change keeps its OLD properties in a
+    `w:sectPr` of their own inside it. Read to the first close, the
+    template ended inside the change and did not close (review,
+    2026-12-15); and a new section carries the page as it is now, not a
+    revision of a section it never was."""
+    live = '<w:sectPr><w:pgSz w:w="16838" w:h="11906"/>'
+    sect = (f'{live}<w:sectPrChange w:id="5" w:author="x"><w:sectPr>'
+            '<w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:sectPrChange>'
+            "</w:sectPr>")
+    doc = document(para(run("body")) + sect)
+
+    assert section_properties(doc) == live + "</w:sectPr>"
+
+
 def test_section_properties_takes_the_LAST_of_several():
     """`hits[-1]`. A paper that turns landscape for one exhibit carries
     a `w:sectPr` inside a paragraph's properties for every break, and

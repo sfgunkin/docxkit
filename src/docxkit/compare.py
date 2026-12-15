@@ -111,7 +111,6 @@ from ._compare_diff import word_diff as word_diff
 from ._compare_read import COMMENTS_PART as COMMENTS_PART
 from ._compare_read import MEDIA_PART_RE as MEDIA_PART_RE
 from ._compare_read import TEXT_PART_RE as TEXT_PART_RE
-from ._compare_read import VOLATILE_FIELDS as VOLATILE_FIELDS
 from ._compare_read import Doc as Doc
 from ._compare_read import Fields as Fields
 from ._compare_read import Media as Media
@@ -124,6 +123,7 @@ from ._compare_read import load_parts as load_parts
 from ._compare_read import mask_volatile_fields as mask_volatile_fields
 from ._compare_read import pair_parts as pair_parts
 from ._compare_render import render as render
+from ._xml import VOLATILE_FIELDS as VOLATILE_FIELDS
 from ._xml import word_minted
 
 __all__ = [

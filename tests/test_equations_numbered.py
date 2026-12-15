@@ -76,6 +76,27 @@ def test_the_width_is_the_SECTIONS_holding_the_equation():
     assert widths(second) == [625, 12240 - 2880 - 1250, 625]
 
 
+def test_an_EMPTY_section_is_its_own_and_takes_no_width_from_the_next():
+    """`<w:sectPr/>` closes a section with every property at its
+    default, so the equation before it gets the 9,360 default. Read to
+    the next close, as the section reader did until 2026-12-15, that
+    section ran into the landscape one after it and the equation was
+    fitted to a page it is not on. The landscape section's own equation
+    is still landscape and the body's portrait."""
+    empty = "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>"
+    xml = make_parts(eq(" (1)") + empty + eq(" (2)") + LANDSCAPE
+                     + eq(" (3)") + PORTRAIT)[DOCUMENT].decode()
+
+    out, n = equations.number_displays(xml)
+
+    assert n == 3
+    assert [widths(g) for g in re.findall(r"<w:tblGrid>.*?</w:tblGrid>",
+                                          out)] == [
+        [625, 9360 - 1250, 625],
+        [625, 15840 - 2160 - 1250, 625],
+        [625, 12240 - 2880 - 1250, 625]]
+
+
 def test_numbering_TWICE_moves_nothing_the_second_time():
     xml = make_parts(eq(" (A.2)") + PORTRAIT)[DOCUMENT].decode()
     once, n1 = equations.number_displays(xml)

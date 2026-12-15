@@ -26,16 +26,14 @@ from typing import TypedDict
 
 from ._xml import (
     COMMENTS,
-    FLDCHAR_RE,
-    INSTR_RE,
     MT_RE,
     OMML_STRUCT_RE,
     PARA_RE,
     PICTURE_RE,
-    T_PARTS_RE,
     WT_RE,
     Parts,
     live_properties,
+    mask_volatile_fields,
     own_properties,
     printed_text,
 )
@@ -615,150 +613,6 @@ SETTINGS_PART = "word/settings.xml"
 #: Report order, so two runs list their parts the same way.
 _PART_RANK = ("document", "footnotes", "endnotes", "header", "footer")
 
-#: Field types whose cached RESULT is a rendering artifact, not content.
-#: Word stores the page an instance last happened to be laid out on, so
-#: two copies of one document disagree: in this corpus DSI's footer1.xml
-#: caches "2" in 34 files and "11" in 38, and LI's caches "2", "1",
-#: "Page 1" and "Page  of" (that last from a field never rendered).
-#: Diffing those raw would have failed every paper's --expect-clean on
-#: the day headers were included. Only the RESULT is masked — the field
-#: code is left alone, so a field the author replaced with typed text
-#: still reports as a text change.
-VOLATILE_FIELDS = frozenset({
-    "PAGE", "NUMPAGES", "SECTIONPAGES", "PAGEREF", "DATE", "TIME",
-    "CREATEDATE", "SAVEDATE", "PRINTDATE", "EDITTIME", "REVNUM",
-    "FILENAME", "FILESIZE", "LASTSAVEDBY", "NUMCHARS", "NUMWORDS",
-})
-
-FLDSIMPLE_RE = re.compile(
-    r'<w:fldSimple\b[^>]*w:instr="([^"]*)"[^>]*>(?:(?!</?w:fldSimple).)*'
-    r"</w:fldSimple>", re.DOTALL)
-
-
-def _keyword(instr: str) -> str:
-    """A field instruction's type: ``' PAGE  \\* MERGEFORMAT '`` -> PAGE."""
-    words = html.unescape(instr).split()
-    return words[0].upper() if words else ""
-
-
-def _mask_text(xml: str, token: str) -> str:
-    """Replace the ``<w:t>`` text in `xml` with `token`, once."""
-    first = True
-
-    def sub(m: re.Match[str]) -> str:
-        nonlocal first
-        keep = token if first else ""
-        first = False
-        return m.group(1) + keep + m.group(3)
-
-    return T_PARTS_RE.sub(sub, xml)
-
-
-#: One field's own marks: its ``begin``, its ``separate`` if it has a
-#: cached result, and its ``end``.
-_Marks = tuple[re.Match[str], re.Match[str] | None, re.Match[str]]
-
-
-def _field_marks(xml: str) -> list[_Marks]:
-    r"""Every fldChar field in `xml` as its OWN marks, in the order the
-    fields begin — so a parent comes before anything nested in it.
-
-    The separator was once ``SEPARATE_RE.search(body)`` — the FIRST one
-    in the field's span — and a field Word writes inside another's
-    INSTRUCTION half puts its own separator there first. The mask then
-    began at the INNER field's cached result, so on a `PAGEREF` whose
-    instruction half holds a `REF _Toc1`:
-
-        in :  …<w:fldChar separate/>…<w:t>Table 3</w:t>…<w:t>17</w:t>
-        out:  …<w:fldChar separate/>…<w:t>«F:PAGEREF»</w:t>…<w:t></w:t>
-
-    `compare` mangles both sides identically, so an edit turning that
-    "Table 3" into "Table 5" reached no layer and `--expect-clean`
-    printed OK over it (backlog S1, 2026-09-16).
-
-    dc8bdc8 paired the separator with the field's begin by depth, but it
-    walked the span :func:`_xml.field_spans` hands back, and those spans
-    have RUN boundaries: from the ``<w:r>`` of the run holding the begin
-    to the ``</w:r>`` of the run holding the end. CT_R allows any number
-    of run-content elements in one run, and a document Word did not
-    write puts several there, so both edges carried someone else's
-    content (2026-09-17):
-
-    * after the ``end``, prose. The mask ran on to the ``</w:r>`` and
-      blanked " of the 2024 report." after a page number, and an edit to
-      it passed `--expect-clean` — the same false negative from the
-      other side.
-    * before the ``begin``, another field's ``fldChar``. An earlier
-      ``end`` put this field's own separator at depth 0, where it was
-      never found, and the page number stayed in the text: a TEXT change
-      between any two copies, and a regression, since `SEPARATE_RE`
-      had masked it. A parent's ``begin`` there made the walk return
-      the PARENT's separator instead.
-
-    So the marks are paired here, in one walk over the whole part, by a
-    stack of the fields still open: a ``separate`` belongs to the
-    innermost of them (the first one it meets — a second is not a
-    result's start), and an ``end`` closes that field. No run boundary
-    enters into it. `field_spans` answers which RUNS a field occupies,
-    for the callers that splice runs; this one asks where a cached
-    result begins and ends, which is a question about the marks. A
-    field whose ``end`` never comes is not returned, the same refusal
-    `field_spans` makes.
-    """
-    out: list[_Marks] = []
-    open_fields: list[tuple[re.Match[str], re.Match[str] | None]] = []
-    for m in FLDCHAR_RE.finditer(xml):
-        kind = m.group(1)
-        if kind == "begin":
-            open_fields.append((m, None))
-        elif kind == "end" and open_fields:
-            begin, sep = open_fields.pop()
-            out.append((begin, sep, m))
-        elif kind == "separate" and open_fields and open_fields[-1][1] is None:
-            open_fields[-1] = (open_fields[-1][0], m)
-    return sorted(out, key=lambda marks: marks[0].start())
-
-
-def mask_volatile_fields(xml: str) -> str:
-    """Neutralise cached PAGE/DATE/... results, leaving the field intact.
-
-    A cached result is what lies between a field's own ``separate`` and
-    its own ``end``, and the field's type is read from the instructions
-    between its ``begin`` and ``end`` — both measured at the marks, not
-    at the runs that hold them (see :func:`_field_marks`).
-    """
-    regions: list[tuple[int, int, str]] = []
-    for begin, sep, end in _field_marks(xml):
-        instr = INSTR_RE.findall(xml, begin.end(), end.start())
-        kw = _keyword(" ".join(instr))
-        if kw not in VOLATILE_FIELDS:
-            continue
-        if sep is None:                  # no cached result to mask
-            continue
-        result_at = sep.end()
-        # _field_marks yields outermost-first, so a nested field whose
-        # result falls INSIDE a region already claimed is covered by it.
-        # One in the parent's INSTRUCTION half is not: it sits before
-        # that region and carries a cached value of its own, which two
-        # copies of a document disagree about like any other. So this
-        # asks every claimed region rather than only the last — with an
-        # instruction-half region in the list, the last is no longer the
-        # rightmost, and the regions are no longer in document order.
-        if any(s <= result_at < e for s, e, _ in regions):
-            continue
-        regions.append((result_at, end.start(), kw))
-    out = xml
-    for s, e, kw in sorted(regions, reverse=True):  # right to left
-        out = out[:s] + _mask_text(out[s:e], f"«F:{kw}»") + out[e:]
-
-    def simple(m: re.Match[str]) -> str:
-        kw = _keyword(m.group(1))
-        if kw not in VOLATILE_FIELDS:
-            return m.group(0)
-        return _mask_text(m.group(0), f"«F:{kw}»")
-
-    return FLDSIMPLE_RE.sub(simple, out)
-
 
 #: The binary parts a READER sees. Not compared until 2026-08-24, and
 #: the STRUCTURE layer's own header said "part added / removed" the
@@ -1136,24 +990,13 @@ def load_parts(raw: Parts, path: str = "") -> Doc:
     parts = [Part(n, raw[n].decode("utf-8"), cascade,
                   slots=slots.get(n, frozenset()))
              for n in sorted(raw, key=_rank) if TEXT_PART_RE.match(n)]
+    # `furniture_pages` reads each footer through `mask_volatile_fields`
+    # itself, as every other layer here does: unmasked, the first
+    # pair_oracle run (2026-11-28, 240 pairs) reported a footer change in
+    # every pair whose last save happened to stop on another page.
     return Doc(path, parts, _read_comments(raw), _media_of(raw),
-               drawn_media(raw),
-               furniture=furniture_pages(_masked_furniture(raw)),
+               drawn_media(raw), furniture=furniture_pages(raw),
                sections=section_properties(raw))
-
-
-def _masked_furniture(raw: Parts) -> Parts:
-    """`raw` with each header and footer's cached PAGE/DATE results
-    masked, as every other layer reads them. Unmasked, the first
-    pair_oracle run (2026-11-28, 240 pairs) reported a footer change in
-    every pair whose last save happened to stop on another page: "9 |
-    PAGE" against "1 | PAGE"."""
-    return {n: (mask_volatile_fields(b.decode("utf-8", "replace"))
-                .encode("utf-8") if _HDR_FTR_PART_RE.match(n) else b)
-            for n, b in raw.items()}
-
-
-_HDR_FTR_PART_RE = re.compile(r"^word/(?:header|footer)\d*\.xml$")
 
 
 def load(path: str) -> Doc:
@@ -1223,14 +1066,22 @@ def pair_parts(a: list[Part],
 
 
 def _by_slots(a: list[Part], b: list[Part]) -> dict[str, Part]:
-    """A's parts matched to B's by the slots they share: the pairs that
-    share MOST first, across the whole document, then the same name,
-    then A's order. Not each A part's best taken in A's order — an
-    earlier part took the B part a later one shared more slots with, and
-    the later one fell to name or text pairing (review, 2026-12-08)."""
+    """A's parts matched to B's by the slots they share: a pair that
+    prints the SAME text first, then the pairs that share most, across
+    the whole document, then the same name, then A's order. Not each A
+    part's best taken in A's order — an earlier part took the B part a
+    later one shared more slots with, and the later one fell to name or
+    text pairing (review, 2026-12-08).
+
+    Text before the count, because the count includes INHERITED slots:
+    a section-specific footer the author deleted shares every later
+    section with the footer that now fills them, and outranked that
+    footer's untouched original — which was reported removed, beside a
+    text edit nobody made (review, 2026-12-15)."""
     order = {pa.name: i for i, pa in enumerate(a)}
     pairs = [(pa, pb) for pa in a for pb in b if pa.slots & pb.slots]
-    pairs.sort(key=lambda p: (-len(p[0].slots & p[1].slots),
+    pairs.sort(key=lambda p: (p[0].blob != p[1].blob,
+                              -len(p[0].slots & p[1].slots),
                               p[0].name != p[1].name, order[p[0].name]))
     match: dict[str, Part] = {}
     taken: set[str] = set()

@@ -555,9 +555,15 @@ def _heading_change(pa: Para, pb: Para) -> str:
     return f"HEADING LEVEL {pa.heading} -> {pb.heading}"
 
 
-#: Above this many candidate pairs a replace block keeps the positional
-#: pairing: the similarity table is one word-level match per pair, and a
-#: block that large is a rewrite in which no pairing reads better.
+#: Above this many similarities a replace block keeps the positional
+#: pairing: each is one word-level match, and a block that needs this
+#: many is a rewrite in which no pairing reads better. Counted over the
+#: BAND the pairing can reach (:func:`_pair_block`), not over every
+#: n x m pair: counted that way, a terminology pass through 51
+#: paragraphs with one of them deleted (51 x 50 = 2,550) was paired by
+#: position and named the last paragraph deleted, with its links lost —
+#: the backlog's S2 of 2026-11-29 back again at that size, over a block
+#: whose band is 100 cells (review, 2026-12-15).
 _PAIR_CAP = 2500
 
 
@@ -581,39 +587,50 @@ def _pair_block(left: list[Para], right: list[Para],
     insertions (`tools/pair_oracle.py`, 2026-11-30).
     """
     n, m = len(left), len(right)
-    if n == m or n * m > _PAIR_CAP:
+    width = abs(n - m)
+    if n == m or min(n, m) * (width + 1) > _PAIR_CAP:
         return [(left[k] if k < n else None, right[k] if k < m else None)
                 for k in range(max(n, m))]
+
+    # Only the LONGER side may skip, and only while it stays at least as
+    # long as the other, so from (0, 0) the walk keeps j - i (the right
+    # longer) or i - j (the left longer) within 0..width: a band of
+    # width + 1 cells per row. Nothing outside it is reachable, so
+    # nothing outside it is computed — the full n x m table was 9 s on
+    # a 500 x 499 block, and the band gives the same pairs.
+    def band(i: int) -> range:
+        lo = i if m > n else i - width
+        return range(max(lo, 0), min(lo + width, m) + 1)
+
     words_a = [_norm_glyph(p.text).split() for p in left]
     words_b = [_norm_glyph(p.text).split() for p in right]
-    sim = [[SequenceMatcher(None, wa, wb, autojunk=False).ratio()
-            for wb in words_b] for wa in words_a]
-    # best[i][j]: the largest total over left[i:], right[j:], every
-    # paragraph of the shorter remainder paired. Only the LONGER side may
-    # skip, and only while it stays at least as long as the other.
+    sim = {(i, j): SequenceMatcher(None, words_a[i], words_b[j],
+                                   autojunk=False).ratio()
+           for i in range(n) for j in band(i) if j < m}
+    # best[i, j]: the largest total over left[i:], right[j:], every
+    # paragraph of the shorter remainder paired.
     neg = float("-inf")
-    best = [[neg] * (m + 1) for _ in range(n + 1)]
-    best[n][m] = 0.0
+    best = {(n, m): 0.0}
     for i in range(n, -1, -1):
-        for j in range(m, -1, -1):
+        for j in reversed(band(i)):
             if i == n and j == m:
                 continue
             cands = []
             if i < n and j < m:
-                cands.append(sim[i][j] + best[i + 1][j + 1])
+                cands.append(sim[i, j] + best[i + 1, j + 1])
             if i < n and n - i > m - j:
-                cands.append(best[i + 1][j])
+                cands.append(best[i + 1, j])
             if j < m and m - j > n - i:
-                cands.append(best[i][j + 1])
-            best[i][j] = max(cands, default=neg)
+                cands.append(best[i, j + 1])
+            best[i, j] = max(cands, default=neg)
     pairs: list[tuple[Para | None, Para | None]] = []
     i = j = 0
     while i < n or j < m:
         if (i < n and j < m
-                and best[i][j] == sim[i][j] + best[i + 1][j + 1]):
+                and best[i, j] == sim[i, j] + best[i + 1, j + 1]):
             pairs.append((left[i], right[j]))
             i, j = i + 1, j + 1
-        elif i < n and n - i > m - j and best[i][j] == best[i + 1][j]:
+        elif i < n and n - i > m - j and best[i, j] == best[i + 1, j]:
             pairs.append((left[i], None))
             i += 1
         else:

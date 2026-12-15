@@ -37,6 +37,7 @@ from ._xml import (
     Parts,
     editable_text,
     element_spans,
+    live_section,
     matching_close,
     visible_text,
 )
@@ -235,7 +236,7 @@ def probe(path: str | Path, phrases: tuple[str, ...] = (), *,
         rep.bookmarks.append((m.group(1), where))
 
     for sect in SECTPR_RE.findall(doc):
-        o = _PGSZ_RE.search(sect)
+        o = _PGSZ_RE.search(live_section(sect))
         rep.sections.append(o.group(1) if o else "portrait")
 
     # exhibit captions, what follows them, and the section they close
@@ -255,7 +256,7 @@ def probe(path: str | Path, phrases: tuple[str, ...] = (), *,
         for nxt in blocks[i:i + 8]:
             s = SECTPR_RE.search(nxt)
             if s:
-                o = _PGSZ_RE.search(s.group(0))
+                o = _PGSZ_RE.search(live_section(s.group(0)))
                 orient = o.group(1) if o else "portrait"
                 break
         rep.exhibits.append((cap.group(1), follows, orient))

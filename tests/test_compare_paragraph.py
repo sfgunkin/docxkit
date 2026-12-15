@@ -184,6 +184,24 @@ def test_a_heading_GAINED_or_RE_LEVELLED_is_structure_too(tmp_path, before,
     assert [s["type"] for s in report["structure"]] == [label]
 
 
+@pytest.mark.parametrize(("before", "after", "labels"), [
+    ("", '<w:outlineLvl w:val="9"/>', []),
+    ('<w:pStyle w:val="Heading2"/>',
+     '<w:pStyle w:val="Heading2"/><w:outlineLvl w:val="9"/>',
+     ["HEADING LOST (was level 2)"]),
+], ids=["body-text-stays-body", "heading-set-to-body-text"])
+def test_outline_level_NINE_is_BODY_TEXT_in_the_structure_layer(
+        tmp_path, before, after, labels):
+    """`w:outlineLvl w:val="9"` is Word's "Body Text": a paragraph set to
+    it is out of the outline. Read as a level, one stayed prose was
+    reported HEADING ADDED (level 6), and a heading set to body text
+    HEADING LEVEL 2 -> 6 (review, 2026-12-15)."""
+    report = compare(*_pair(tmp_path, _para(before, text="Data"),
+                            _para(after, text="Data"), styles=HEADINGS))
+
+    assert [s["type"] for s in report["structure"]] == labels
+
+
 def test_a_restyle_that_renders_the_same_still_NAMES_the_style(tmp_path):
     """`RefBased` resolves to every property `Reference` has, so the
     resolved claims are equal, and a style swap was invisible here."""

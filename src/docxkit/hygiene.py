@@ -27,9 +27,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from ._xml import (
-    _SECTPR_OPEN_RE as _SECTPR_OPEN,
-)
-from ._xml import (
     COMMENT_RANGE_START_RE,
     COMMENT_REFERENCE_RE,
     COMMENTS,
@@ -42,16 +39,24 @@ from ._xml import (
     element_spans,
     escape,
     live_properties,
+    live_section,
+    mask_volatile_fields,
     own_properties,
     set_para_property,
     text_parts,
     visible_text,
 )
 from ._xml import (
+    HDR_FTR_PART_RE as _HDR_FTR_RE,
+)
+from ._xml import (
     append_before_close as _append_before_close,
 )
+from ._xml import (
+    section_spans as _section_spans,
+)
 from .errors import PackageError
-from .package import CORE_PART, core_property, set_core_property
+from .package import CORE_PART, core_property, rels_name, set_core_property
 
 __all__ = [
     "CARRIED_PROPERTIES",
@@ -89,9 +94,9 @@ _DOC_RELS = "word/_rels/document.xml.rels"
 _PKG_RELS = "_rels/.rels"
 _ID_RE = re.compile(r'\bId="rId(\d+)"')
 _TARGET_RE = re.compile(r'\bTarget="([^"]+)"')
-#: The two part kinds a section references BY NAME as well as by
-#: relationship, so restoring the part is only half of putting one back.
-_HDR_FTR_RE = re.compile(r"^word/(?:header|footer)\d+\.xml$")
+# `_HDR_FTR_RE` (`_xml.HDR_FTR_PART_RE`): the two part kinds a section
+# references BY NAME as well as by relationship, so restoring the part
+# is only half of putting one back.
 _SECT_REF_RE = re.compile(r"<w:(?:header|footer)Reference\b[^>]*/>")
 
 #: What ``docProps/core.xml`` says about the DOCUMENT, as against what it
@@ -184,63 +189,78 @@ def strip_parts(parts: Parts,
     return dropped
 
 
-_MEDIA = "word/media/"
+#: The folders of what a drawing brings into the package: pictures,
+#: embedded objects and workbooks, and charts with their style and
+#: colour parts. A part in one is kept by being REACHED (:func:`_reached`).
+_OBJECTS = ("word/media/", "word/embeddings/", "word/charts/")
 _REL_ID_RE = re.compile(r'\bId="([^"]+)"')
+_RELATIONSHIP_RE = re.compile(r"<Relationship\b[^>]*/>")
 
 
-def _rels_source(rels_name: str) -> str:
-    """The part a rels file describes: ``word/_rels/document.xml.rels``
-    describes ``word/document.xml``; the package's own, none."""
-    folder, _, base = rels_name.rpartition("_rels/")
-    return folder + base.removesuffix(".rels")
+def _reached(parts: Parts) -> set[str]:
+    """Every part under :data:`_OBJECTS` that a PRESENT document part
+    still draws, directly or through what it draws.
 
-
-def _media_in_use(parts: Parts) -> set[str]:
-    """Every ``word/media`` part a PRESENT part still draws.
-
-    Used means named twice: a relationship of the part points at the
-    picture, and the part's own XML carries that relationship's id —
-    ``r:embed`` for DrawingML, ``r:link``, ``r:id`` for a VML
-    ``v:imagedata``. An accept deletes the drawing and leaves the
+    From a document part — the body, a header, the notes — used means
+    named twice: a relationship of the part points at the object, and
+    the part's own XML carries that relationship's id (``r:embed`` for
+    DrawingML, ``r:link``, ``r:id`` for a chart or a VML
+    ``v:imagedata``). An accept deletes the drawing and leaves the
     relationship, so the relationship alone proves nothing.
+
+    From an object, every relationship counts: Word relates a chart's
+    style and colour parts with no id in the chart at all, and they are
+    the chart's as long as the chart is drawn.
+
+    Reached, not merely referenced: the pictures of `word/media` alone
+    were asked about once, so a chart deleted by an accept kept its
+    workbook, its style parts and its fill — the fill counted as drawn,
+    since the chart that drew it was still in the package (review,
+    2026-12-15).
     """
-    used: set[str] = set()
-    for rels in (n for n in parts if _is_rels(n)):
-        source = parts.get(_rels_source(rels))
-        if source is None:
+    reached: set[str] = set()
+    todo = [n for n in parts
+            if not _is_rels(n) and not n.startswith(_OBJECTS)]
+    while todo:
+        source = todo.pop()
+        rels = rels_name(source)
+        if rels not in parts:
             continue
-        text = source.decode("utf-8", "replace")
-        for entry in re.findall(r"<Relationship\b[^>]*/>",
-                                parts[rels].decode("utf-8")):
+        object_ = source.startswith(_OBJECTS)
+        text = "" if object_ else parts[source].decode("utf-8", "replace")
+        for entry in _RELATIONSHIP_RE.findall(parts[rels].decode("utf-8")):
             target, rid = _TARGET_RE.search(entry), _REL_ID_RE.search(entry)
             if _external(entry) or target is None or rid is None:
                 continue
             name = _resolve(rels, target.group(1))
-            if name.startswith(_MEDIA) and f'"{rid.group(1)}"' in text:
-                used.add(name)
-    return used
+            if (name.startswith(_OBJECTS) and name not in reached
+                    and (object_ or f'"{rid.group(1)}"' in text)):
+                reached.add(name)
+                todo.append(name)
+    return reached
 
 
 def prune_media(parts: Parts, *, was: Parts) -> list[str]:
-    """Drop the pictures `was` drew and `parts` no longer does.
+    """Drop the pictures, charts and embedded objects `was` drew and
+    `parts` no longer does (:func:`_reached`).
 
-    Mutates `parts` and returns the names removed, each with its
-    relationship and any content-type Override (:func:`strip_parts`).
-    Word drops an unreferenced media part on its next save, and an XML
-    accept does not: AFI r7's redline replaced three figures, each a
-    deleted drawing beside an inserted one, and the accepted package
-    held 19 media relationships where the clean build it reproduces
-    held 16 (2026-12-11). The author's first save would then have shown
-    in `ingest` as a change nobody made.
+    Mutates `parts` and returns the names removed — each object's own
+    rels among them — each with its relationship and any content-type
+    Override (:func:`strip_parts`). Word drops an unreferenced media
+    part on its next save, and an XML accept does not: AFI r7's redline
+    replaced three figures, each a deleted drawing beside an inserted
+    one, and the accepted package held 19 media relationships where the
+    clean build it reproduces held 16 (2026-12-11). The author's first
+    save would then have shown in `ingest` as a change nobody made.
 
-    Only what the change from `was` made unused: a picture nothing drew
+    Only what the change from `was` made unused: an object nothing drew
     in `was` either is not this function's to judge.
     """
-    if not any(n.startswith(_MEDIA) for n in parts):
+    if not any(n.startswith(_OBJECTS) for n in parts):
         return []
-    gone = sorted(n for n in _media_in_use(was) - _media_in_use(parts)
-                  if n in parts)
-    return strip_parts(parts, tuple(gone)) if gone else []
+    gone = {n for n in _reached(was) - _reached(parts) if n in parts}
+    gone |= {rels_name(n) for n in gone if rels_name(n) in parts}
+    return strip_parts(parts, tuple(sorted(gone))) if gone else []
 
 
 def _free_rid(rels_xml: str, wanted: str) -> str:
@@ -325,19 +345,19 @@ def restore_parts(parts: Parts, source: Parts,
     # data store's own. A rels part that came across in `missing` is
     # already the source's, byte for byte, and must not be added to.
     rid_for: dict[str, str] = {}
-    for rels_name in sorted(n for n in source if _is_rels(n)):
-        if rels_name in missing or rels_name not in parts:
+    for rels_part in sorted(n for n in source if _is_rels(n)):
+        if rels_part in missing or rels_part not in parts:
             continue
-        rels = parts[rels_name].decode("utf-8")
+        rels = parts[rels_part].decode("utf-8")
         for m in re.finditer(r"<Relationship\b[^>]*/>",
-                             source[rels_name].decode("utf-8")):
+                             source[rels_part].decode("utf-8")):
             target = _TARGET_RE.search(m.group(0))
             if target is None or _external(m.group(0)):
                 continue
-            name = _resolve(rels_name, target.group(1))
+            name = _resolve(rels_part, target.group(1))
             if name not in missing:
                 continue
-            if (held := _rid_for(rels, rels_name, name)) is not None:
+            if (held := _rid_for(rels, rels_part, name)) is not None:
                 rid_for[name] = held           # already pointing at it
                 continue
             was = _ID_RE.search(m.group(0))
@@ -346,7 +366,7 @@ def restore_parts(parts: Parts, source: Parts,
             rels = _append_before_close(
                 rels, "</Relationships>", entry)
             rid_for[name] = rid
-        parts[rels_name] = rels.encode("utf-8")
+        parts[rels_part] = rels.encode("utf-8")
 
     _restore_section_references(parts, source, missing, rid_for)
 
@@ -362,7 +382,7 @@ def restore_parts(parts: Parts, source: Parts,
     # out too, as `_unrename_furniture` declines the same case.
     displaced = sorted(n for n in shown if n not in missing
                        and not _section_bound(parts, n)
-                       and _part_rels(n) not in parts)
+                       and rels_name(n) not in parts)
     if displaced:
         strip_parts(parts, tuple(displaced))
 
@@ -483,13 +503,19 @@ def _furniture_print(blob: bytes) -> str:
 
     Not the bytes. Compare re-serialises every part it keeps (rsids,
     namespaces, run splits), so a byte test calls the same footer two
-    footers. Field RESULTS are kept: Compare carries the cached page
-    number across, measured on Month_of_birth R33 (2026-11-27).
+    footers. Nor a cached PAGE or DATE result
+    (:func:`_xml.mask_volatile_fields`, the masking `compare` reads every
+    part through): Compare carries the cached page number across
+    (Month_of_birth R33, 2026-11-27), but a Word save does not, and with
+    the cache kept every gate here went red over a page the field had
+    last rendered on — or blind to a renamed footer whose cache had
+    moved — where `compare` saw the same footer (review, 2026-12-15).
     """
     # A text box is written twice, the DrawingML shape and its VML
     # fallback; read once, "Official Use Only" printed as itself twice
     # (API7/8, VLI 6/7, measured 2026-11-28).
-    xml = _drop_fallbacks(blob.decode("utf-8", "replace"))
+    xml = _drop_fallbacks(mask_volatile_fields(
+        blob.decode("utf-8", "replace")))
     text = "".join(re.findall(r"<w:t\b[^>/]*>([^<]*)</w:t>", xml))
     codes = re.findall(r"<w:instrText\b[^>]*>([^<]*)</w:instrText>", xml)
     codes += re.findall(r'\bw:instr="([^"]*)"', xml)
@@ -529,13 +555,24 @@ def _unrename_furniture(parts: Parts, source: Parts,
     own (a header with a picture): those would need their media carried
     too, and `furniture_changes` then reports what is left instead of
     this guessing.
+
+    Every section of Compare's that prints the part is judged, against
+    what the source's section PRINTS (:func:`_inherited`) and against
+    the bytes Compare wrote. Compare writes inherited references out, so
+    a later section names the renamed part where the source states
+    nothing; asked of the stated map, or of the source bytes the first
+    section's turn had already put under that name, those references
+    were no rename and stayed — pointing at the source's empty even
+    footer, so every later section lost its page number (review,
+    2026-12-15).
     """
     if DOCUMENT not in parts or DOCUMENT not in source:
         return []
     want = {n for n in missing if _HDR_FTR_RE.match(n)}
     if not want:
         return []
-    src_map = _furniture_map(source)
+    src_map = _inherited(_furniture_map(source))
+    compared = dict(parts)              # what Compare wrote, before any swap
     doc = parts[DOCUMENT].decode("utf-8")
     rels = parts.get(_DOC_RELS, b"").decode("utf-8", "replace")
     cuts: list[tuple[int, int]] = []
@@ -551,11 +588,11 @@ def _unrename_furniture(parts: Parts, source: Parts,
                          and (t := _TARGET_RE.search(m.group(0)))), None)
             owner = src_map[at].get(key)
             if (held is None or owner is None or owner == held
-                    or owner not in want or held not in parts
-                    or _furniture_print(parts[held])
+                    or owner not in want or held not in compared
+                    or _furniture_print(compared[held])
                     != _furniture_print(source[owner])):
                 continue
-            own_rels = _part_rels(held)
+            own_rels = rels_name(held)
             if own_rels in parts or own_rels in source:
                 continue
             cuts.append((lo, hi))
@@ -609,8 +646,8 @@ def unrenumber_furniture(parts: Parts, source: Parts) -> list[str]:
     rename = {held: next(iter(owners)) for held, owners in wanted.items()
               if len(owners) == 1 and held in parts
               and next(iter(owners)) in source
-              and _part_rels(held) not in parts
-              and _part_rels(next(iter(owners))) not in source
+              and rels_name(held) not in parts
+              and rels_name(next(iter(owners))) not in source
               and _furniture_print(parts[held])
               == _furniture_print(source[next(iter(owners))])}
     targets = Counter(rename.values())
@@ -654,12 +691,6 @@ def unrenumber_furniture(parts: Parts, source: Parts) -> list[str]:
             for held, entry in sorted(override.items())))
         parts[_CONTENT_TYPES] = types.encode("utf-8")
     return [f"{held} -> {owner}" for held, owner in sorted(rename.items())]
-
-
-def _part_rels(name: str) -> str:
-    """The relationship part of `name`: ``word/_rels/footer1.xml.rels``."""
-    folder, leaf = posixpath.split(name)
-    return posixpath.join(folder, "_rels", f"{leaf}.rels")
 
 
 def furniture_changes(parts: Parts, source: Parts) -> list[str]:
@@ -835,7 +866,7 @@ def _page_switches(parts: Parts) -> tuple[bool, list[bool]]:
     doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
     settings = parts.get("word/settings.xml", b"").decode("utf-8", "replace")
     return (_switched_on(settings, "evenAndOddHeaders"),
-            [_switched_on(_SECTPR_CHANGE_RE.sub("", doc[lo:hi]), "titlePg")
+            [_switched_on(live_section(doc[lo:hi]), "titlePg")
              for lo, hi in _section_spans(doc)])
 
 
@@ -943,7 +974,7 @@ def section_properties(parts: Parts) -> list[dict[str, str]]:
     doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
     out: list[dict[str, str]] = []
     for lo, hi in _section_spans(doc):
-        sect = _SECTPR_CHANGE_RE.sub("", doc[lo:hi])
+        sect = live_section(doc[lo:hi])
         props: dict[str, str] = {}
         for tag, attrs in _SECTION_PROPS:
             # Its attributes, of either form: the slash captured, since
@@ -987,7 +1018,7 @@ def _external(entry: str) -> bool:
     return 'TargetMode="External"' in entry
 
 
-def _resolve(rels_name: str, target: str) -> str:
+def _resolve(rels_part: str, target: str) -> str:
     """A relationship Target read as a PART NAME.
 
     A Target is relative to the folder of the part its rels file
@@ -1009,19 +1040,19 @@ def _resolve(rels_name: str, target: str) -> str:
     # `hygiene` operation that restores or strips a part did not.
     # Nothing here has been seen to write that spelling; what earns the
     # change is that two readers of one format had drifted apart.
-    base = posixpath.dirname(posixpath.dirname(rels_name))
+    base = posixpath.dirname(posixpath.dirname(rels_part))
     flat = target.replace(chr(92), "/")
     return posixpath.normpath(posixpath.join(base, flat)).lstrip("/")
 
 
-def _rid_for(rels_xml: str, rels_name: str, part: str) -> str | None:
+def _rid_for(rels_xml: str, rels_part: str, part: str) -> str | None:
     """The id of the relationship pointing at `part`, if there is one."""
     for m in re.finditer(r"<Relationship\b[^>]*/>", rels_xml):
         target = _TARGET_RE.search(m.group(0))
         rid = re.search(r'\bId="([^"]*)"', m.group(0))
         if (target is not None and rid is not None
                 and not _external(m.group(0))
-                and _resolve(rels_name, target.group(1)) == part):
+                and _resolve(rels_part, target.group(1)) == part):
             return rid.group(1)
     return None
 
@@ -1056,55 +1087,20 @@ def _section_bound(pkg: Parts, part: str) -> bool:
                      rf'r:id="{re.escape(rid)}"', doc) is not None
 
 
-#: Both spellings of a section. `element_spans` deliberately skips a
-#: SELF-CLOSING element — an empty `<w:p/>` is a paragraph with no
-#: content and not the start of one — and for `w:sectPr` that skip is
-#: silent data loss: a section with every property left at its default
-#: is written `<w:sectPr/>`, is a section, and simply does not appear in
-#: the list. Pairing source to target BY POSITION across two lists that
-#: count differently is how a footer ends up wired to the wrong section,
-#: with the reference present, the orphan check satisfied, and the build
-#: reporting the part carried across.
-_SECTPR_CLOSE = "</w:sectPr>"
-#: A tracked change to section properties keeps the OLD ones as a
-#: `w:sectPr` inside `w:sectPrChange`, inside the section it changes.
-_SECTPR_CHANGE_RE = re.compile(
-    r"<w:sectPrChange\b[^>]*/>|<w:sectPrChange\b.*?</w:sectPrChange>",
-    re.DOTALL)
-
-
-def _section_spans(xml: str) -> list[tuple[int, int]]:
-    """Every `w:sectPr`, empty ones included, in document order.
-
-    The open tag is matched first and the two forms told apart after,
-    because an alternation cannot do it: in
-    `<w:sectPr\b[^>]*(?:/>|>.*?</w:sectPr>)` the character class is
-    happy to eat the closing SLASH, so `/>` fails, the second branch
-    matches the `>` that is left, and one span runs from an empty
-    section to the END of the next one. Written that way first, and it
-    put the restored reference outside the section entirely.
-
-    The old properties a ``w:sectPrChange`` keeps are a ``w:sectPr`` too,
-    nested in the section they belong to. They are not a section: the
-    span runs to the section's OWN close, and the nested one is skipped.
-    Counted as one, a Compare redline had a section more than its source
-    and the furniture readers took the old ``w:titlePg`` (review of
-    ec8534e, 2026-11-28).
-    """
-    out: list[tuple[int, int]] = []
-    done = 0
-    for m in _SECTPR_OPEN.finditer(xml):
-        if m.start() < done:                # nested in a sectPrChange
-            continue
-        if m.group(1):
-            out.append((m.start(), m.end()))
-            continue
-        end = _balanced_end(xml, _SECTPR_OPEN, _SECTPR_CLOSE, m.end())
-        if end is None:                     # malformed; not ours to repair
-            continue
-        out.append((m.start(), end))
-        done = end
-    return out
+# `_section_spans` is `_xml.section_spans`, the package's one section
+# reader, which this module had to itself until 2026-12-15. Not
+# `element_spans`, which deliberately skips a SELF-CLOSING element — an
+# empty `<w:p/>` is a paragraph with no content and not the start of
+# one — and for `w:sectPr` that skip is silent data loss: a section with
+# every property left at its default is written `<w:sectPr/>`, is a
+# section, and simply does not appear in the list. Pairing source to
+# target BY POSITION across two lists that count differently is how a
+# footer ends up wired to the wrong section, with the reference present,
+# the orphan check satisfied, and the build reporting the part carried
+# across. Nor are the old properties a `w:sectPrChange` keeps a section:
+# counted as one, a Compare redline had a section more than its source
+# and the furniture readers took the old `w:titlePg` (review of ec8534e,
+# 2026-11-28).
 
 
 def _typed_ref(block: str, kind: str, kind_type: str) -> re.Match[str] | None:

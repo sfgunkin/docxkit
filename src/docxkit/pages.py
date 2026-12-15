@@ -662,7 +662,12 @@ def number(parts: Parts, *, align: str = "right") -> Numbering:
     sheet. Check the result with :func:`sheets` and :func:`problems`:
     what a footer says and what a sheet prints are two claims.
     """
-    from ._xml import DOCUMENT, SECTPR_RE, set_sect_property
+    from ._xml import (
+        DOCUMENT,
+        live_section,
+        section_spans,
+        set_sect_property,
+    )
     from .package import (
         add_relationship,
         declare_override,
@@ -678,7 +683,7 @@ def number(parts: Parts, *, align: str = "right") -> Numbering:
             "(w:evenAndOddHeaders); numbering the default footer would "
             "number every other sheet")
     doc = parts[DOCUMENT].decode("utf-8")
-    spans = [(m.start(), m.end()) for m in SECTPR_RE.finditer(doc)]
+    spans = section_spans(doc)
     if not spans:
         raise PackageError("the document has no w:sectPr to number")
     rels = parts.get(rels_name(DOCUMENT), b"").decode("utf-8")
@@ -699,7 +704,11 @@ def number(parts: Parts, *, align: str = "right") -> Numbering:
     rewritten: list[str] = []
     for n, (start, end) in enumerate(spans):
         sect = doc[start:end]
-        refs = dict(_FOOTER_REF_RE.findall(sect))
+        # what the section says NOW: the old properties a tracked change
+        # keeps are a `w:sectPr` inside it, with a `w:titlePg` of their
+        # own that is not this section's (review, 2026-12-15)
+        live = live_section(sect)
+        refs = dict(_FOOTER_REF_RE.findall(live))
         if "default" in refs:
             name = footer(refs["default"])
             xml = parts[name].decode("utf-8")
@@ -728,12 +737,15 @@ def number(parts: Parts, *, align: str = "right") -> Numbering:
                 f' xmlns:r="{_R_NS}"'
             ref = (f'<w:footerReference{ns} w:type="default" '
                    f'r:id="{rid}"/>')
-            opened = sect.index(">") + 1
-            sect = sect[:opened] + ref + sect[opened:]
+            if sect.endswith("/>"):    # `<w:sectPr/>`: open it up
+                sect = sect[:-2] + ">" + ref + "</w:sectPr>"
+            else:
+                opened = sect.index(">") + 1
+                sect = sect[:opened] + ref + sect[opened:]
             created.append(name)
         if n == 0:
             sect = set_sect_property(sect, "titlePg", "<w:titlePg/>")
-        elif _TITLE_PG_RE.search(sect) and not (
+        elif _TITLE_PG_RE.search(live) and not (
                 "first" in refs and _prints_page(
                     parts[footer(refs["first"])].decode("utf-8"))):
             sect = set_sect_property(sect, "titlePg", "")

@@ -1992,6 +1992,102 @@ def test_a_picture_ANOTHER_drawing_still_shows_is_kept(still):
     assert "word/media/image1.png" in accepted_view(redline)
 
 
+_C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+#: What a chart brings: the chart, its own rels, the workbook its data
+#: lives in, a picture its plot area is filled with, and the style and
+#: colour parts Word relates to it IMPLICITLY — no id in the chart's XML.
+_CHART_PARTS = ["word/charts/_rels/chart1.xml.rels",
+                "word/charts/chart1.xml", "word/charts/colors1.xml",
+                "word/charts/style1.xml",
+                "word/embeddings/Microsoft_Excel_Worksheet.xlsx",
+                "word/media/image1.png"]
+
+
+def _charted(*, drawn: bool, picture_too: bool = False) -> dict[str, bytes]:
+    """A document whose body draws chart1 (`drawn`) — and image1 on its
+    own as well (`picture_too`)."""
+    chart = (f'<w:r><w:drawing><c:chart xmlns:c="{_C_NS}" '
+             f'xmlns:r="{_R_NS}" r:id="rId9"/></w:drawing></w:r>')
+    body = ("<w:p>" + (chart if drawn else "")
+            + (_drawing("rId5") if picture_too else "") + "</w:p>"
+            + para(run("text")))
+    rels = ('<Relationships><Relationship Id="rId1" Target="styles.xml"/>'
+            '<Relationship Id="rId5" Type="image" Target="media/image1.png"/>'
+            '<Relationship Id="rId9" Type="chart" Target="charts/chart1.xml"/>'
+            "</Relationships>")
+    parts = make_parts(body, extra={"word/_rels/document.xml.rels": rels})
+    parts["[Content_Types].xml"] = (
+        "<Types>" + "".join(
+            f'<Override PartName="/word/charts/{n}" ContentType="{n}"/>'
+            for n in ("chart1.xml", "style1.xml", "colors1.xml"))
+        + "</Types>").encode()
+    parts.update({
+        "word/charts/chart1.xml": (
+            f'<c:chartSpace xmlns:c="{_C_NS}" xmlns:r="{_R_NS}"><c:spPr>'
+            '<a:blipFill><a:blip r:embed="rId2"/></a:blipFill></c:spPr>'
+            '<c:externalData r:id="rId3"/></c:chartSpace>').encode(),
+        "word/charts/_rels/chart1.xml.rels": (
+            b'<Relationships>'
+            b'<Relationship Id="rId1" Type="chartStyle" Target="style1.xml"/>'
+            b'<Relationship Id="rId2" Type="image" '
+            b'Target="../media/image1.png"/>'
+            b'<Relationship Id="rId3" Type="package" '
+            b'Target="../embeddings/Microsoft_Excel_Worksheet.xlsx"/>'
+            b'<Relationship Id="rId4" Type="chartColorStyle" '
+            b'Target="colors1.xml"/></Relationships>'),
+        "word/charts/style1.xml": b"<cs:chartStyle/>",
+        "word/charts/colors1.xml": b"<cs:colorStyle/>",
+        "word/embeddings/Microsoft_Excel_Worksheet.xlsx": b"PK-workbook",
+        "word/media/image1.png": b"FILL"})
+    return parts
+
+
+def test_a_deleted_CHART_takes_its_workbook_styles_and_fill_with_it():
+    """`prune_media` read `word/media` alone, and counted a picture as
+    drawn while the chart drawing it was still in the package: a chart
+    deleted by an accept left the chart, its rels, its workbook, its
+    style and colour parts and its fill — and a relationship to it
+    (review, 2026-12-15). What the chart reached goes with it."""
+    from docxkit.hygiene import prune_media
+
+    was = _charted(drawn=True)
+    parts = _charted(drawn=False)
+
+    gone = prune_media(parts, was=was)
+
+    assert gone == _CHART_PARTS
+    assert not set(_CHART_PARTS) & set(parts)
+    assert '"rId9"' not in parts["word/_rels/document.xml.rels"].decode()
+    assert "/word/charts/" not in parts["[Content_Types].xml"].decode()
+
+
+def test_a_chart_still_drawn_keeps_even_what_it_names_IMPLICITLY():
+    """A part's rels are its references only where the part says the id:
+    an accept deletes a drawing and leaves its relationship. A chart's
+    style and colour parts are related with no id in the chart at all,
+    and are its all the same."""
+    from docxkit.hygiene import prune_media
+
+    parts = _charted(drawn=True)
+    before = dict(parts)
+
+    assert prune_media(parts, was=_charted(drawn=True)) == []
+    assert parts == before
+
+
+def test_a_chart_s_picture_ANOTHER_drawing_still_shows_is_kept():
+    from docxkit.hygiene import prune_media
+
+    parts = _charted(drawn=False, picture_too=True)
+
+    gone = prune_media(parts, was=_charted(drawn=True, picture_too=True))
+
+    assert gone == [n for n in _CHART_PARTS if n != "word/media/image1.png"]
+    assert parts["word/media/image1.png"] == b"FILL"
+    assert '"rId5"' in parts["word/_rels/document.xml.rels"].decode()
+
+
 def test_a_redline_with_no_drawing_revision_keeps_every_part():
     """Only what the change made unused: image3 drew nothing before the
     accept either, and judging it is not the accept's business."""
@@ -2468,6 +2564,50 @@ def test_a_reference_can_be_put_into_an_EMPTY_section():
     assert "<w:sectPr/>" not in doc, "the empty section was left empty"
     assert re.search(r"<w:sectPr><w:footerReference[^>]*/></w:sectPr>", doc), \
         doc
+
+
+@pytest.mark.parametrize("name", ["footer.xml", "footer3.xml",
+                                  "header.xml", "header5.xml"])
+def test_an_UNNUMBERED_part_is_wired_back_as_a_numbered_one_is(name):
+    """`word/footer.xml` is a footer: `compare` read it as one and
+    `restore_parts` restored the part and left it out of its section,
+    because the two spelt the part name apart — `\\d*` and `\\d+`
+    (review, 2026-12-15). Restored, it is wired to the section that
+    named it, as `footer3.xml` is; the build's furniture gate agrees."""
+    from docxkit.hygiene import _section_spans, furniture_changes
+
+    kind = "header" if name.startswith("header") else "footer"
+    rels = ('<Relationships><Relationship Id="rId1" Target="styles.xml"/>'
+            '{}</Relationships>')
+
+    def package(with_part: bool) -> dict[str, bytes]:
+        ref = (f'<w:{kind}Reference w:type="default" r:id="rId7"/>'
+               if with_part else "")
+        parts = make_parts(para(run("a")) + "<w:p><w:pPr><w:sectPr>"
+                           '<w:pgSz w:w="1"/></w:sectPr></w:pPr></w:p>'
+                           + para(run("b"))
+                           + f'<w:sectPr>{ref}<w:pgSz w:w="2"/></w:sectPr>')
+        parts["[Content_Types].xml"] = ("<Types>" + (
+            f'<Override PartName="/word/{name}" ContentType="{kind}"/>'
+            if with_part else "") + "</Types>").encode()
+        parts["word/_rels/document.xml.rels"] = rels.format(
+            f'<Relationship Id="rId7" Target="{name}"/>'
+            if with_part else "").encode()
+        if with_part:
+            tag = "hdr" if kind == "header" else "ftr"
+            parts[f"word/{name}"] = (f"<w:{tag}>{para(run('Running'))}"
+                                     f"</w:{tag}>").encode()
+        return parts
+
+    source, rebuilt = package(True), package(False)
+
+    restore_parts(rebuilt, source, prefixes=(f"word/{name}",))
+
+    doc = rebuilt["word/document.xml"].decode()
+    first, last = (doc[a:b] for a, b in _section_spans(doc))
+    assert f"w:{kind}Reference" not in first
+    assert f"w:{kind}Reference" in last
+    assert furniture_changes(rebuilt, source) == []
 
 
 def _with_doc_props() -> dict[str, bytes]:
@@ -3510,6 +3650,48 @@ def test_the_RENAMED_footer_is_not_left_printing_as_the_even_one():
     assert furniture_changes(batch, source) == []
 
 
+def _sections_footed(maps: list[dict[str, str]],
+                     says: dict[str, str]) -> dict[str, bytes]:
+    """`_two_sections` for any number of sections: section k gives footer
+    N the type `maps[k][N]`, and footer N prints `says[N]`."""
+    sect = ('<w:sectPr xmlns:r="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships">')
+
+    def refs(mapping: dict[str, str]) -> str:
+        return "".join(f'<w:footerReference w:type="{t}" '
+                       f'r:id="rId{int(n) + 3}"/>' for n, t in mapping.items())
+    body = "".join(f"<w:p><w:pPr>{sect}{refs(m)}</w:sectPr></w:pPr>"
+                   f"{run(f'section {k + 1}')}</w:p>"
+                   for k, m in enumerate(maps[:-1]))
+    parts = _two_sections({}, {}, says)
+    parts["word/document.xml"] = make_parts(
+        f"{body}{para(run('last'))}{sect}{refs(maps[-1])}</w:sectPr>"
+    )["word/document.xml"]
+    return parts
+
+
+def test_a_rename_is_undone_in_EVERY_section_that_prints_the_part():
+    """Compare renamed section 1's PAGE footer to footer1 — the source's
+    EMPTY even footer — and wrote the inherited reference out in sections
+    2 and 3. The source states nothing there. Looked up in the STATED
+    map, those references were no rename; and once section 1's turn had
+    put the source's empty bytes under footer1, they no longer printed
+    the page either. Sections 2 and 3 lost their page number (review,
+    2026-12-15)."""
+    from docxkit.hygiene import furniture_changes, furniture_pages
+
+    source = _sections_footed(
+        [{"1": "even", "2": "default", "3": "first"}, {}, {}],
+        {"1": "", "2": "page", "3": ""})
+    batch = _sections_footed([{"1": "default"}] * 3, {"1": "page"})
+
+    restore_parts(batch, source, prefixes=("word/footer",))
+
+    assert furniture_changes(batch, source) == []
+    assert furniture_pages(batch) == furniture_pages(source)
+    assert _unreferenced_footers(batch) == []
+
+
 def test_furniture_changes_names_the_footer_that_prints_the_wrong_thing():
     """The shape R33 shipped: even -> Compare's PAGE footer."""
     from docxkit.hygiene import furniture_changes
@@ -3752,6 +3934,36 @@ def test_compare_furniture_ignores_a_cached_PAGE_number():
     b["word/footer1.xml"] = footer.format(w=w, n=1).replace(
         " PAGE ", " NUMPAGES ").encode()
     assert _furniture_report(a, b), "a field CHANGED is still a change"
+
+
+def _page_footer(cached: int, instr: str = "PAGE") -> bytes:
+    return (f"<w:ftr {NS}><w:p><w:r><w:fldChar w:fldCharType=\"begin\"/>"
+            f"</w:r><w:r><w:instrText> {instr} </w:instrText></w:r><w:r>"
+            "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>"
+            f"<w:t>{cached}</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/>"
+            "</w:r></w:p></w:ftr>").encode()
+
+
+@pytest.mark.parametrize(("then", "now"), [
+    (_page_footer(9), _page_footer(1)),           # the cache moved
+    (_page_footer(3), _page_footer(5, "NUMPAGES")),  # the field changed
+    (_page_footer(7), _page_footer(7, "SECTIONPAGES")),
+])
+def test_the_build_s_furniture_gate_reads_a_field_as_compare_does(then, now):
+    """`compare` masks the page a PAGE field last rendered on, and the
+    build's gate did not: a clean copy and a redline differing only in
+    that cache — any Word save of either — failed `furniture_changes`
+    while `compare` called them the same, and a renamed footer whose cache
+    had moved was no rename to `_unrename_furniture` (review,
+    2026-12-15). One reading of a footer, so one answer."""
+    from docxkit.hygiene import furniture_changes
+    source, batch = _three_sections(), _three_sections()
+    source["word/footer1.xml"], batch["word/footer1.xml"] = then, now
+
+    assert bool(furniture_changes(batch, source)) == bool(
+        _furniture_report(source, batch))
+    assert bool(furniture_changes(batch, source)) == (
+        b" PAGE " not in now)
 
 
 def test_a_text_box_footer_prints_its_text_ONCE():

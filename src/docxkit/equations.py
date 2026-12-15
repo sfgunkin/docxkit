@@ -45,6 +45,7 @@ from ._xml import (
     element_spans,
     escape,
     in_span,
+    live_section,
     used_prefixes,
     visible_text,
 )
@@ -1609,8 +1610,9 @@ def _text_width_at(xml: str, at: int) -> int:
     for m in SECTPR_RE.finditer(xml):
         if m.start() < at:
             continue                # it closes an EARLIER section
-        page = _PAGE_W_RE.search(m.group(0))
-        margins = _MARGINS_RE.search(m.group(0))
+        sect = live_section(m.group(0))
+        page = _PAGE_W_RE.search(sect)
+        margins = _MARGINS_RE.search(sect)
         if page and margins:
             return (int(page.group(1)) - int(margins.group(1))
                     - int(margins.group(2)))

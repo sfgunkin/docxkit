@@ -322,6 +322,26 @@ def test_the_orientation_is_read_from_a_section_break_EIGHT_blocks_out(
     assert outside.exhibits[0][2] == "", "beyond the window, and not guessed"
 
 
+def test_every_section_is_counted_EMPTY_and_REDLINED_ones_too(tmp_path):
+    """Three sections: an empty one, a landscape one whose tracked change
+    keeps old portrait properties, and the body's own. Read to the first
+    close, the empty section ran into the next and the two were one
+    (review, 2026-12-15)."""
+    empty = "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>"
+    landscape = ('<w:p><w:pPr><w:sectPr><w:pgSz w:w="15840" '
+                 'w:orient="landscape"/><w:sectPrChange w:id="5" '
+                 'w:author="x"><w:sectPr><w:pgSz w:w="12240" '
+                 'w:orient="portrait"/></w:sectPr></w:sectPrChange>'
+                 "</w:sectPr></w:pPr></w:p>")
+    body = ('<w:sectPr><w:pgSz w:w="12240" w:orient="portrait"/>'
+            "</w:sectPr>")
+
+    rep = probe(make_docx(tmp_path, para(run("a")) + empty + landscape
+                          + para(run("b")) + body))
+
+    assert rep.sections == ["portrait", "landscape", "portrait"]
+
+
 def test_the_FIRST_section_break_after_a_caption_gives_the_orientation(
         tmp_path):
     """`break`, not `continue`. The break that closes the exhibit's own

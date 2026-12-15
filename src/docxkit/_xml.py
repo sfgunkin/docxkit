@@ -29,6 +29,7 @@ __all__ = [
     "FLDCHAR_RE",
     "FOOTNOTES",
     "GLYPH_MAP",
+    "HDR_FTR_PART_RE",
     "INSTR_ANCHOR_RE",
     "INSTR_RE",
     "INSTR_REF_RE",
@@ -41,11 +42,14 @@ __all__ = [
     "RPR_ORDER",
     "RUN_OPEN_RE",
     "RUN_RE",
+    "SECTPR_CHANGE_RE",
     "SECTPR_ORDER",
+    "SECTPR_RE",
     "TEXT_PARTS",
     "T_PARTS_RE",
     "T_RE",
     "T_RUN_RE",
+    "VOLATILE_FIELDS",
     "WORD_ANCHOR",
     "XML_WS",
     "ZIP_STAMP",
@@ -64,6 +68,8 @@ __all__ = [
     "isolate_field",
     "link_elements",
     "live_properties",
+    "live_section",
+    "mask_volatile_fields",
     "matching_close",
     "normalize_glyphs",
     "overlaps",
@@ -73,6 +79,7 @@ __all__ = [
     "run_holds_content",
     "run_open_before",
     "run_spans",
+    "section_spans",
     "set_para_property",
     "set_run_property",
     "set_run_text",
@@ -115,6 +122,13 @@ COMMENTS = "word/comments.xml"
 #: describes the document — counting revisions, renumbering an exhibit,
 #: searching for a phrase — is wrong if it stops at the body.
 TEXT_PARTS = (DOCUMENT, FOOTNOTES, ENDNOTES)
+
+#: A header or footer part, by name. The number is optional: Word
+#: numbers them, and `word/header.xml` is a header all the same. Spelt
+#: twice until 2026-12-15 — `\d+` in `hygiene`, `\d*` in `compare` — so
+#: one package had a header that `compare` read and `restore_parts`
+#: would not wire into its section (review, 2026-12-15).
+HDR_FTR_PART_RE = re.compile(r"^word/(?:header|footer)\d*\.xml$")
 
 #: The timestamp every zip entry docxkit writes carries — the zip
 #: epoch, the earliest a member can be stamped. `writestr` defaults to
@@ -339,9 +353,57 @@ P_TAG_RE = re.compile(r"<w:p\b[^>]*?(/?)>|</w:p>")
 MATH_ZONE_RE = re.compile(
     r"<m:oMathPara\b[^>]*(?<!/)>.*?</m:oMathPara>"
     r"|<m:oMath\b[^>]*(?<!/)>.*?</m:oMath>", re.DOTALL)
-#: A section's properties. `figures` reads the LAST one as the template
-#: for a new section; `probe` reports how many there are.
-SECTPR_RE = re.compile(r"<w:sectPr\b.*?</w:sectPr>", re.DOTALL)
+#: A section's properties, whole: THE section reader, which `hygiene`,
+#: `pages`, `figures`, `equations`, `probe` and `layer` all read through
+#: (:func:`section_spans`, :func:`live_section`).
+#:
+#: Both spellings, and the EMPTY one is a section of its own: a section
+#: with every property at its default is written `<w:sectPr/>`, and read
+#: as an open tag it ran to the NEXT section's close. That is why the
+#: first branch spells the slash and the second refuses it — written
+#: `<w:sectPr\b[^>]*(?:/>|>…)` the character class eats the slash, `/>`
+#: fails, `>` matches, and one span ran from an empty section to the end
+#: of the next one (`hygiene`, where it put a restored footer reference
+#: outside its section).
+#:
+#: And it ends at the section's OWN close. A tracked change to section
+#: properties keeps the OLD ones as a `w:sectPr` inside `w:sectPrChange`,
+#: inside the section it changes, so a lazy run to the first
+#: `</w:sectPr>` stopped at the old properties' close: `pages` read the
+#: old `w:titlePg` as the section's own and `pages.number` raised
+#: mid-splice, `figures` handed out a template that did not close
+#: (review, 2026-12-15) — while `hygiene`, which had its own balanced
+#: walk since b55e4f6, read the same document another way. The change
+#: element is taken whole; anything else is taken a character at a time
+#: up to a close, and never across another section's open, so a section
+#: that never closes matches nothing rather than swallowing the next.
+SECTPR_RE = re.compile(
+    r"<w:sectPr\b[^>]*/>"
+    r"|<w:sectPr\b[^>]*(?<!/)>"
+    r"(?:<w:sectPrChange\b[^>]*(?<!/)>.*?</w:sectPrChange>"
+    r"|(?!</w:sectPr>|<w:sectPr\b|<w:sectPrChange\b[^>]*(?<!/)>).)*"
+    r"</w:sectPr>", re.DOTALL)
+#: The old properties a tracked section change keeps, whole.
+SECTPR_CHANGE_RE = re.compile(
+    r"<w:sectPrChange\b[^>]*/>|<w:sectPrChange\b.*?</w:sectPrChange>",
+    re.DOTALL)
+
+
+def section_spans(xml: str) -> list[tuple[int, int]]:
+    """Every section's ``(start, end)`` in `xml`, in document order
+    (:data:`SECTPR_RE`): empty ones included, the old properties of a
+    tracked change inside theirs, a section that never closes skipped."""
+    return [m.span() for m in SECTPR_RE.finditer(xml)]
+
+
+def live_section(sect: str) -> str:
+    """A section's properties as they stand NOW: `sect` without the old
+    ones a ``w:sectPrChange`` keeps — the section's answer to
+    :func:`live_properties`. Ask it before reading a property: the old
+    ``w:titlePg`` is not the section's."""
+    return SECTPR_CHANGE_RE.sub("", sect)
+
+
 # A field character, which is how Word writes a HYPERLINK before it
 # churns to element form on the next save.
 #
@@ -1170,6 +1232,159 @@ def isolate_field(xml: str, field: Field) -> tuple[str, int, int]:
     xml = xml[:field.start] + close + shell + xml[field.start:]
     shift = len(close) + len(shell)
     return xml, field.start + len(close), end + shift
+
+
+# THE MASKING of a field's cached result, which `compare` (every layer)
+# and `hygiene`'s header and footer readers share. It was `compare`'s
+# alone until 2026-12-15, and `hygiene` sits below compare: its
+# furniture gates read the cached page number this masks, so a clean
+# copy and a Word save of it differing only in where a PAGE field last
+# rendered failed the build's `furniture_changes` while `compare` called
+# them the same (review, 2026-12-15).
+
+#: Field types whose cached RESULT is a rendering artifact, not content.
+#: Word stores the page an instance last happened to be laid out on, so
+#: two copies of one document disagree: in this corpus DSI's footer1.xml
+#: caches "2" in 34 files and "11" in 38, and LI's caches "2", "1",
+#: "Page 1" and "Page  of" (that last from a field never rendered).
+#: Diffing those raw would have failed every paper's --expect-clean on
+#: the day headers were included. Only the RESULT is masked — the field
+#: code is left alone, so a field the author replaced with typed text
+#: still reports as a text change.
+VOLATILE_FIELDS = frozenset({
+    "PAGE", "NUMPAGES", "SECTIONPAGES", "PAGEREF", "DATE", "TIME",
+    "CREATEDATE", "SAVEDATE", "PRINTDATE", "EDITTIME", "REVNUM",
+    "FILENAME", "FILESIZE", "LASTSAVEDBY", "NUMCHARS", "NUMWORDS",
+})
+
+FLDSIMPLE_RE = re.compile(
+    r'<w:fldSimple\b[^>]*w:instr="([^"]*)"[^>]*>(?:(?!</?w:fldSimple).)*'
+    r"</w:fldSimple>", re.DOTALL)
+
+
+def _keyword(instr: str) -> str:
+    """A field instruction's type: ``' PAGE  \\* MERGEFORMAT '`` -> PAGE."""
+    words = html.unescape(instr).split()
+    return words[0].upper() if words else ""
+
+
+def _mask_text(xml: str, token: str) -> str:
+    """Replace the ``<w:t>`` text in `xml` with `token`, once."""
+    first = True
+
+    def sub(m: re.Match[str]) -> str:
+        nonlocal first
+        keep = token if first else ""
+        first = False
+        return m.group(1) + keep + m.group(3)
+
+    return T_PARTS_RE.sub(sub, xml)
+
+
+#: One field's own marks: its ``begin``, its ``separate`` if it has a
+#: cached result, and its ``end``.
+_Marks = tuple[re.Match[str], re.Match[str] | None, re.Match[str]]
+
+
+def _field_marks(xml: str) -> list[_Marks]:
+    r"""Every fldChar field in `xml` as its OWN marks, in the order the
+    fields begin — so a parent comes before anything nested in it.
+
+    The separator was once ``SEPARATE_RE.search(body)`` — the FIRST one
+    in the field's span — and a field Word writes inside another's
+    INSTRUCTION half puts its own separator there first. The mask then
+    began at the INNER field's cached result, so on a `PAGEREF` whose
+    instruction half holds a `REF _Toc1`:
+
+        in :  …<w:fldChar separate/>…<w:t>Table 3</w:t>…<w:t>17</w:t>
+        out:  …<w:fldChar separate/>…<w:t>«F:PAGEREF»</w:t>…<w:t></w:t>
+
+    `compare` mangles both sides identically, so an edit turning that
+    "Table 3" into "Table 5" reached no layer and `--expect-clean`
+    printed OK over it (backlog S1, 2026-09-16).
+
+    dc8bdc8 paired the separator with the field's begin by depth, but it
+    walked the span :func:`_xml.field_spans` hands back, and those spans
+    have RUN boundaries: from the ``<w:r>`` of the run holding the begin
+    to the ``</w:r>`` of the run holding the end. CT_R allows any number
+    of run-content elements in one run, and a document Word did not
+    write puts several there, so both edges carried someone else's
+    content (2026-09-17):
+
+    * after the ``end``, prose. The mask ran on to the ``</w:r>`` and
+      blanked " of the 2024 report." after a page number, and an edit to
+      it passed `--expect-clean` — the same false negative from the
+      other side.
+    * before the ``begin``, another field's ``fldChar``. An earlier
+      ``end`` put this field's own separator at depth 0, where it was
+      never found, and the page number stayed in the text: a TEXT change
+      between any two copies, and a regression, since `SEPARATE_RE`
+      had masked it. A parent's ``begin`` there made the walk return
+      the PARENT's separator instead.
+
+    So the marks are paired here, in one walk over the whole part, by a
+    stack of the fields still open: a ``separate`` belongs to the
+    innermost of them (the first one it meets — a second is not a
+    result's start), and an ``end`` closes that field. No run boundary
+    enters into it. `field_spans` answers which RUNS a field occupies,
+    for the callers that splice runs; this one asks where a cached
+    result begins and ends, which is a question about the marks. A
+    field whose ``end`` never comes is not returned, the same refusal
+    `field_spans` makes.
+    """
+    out: list[_Marks] = []
+    open_fields: list[tuple[re.Match[str], re.Match[str] | None]] = []
+    for m in FLDCHAR_RE.finditer(xml):
+        kind = m.group(1)
+        if kind == "begin":
+            open_fields.append((m, None))
+        elif kind == "end" and open_fields:
+            begin, sep = open_fields.pop()
+            out.append((begin, sep, m))
+        elif kind == "separate" and open_fields and open_fields[-1][1] is None:
+            open_fields[-1] = (open_fields[-1][0], m)
+    return sorted(out, key=lambda marks: marks[0].start())
+
+
+def mask_volatile_fields(xml: str) -> str:
+    """Neutralise cached PAGE/DATE/... results, leaving the field intact.
+
+    A cached result is what lies between a field's own ``separate`` and
+    its own ``end``, and the field's type is read from the instructions
+    between its ``begin`` and ``end`` — both measured at the marks, not
+    at the runs that hold them (see :func:`_field_marks`).
+    """
+    regions: list[tuple[int, int, str]] = []
+    for begin, sep, end in _field_marks(xml):
+        instr = INSTR_RE.findall(xml, begin.end(), end.start())
+        kw = _keyword(" ".join(instr))
+        if kw not in VOLATILE_FIELDS:
+            continue
+        if sep is None:                  # no cached result to mask
+            continue
+        result_at = sep.end()
+        # _field_marks yields outermost-first, so a nested field whose
+        # result falls INSIDE a region already claimed is covered by it.
+        # One in the parent's INSTRUCTION half is not: it sits before
+        # that region and carries a cached value of its own, which two
+        # copies of a document disagree about like any other. So this
+        # asks every claimed region rather than only the last — with an
+        # instruction-half region in the list, the last is no longer the
+        # rightmost, and the regions are no longer in document order.
+        if any(s <= result_at < e for s, e, _ in regions):
+            continue
+        regions.append((result_at, end.start(), kw))
+    out = xml
+    for s, e, kw in sorted(regions, reverse=True):  # right to left
+        out = out[:s] + _mask_text(out[s:e], f"«F:{kw}»") + out[e:]
+
+    def simple(m: re.Match[str]) -> str:
+        kw = _keyword(m.group(1))
+        if kw not in VOLATILE_FIELDS:
+            return m.group(0)
+        return _mask_text(m.group(0), f"«F:{kw}»")
+
+    return FLDSIMPLE_RE.sub(simple, out)
 
 
 #: The stand-in for a bookmark Word minted itself, where two versions of

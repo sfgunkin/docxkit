@@ -89,6 +89,7 @@ from docxkit import (
     wordcount,
 )
 from docxkit.console import utf8_stdout
+from docxkit.errors import AnchorError
 from docxkit.testing import read_bytes
 
 SKIP = re.compile(r"~\$|backup|_old|_pre_|\.tmp|userbackup|bak_",
@@ -130,6 +131,10 @@ def routines(blob: bytes) -> dict[str, Routine]:
         "figures.find_all": lambda: len(figures.find_all(doc)),
         "figures.shared": lambda: sum(
             1 for v in figures.shared_relationships(doc).values() if v > 1),
+        # the template a new section is built from: the last section as
+        # it stands, without a tracked change's old properties (review,
+        # 2026-12-15). Reached by no oracle until that change.
+        "figures.section_properties": lambda: _section_template(doc),
         "equations.all": lambda: len(equations.equations(doc)),
         "equations.display": lambda: len(equations.display_equations(doc)),
         "citations.find": lambda: sum(
@@ -207,6 +212,14 @@ def _furniture_size(raw: dict[str, bytes]) -> str:
     return (f"{len(slots)} slots, {sum(not s.shows for s in slots)} not "
             f"printed, {sum(s.prints == '(missing)' for s in slots)} "
             f"missing; {len(pages)} sections")
+
+
+def _section_template(doc: str) -> int:
+    """The length of the template, or -1 for a body with no section."""
+    try:
+        return len(figures.section_properties(doc))
+    except AnchorError:
+        return -1
 
 
 def _probe_size(raw: dict[str, bytes]) -> int:

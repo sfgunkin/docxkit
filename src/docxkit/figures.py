@@ -36,6 +36,7 @@ from ._xml import (
     SECTPR_RE,
     Parts,
     escape_attr,
+    live_section,
     visible_text,
 )
 from .errors import AnchorError, PackageError
@@ -661,11 +662,16 @@ def scale_to_width(block: str, image: str | Path, width_inches: float) -> str:
 
 
 def section_properties(doc_xml: str) -> str:
-    """The body's final ``<w:sectPr>`` — the template for a new section."""
+    """The body's final ``<w:sectPr>`` — the template for a new section.
+
+    As it stands NOW (:func:`~docxkit._xml.live_section`): a tracked
+    change's old properties are a revision of THIS section, and a new
+    one built from them would carry a change it never had.
+    """
     hits: list[str] = SECTPR_RE.findall(doc_xml)
     if not hits:
         raise AnchorError("document has no sectPr")
-    return hits[-1]
+    return live_section(hits[-1])
 
 
 def landscape(sect_pr: str) -> str:

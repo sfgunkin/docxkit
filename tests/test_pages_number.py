@@ -140,6 +140,65 @@ def test_titlePg_on_the_FIRST_section_only_unless_a_first_footer_numbers():
     assert "<w:titlePg/>" in third
 
 
+def _redlined(sect_xml: str) -> str:
+    """`sect_xml` with a tracked change whose OLD properties had an A4
+    page and the first-page switch."""
+    return sect_xml.replace(
+        "</w:sectPr>", '<w:sectPrChange w:id="5" w:author="x"><w:sectPr>'
+        '<w:pgSz w:w="11906" w:h="16838"/><w:titlePg/></w:sectPr>'
+        "</w:sectPrChange></w:sectPr>", 1)
+
+
+def test_the_OLD_titlePg_of_a_tracked_section_change_is_not_the_section_s():
+    """The old properties are a `w:sectPr` inside the section. Read to
+    the first close, a section ended there: the old `w:titlePg` read as
+    the section's own, and the splice raised mid-document (review,
+    2026-12-15). Here the second section has no titlePg of its own and
+    is left alone; the third has one, and only that one is cleared —
+    its old properties kept byte for byte."""
+    from docxkit._xml import SECTPR_CHANGE_RE, live_section, section_spans
+
+    third = _redlined(sect(title=True))
+    body = (para(run("One."))
+            + f"<w:p><w:pPr>{sect(ref('default', 'rId8'))}</w:pPr></w:p>"
+            + para(run("Two."))
+            + f"<w:p><w:pPr>{_redlined(sect())}</w:pPr></w:p>"
+            + para(run("Three.")) + third)
+    parts = package(body, {"footer1.xml": "<w:p/>"})
+
+    got = pages.number(parts)
+
+    doc = parts[DOCUMENT].decode()
+    _, second, last = (doc[a:b] for a, b in section_spans(doc))
+    assert got.title_pages_cleared == 1
+    assert second == _redlined(sect())
+    assert "titlePg" not in live_section(last)
+    assert SECTPR_CHANGE_RE.findall(last) == SECTPR_CHANGE_RE.findall(third)
+    assert lint_parts(parts) == []
+
+
+def test_an_EMPTY_first_section_is_opened_around_its_new_footer():
+    """`<w:sectPr/>` is a section with every property at its default,
+    and the reader now finds it rather than running on to the next
+    section's close. The new reference cannot go after its `/>`, which
+    would put it outside the section: the section is opened up."""
+    from docxkit._xml import live_section, section_spans
+
+    body = (para(run("One.")) + "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>"
+            + para(run("Two.")) + sect() + para(run("Three.")) + sect())
+    parts = make_parts(body)
+
+    got = pages.number(parts)
+
+    doc = parts[DOCUMENT].decode()
+    first, *rest = (live_section(doc[a:b]) for a, b in section_spans(doc))
+    assert got.created == ("word/footer1.xml",)
+    assert first.startswith("<w:sectPr><w:footerReference")
+    assert first.endswith("<w:titlePg/></w:sectPr>")
+    assert [s == sect() for s in rest] == [True, True]
+    assert lint_parts(parts) == []
+
+
 def test_titlePg_goes_in_at_its_SCHEMA_slot_replacing_a_switched_off_one():
     parts = make_parts(para(run("Body."))
                        + sect().replace("<w:docGrid",

@@ -1748,6 +1748,49 @@ def test_an_empty_element_REMOVES_it_and_a_self_closing_section_expands():
     assert set_sect_property("<w:sectPr/>", "titlePg", "") == "<w:sectPr/>"
 
 
+#: A section whose tracked change keeps OLD properties: another page
+#: size, and the first-page switch the section no longer has.
+REDLINED = ('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
+            '<w:sectPrChange w:id="5" w:author="x"><w:sectPr>'
+            '<w:pgSz w:w="11906" w:h="16838"/><w:titlePg/></w:sectPr>'
+            "</w:sectPrChange></w:sectPr>")
+
+
+def test_a_section_is_read_WHOLE_past_its_old_properties_and_EMPTY_alone():
+    """One section reader for the package. `SECTPR_RE` ran lazily to the
+    first close, so a section with a tracked change ended at its OLD
+    properties' close, and an empty `<w:sectPr/>` ran on to the next
+    section's — while `hygiene` read the same document its own way
+    (review, 2026-12-15). Every reader now gets the same sections,
+    including `layer`, which strips them from a pPr it copies."""
+    from docxkit import hygiene
+    from docxkit._xml import SECTPR_RE, live_section, section_spans
+
+    empty = '<w:sectPr w:rsidR="00A"/>'
+    last = '<w:sectPr><w:pgSz w:w="16838" w:h="11906"/></w:sectPr>'
+    doc = (f"<w:body><w:p><w:pPr>{empty}</w:pPr></w:p><w:p><w:pPr>"
+           f"{REDLINED}</w:pPr></w:p><w:p/>{last}</w:body>")
+
+    assert SECTPR_RE.findall(doc) == [empty, REDLINED, last]
+    assert [doc[a:b] for a, b in section_spans(doc)] == [empty, REDLINED,
+                                                         last]
+    assert hygiene._section_spans(doc) == section_spans(doc)
+    assert "sectPr" not in SECTPR_RE.sub("", doc)
+    assert live_section(REDLINED) == ('<w:sectPr><w:pgSz w:w="12240" '
+                                      'w:h="15840"/></w:sectPr>')
+
+
+def test_a_section_that_never_CLOSES_takes_nothing_of_the_next():
+    """Skipped, as `hygiene` always skipped it: run on to the next
+    section's close, it hands a writer a span holding two sections."""
+    from docxkit._xml import section_spans
+
+    doc = (f'<w:body><w:p><w:pPr><w:sectPr><w:pgSz w:w="1"/></w:pPr>'
+           f"</w:p>{REDLINED}</w:body>")
+
+    assert [doc[a:b] for a, b in section_spans(doc)] == [REDLINED]
+
+
 # --- DEL_RE and MATH_ZONE_RE, pinned (review of 2026-10-24) ------------
 
 

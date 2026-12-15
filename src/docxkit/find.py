@@ -271,6 +271,8 @@ def table_index_at(spans: list[tuple[int, int]], pos: int) -> int | None:
 
 
 _OUTLINE_RE = re.compile(r'<w:outlineLvl w:val="(\d+)"')
+#: The outline level Word writes for "Body Text": not in the outline.
+_BODY_TEXT_OUTLINE = 9
 _PSTYLE_RE = re.compile(r'<w:pStyle w:val="([^"]+)"')
 # Heading1..9 and the German ids Word writes as berschrift1..9 (the
 # style id drops the umlaut); a digitless Heading-family style still IS
@@ -286,9 +288,15 @@ def heading_level(para_xml: str) -> int | None:
     Heading*N* is N. Both the word-count buckets and the markdown
     ``#`` depth answer this question, and two detectors drifting apart
     would count a paragraph as a heading while rendering it as prose.
+
+    Outline levels 0..8 are Level 1..9; **9 is "Body Text"**, the value
+    that takes a paragraph OUT of the outline, so it answers None. Read
+    as one level more and capped, it made a level-6 heading of every
+    paragraph set to body text (review, 2026-12-15).
     """
     if (m := _OUTLINE_RE.search(para_xml)) is not None:
-        return min(int(m.group(1)) + 1, 6)
+        level = int(m.group(1))
+        return None if level >= _BODY_TEXT_OUTLINE else min(level + 1, 6)
     if (m := _PSTYLE_RE.search(para_xml)) is not None:
         style = m.group(1)
         if style == "Title":

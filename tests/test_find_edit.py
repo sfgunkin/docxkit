@@ -952,6 +952,23 @@ def test_an_outline_level_is_read_ONE_BASED_and_capped(val, level):
     assert heading_level(xml) == level
 
 
+@pytest.mark.parametrize("ppr", [
+    '<w:outlineLvl w:val="9"/>',
+    '<w:pStyle w:val="Normal"/><w:outlineLvl w:val="9"/>',
+    '<w:pStyle w:val="Heading2"/><w:outlineLvl w:val="9"/>',
+], ids=["bare", "normal", "over-a-heading-style"])
+def test_outline_level_NINE_is_body_text_not_a_heading(ppr):
+    """Word's outline levels run 0..8 for Level 1..9 and 9 is "Body
+    Text": it is written to say the paragraph is NOT in the outline. Read
+    as one more level and capped, it was a level-6 heading — `compare`
+    reported HEADING ADDED for a paragraph that had been set to body
+    text (review, 2026-12-15). The outline level wins over the style
+    here as it does at every other value."""
+    xml = f"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"
+
+    assert heading_level(xml) is None
+
+
 def test_a_GERMAN_heading_style_keeps_its_own_level():
     """`style == "Title"` mutated to `>=` catches every style that sorts
     after it — and Word's German heading id, which the umlaut drops out
