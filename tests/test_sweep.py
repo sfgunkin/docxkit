@@ -412,6 +412,28 @@ def test_a_job_that_never_reaches_a_worker_RAISES_and_leaves_none(
     assert multiprocessing.active_children() == []
 
 
+@pytest.mark.parametrize("cpus", [16, 7, 5, 3, 1, None])
+def test_the_default_pool_leaves_part_of_the_machine_free(
+        monkeypatch, capsys, cpus):
+    """Three quarters of the logical CPUs, never none: 12 of 16 is the
+    measured best on the machine that runs the gate (68 s at 6 workers,
+    47 s at 12, over 480 documents), and a quarter stays for whoever is
+    using it. `--help` says the number, so a run is never a guess."""
+    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    fresh = _sweep()
+    jobs = fresh.DEFAULT_JOBS
+    assert jobs >= 1
+    if cpus and cpus >= 4:
+        assert jobs < cpus
+    if cpus == 16:
+        assert jobs == 12
+
+    monkeypatch.setattr("sys.argv", ["sweep.py", "--help"])
+    with pytest.raises(SystemExit):
+        fresh.main()
+    assert f"default {jobs})" in " ".join(capsys.readouterr().out.split())
+
+
 # --- findings: what an audit change does to the corpus ------------------
 
 

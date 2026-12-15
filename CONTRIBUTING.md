@@ -247,6 +247,13 @@ corpus is on a sync-on-demand drive; the sample is STRIDED across the
 corpus, because a bounded sweep that reads the same alphabetical corner
 every time can never find anything it has not already found.
 
+Two tiers since 2026-12-15, when the sweep went parallel (three quarters
+of the logical CPUs, `--jobs` to change it): everyday chains set
+`DOCXKIT_CORPUS_LIMIT=480`, about 50 s; the chain before a push runs the
+whole corpus, about six minutes for 3,198 documents. Run all three
+corpus gates before pushing: that day, a branch built without them
+carried a stale `consumers.txt` and three moved goldens to the push.
+
 The sweep runs the READERS. For a change to a WRITER — `set_cell`,
 `insert_before`, anything that edits a document — run the writers'
 oracle against the commit before it:

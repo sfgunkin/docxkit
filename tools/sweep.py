@@ -26,13 +26,20 @@ involved (exhibit, author-year key, in-text citation) and the documents.
 It exits 0 whatever it finds: it is a measurement, not a gate, and
 "how many findings may a change move?" has no right number.
 
-``--jobs N`` (default 6) runs the documents in N processes, in both
-modes. The routine sweep — the GATE — ran one document at a time until
-2026-12-15, while ``--findings`` already had the pool: about a second a
-document over a corpus of thousands was 33 minutes of a chain whose
-every other gate together is under two (2026-12-12), with one core of
-sixteen busy. ``--jobs 1`` is the serial sweep, for a run whose worker
-process died and has to name the document that killed it.
+``--jobs N`` (default: three quarters of the logical CPUs, 12 of 16
+here) runs the documents in N processes, in both modes. The routine
+sweep — the GATE — ran one document at a time until 2026-12-15, while
+``--findings`` already had the pool: about a second a document over a
+corpus of thousands was 33 minutes of a chain whose every other gate
+together is under two (2026-12-12), with one core of sixteen busy.
+``--jobs 1`` is the serial sweep, for a run whose worker process died
+and has to name the document that killed it.
+
+**For everyday runs, sample.** ``DOCXKIT_CORPUS_LIMIT=480`` sweeps a
+strided 480 documents in about 50 s; the whole corpus (3,198 documents
+on 2026-12-15) takes about six minutes and belongs before a push. A
+defect only an unsampled document shows is then found at the push, not
+on every run: later, never missed.
 
 **Where the corpus is.** With no roots on the command line this reads
 ``DOCXKIT_CORPUS`` — one or more directories, separated the way the
@@ -702,6 +709,16 @@ CORPUS_ENV = "DOCXKIT_CORPUS"
 #: slow gets switched off, which costs more than a bounded one.
 LIMIT_ENV = "DOCXKIT_CORPUS_LIMIT"
 
+#: Worker processes when `--jobs` is not given: three quarters of the
+#: logical CPUs, leaving the rest to whoever is using the machine. On 8
+#: cores / 16 threads, over a strided 480 documents (2026-12-15): 6
+#: workers 68 s, 8 workers 56 s, 12 workers 47 s. The whole corpus in
+#: the gate: 438 s at 6, 376 s at 12 (a run whose pytest was half again
+#: its usual time, so the machine was busy too). Past the physical
+#: cores each routine runs slower (394 s of routine time at 6, 542 s at
+#: 12), so the TIMING table reads higher; the results are the same.
+DEFAULT_JOBS = max(1, (os.cpu_count() or 1) * 3 // 4)
+
 
 def corpus_roots(argv_roots: Sequence[str]) -> list[str]:
     """Roots from the command line, else from the environment."""
@@ -740,9 +757,9 @@ def main() -> int:
                          "running the routines")
     ap.add_argument("--diff", type=Path, nargs="+", metavar="RECORD",
                     help="BEFORE (with --findings), or BEFORE AFTER")
-    ap.add_argument("--jobs", type=int, default=6,
+    ap.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                     help="worker processes, for the sweep and --findings "
-                         "alike (1 = serial)")
+                         f"alike (1 = serial; default {DEFAULT_JOBS})")
     args = ap.parse_args()
 
     if args.diff and len(args.diff) > 2:
