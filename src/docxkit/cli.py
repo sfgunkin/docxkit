@@ -2673,23 +2673,14 @@ def _build_args(parser: argparse.ArgumentParser) -> None:
                              "first)")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Every command the CLI offers, as a parser nobody has run yet.
+#: What `add_subparsers` returns. argparse names no public type for it,
+#: and every group below adds its commands to it.
+type _Commands = argparse._SubParsersAction[argparse.ArgumentParser]
 
-    Split out of :func:`main` so the command list can be ENUMERATED.
-    `tests/test_cli_guards.py` sweeps every subcommand against a file
-    Word holds and asserts one contract for all of them — answer from a
-    snapshot and say so, or refuse in a way a clean run cannot be
-    mistaken for. A hand-written list of commands to sweep is a list
-    that stops covering the next command somebody adds, which is the
-    property that sweep exists to have (BACKLOG: "one missing class of
-    test: nothing exercises the toolkit AS A WORKFLOW").
-    """
-    ap = argparse.ArgumentParser(
-        prog="docxkit", description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
 
+def _add_audit_commands(sub: _Commands) -> None:
+    """The diff, and the audits of a paper's apparatus: citations and their
+    links, the reference format, exhibit cross-references, section numbers."""
     p = sub.add_parser("compare", help="multi-layer diff of two .docx")
     p.add_argument("built")
     p.add_argument("edited")
@@ -2784,6 +2775,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("docx")
     p.set_defaults(fn=cmd_sections)
 
+
+def _add_reading_commands(sub: _Commands) -> None:
+    """Reading a manuscript without changing it: its structure, where a
+    phrase is, snapshots and anchors, the API by subject, text, tasks,
+    word counts, the probe."""
     p = sub.add_parser("inspect", help="structural summary")
     p.add_argument("docx")
     p.add_argument("--comments", action="store_true")
@@ -2914,6 +2910,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="phrases to show the run split for")
     p.set_defaults(fn=cmd_probe)
 
+
+def _add_typesetting_commands(sub: _Commands) -> None:
+    """Checks of the typesetting, and the writes beside them: lint, maths,
+    footnotes, figures, quotes, house style, authors."""
     p = sub.add_parser("lint",
                        help="structural checks (no Word needed)")
     p.add_argument("docx")
@@ -2980,6 +2980,10 @@ def build_parser() -> argparse.ArgumentParser:
     _writes_the_file(p)
     p.set_defaults(fn=cmd_authors)
 
+
+def _add_word_commands(sub: _Commands) -> None:
+    """Commands that go through Word or its render: verify, compare-probe,
+    pdf, pages, render-diff, repack, fit (which renders with --render)."""
     p = sub.add_parser("verify",
                        help="does Word read this back unchanged? (needs Word)")
     p.add_argument("docx")
@@ -3089,6 +3093,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_fit)
 
 
+def _add_revision_commands(sub: _Commands) -> None:
+    """The single-file revision protocol: `docxkit revision <step>`."""
     p = sub.add_parser(
         "revision",
         help="the single-file protocol: one manuscript, two states")
@@ -3242,6 +3248,28 @@ def build_parser() -> argparse.ArgumentParser:
                    help="rewrite an existing configuration")
     r.set_defaults(fn=cmd_revision_init)
 
+
+def build_parser() -> argparse.ArgumentParser:
+    """Every command the CLI offers, as a parser nobody has run yet.
+
+    Split out of :func:`main` so the command list can be ENUMERATED.
+    `tests/test_cli_guards.py` sweeps every subcommand against a file
+    Word holds and asserts one contract for all of them — answer from a
+    snapshot and say so, or refuse in a way a clean run cannot be
+    mistaken for. A hand-written list of commands to sweep is a list
+    that stops covering the next command somebody adds, which is the
+    property that sweep exists to have (BACKLOG: "one missing class of
+    test: nothing exercises the toolkit AS A WORKFLOW").
+    """
+    ap = argparse.ArgumentParser(
+        prog="docxkit", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    _add_audit_commands(sub)
+    _add_reading_commands(sub)
+    _add_typesetting_commands(sub)
+    _add_word_commands(sub)
+    _add_revision_commands(sub)
     return ap
 
 
