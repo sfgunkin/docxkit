@@ -521,21 +521,6 @@ def _cell_walk(body: str, n: int) -> Iterable[
             c += k
 
 
-def _own_tcpr(cell: str) -> tuple[int, int, str] | None:
-    """``(start, end, inner)`` of the cell's OWN ``w:tcPr``, or None.
-
-    CT_Tc puts a cell's properties first, so a ``w:tcPr`` that does
-    not open the cell belongs to a table nested inside it.
-    """
-    m = re.match(r"(<w:tc\b[^>]*>\s*)(<w:tcPr\b[^>]*?(/?)>)", cell)
-    if m is None:
-        return None
-    if m.group(3) == "/":
-        return m.start(2), m.end(2), ""
-    close = matching_close(cell, m.end(2), "tcPr")
-    return m.start(2), close, cell[m.end(2):close - len("</w:tcPr>")]
-
-
 def _set_tc_w(cell: str, tcw: str) -> str:
     """`cell` with `tcw` as its own width, replacing or creating one.
 
@@ -546,7 +531,7 @@ def _set_tc_w(cell: str, tcw: str) -> str:
     without it was one caller away from writing into the historical
     record.
     """
-    own = _own_tcpr(cell)
+    own = own_properties(cell, "tcPr")
     if own is None:
         opening = re.match(r"<w:tc\b[^>]*>", cell)
         at = opening.end() if opening else 0
@@ -1187,7 +1172,7 @@ def _set_span(cell: str, span: int) -> str:
     :func:`_set_tc_w` gives: a cell can contain a table, and a search
     over the whole cell reaches the inner cells' spans.
     """
-    own = _own_tcpr(cell)
+    own = own_properties(cell, "tcPr")
     element = f'<w:gridSpan w:val="{span}"/>' if span > 1 else ""
     if own is None:
         if not element:
@@ -1583,16 +1568,6 @@ def _edges(spec: dict[str, tuple[str, int]]) -> str:
     return f"<w:tcBorders>{inner}</w:tcBorders>"
 
 
-def _own_properties(cell: str) -> tuple[int, int, str] | None:
-    """``(start, end, inner)`` of the cell's OWN ``w:tcPr``, or None.
-
-    ``CT_Tc`` is ``(tcPr?, block-level content)``, so a cell's properties
-    sit immediately after its open tag and anything found deeper belongs
-    to a NESTED table — the shared rule, and the shared helper.
-    """
-    return own_properties(cell, "tcPr")
-
-
 def _set_borders(cell: str, borders: str) -> str:
     """`cell` carrying exactly `borders` in its own properties.
 
@@ -1600,7 +1575,7 @@ def _set_borders(cell: str, borders: str) -> str:
     ``tcPr`` schema order — and that the cell in question is the OUTER
     one.
     """
-    own = _own_properties(cell)
+    own = own_properties(cell, "tcPr")
     if own is None:            # no properties at all: give it some
         m = re.match(r"<w:tc\b[^>]*>", cell)
         at = m.end() if m else 0

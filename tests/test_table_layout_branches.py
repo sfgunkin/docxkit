@@ -744,7 +744,8 @@ def test_a_table_with_no_GRID_to_count_is_ruled_without_alignment():
 # * `_own_tcpr`: `m.end(2)` read as `m.end(3)`. Group 3 is the
 #   zero-width `(/?)` at the END of group 2, so the depth count starts
 #   one character earlier — on the `>` that closes the open tag, which
-#   cannot begin an element.
+#   cannot begin an element. (Gone on 2026-12-16: the cell's properties
+#   are read by `_xml.own_properties`.)
 # * `_set_tc_w`: `at = opening.end() if opening else 0` read as `else 1`.
 #   The one caller walks `<w:tc ...>` matches, so a fragment with no
 #   open tag cannot reach it; the docstring already says a second caller
