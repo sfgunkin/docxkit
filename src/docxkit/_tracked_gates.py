@@ -50,6 +50,7 @@ from ._xml import (
     fields,
     internal_links,
     live_properties,
+    own_child,
     own_properties,
     text_parts,
     visible_text,
@@ -745,14 +746,18 @@ _BORDER_ORDER = {name: i for i, names in enumerate(
 _UNDRAWN = frozenset({"nil", "none"})
 
 
-def _same_props(a: str, b: str) -> bool:
+def _same_props(a: str, b: str, *,
+                without: frozenset[str] = frozenset()) -> bool:
     """Two property contents equal as XML: attribute order and the
     whitespace between tags are not properties — and neither is how a
     BORDER is spelled. An undrawn edge's size, space and colour mean
     nothing, and edges out of schema order mean the same edges: Word
     writes both back in its own form on save, and comparing them
     literally refused every redline of a booktabs table (ep3_sc,
-    2026-11-03: 358 cells, with no table moved at all)."""
+    2026-11-03: 358 cells, with no table moved at all).
+
+    `without` names children, by local name, that the caller has
+    settled another way and that are left out of both sides."""
     if a == b:  # the same text: nothing to canonicalise
         return True
     from lxml import etree
@@ -761,6 +766,9 @@ def _same_props(a: str, b: str) -> bool:
         wrapped = (f'<w:tcPr xmlns:w="{W_NS}">'
                    f"{_INTERTAG_WS_RE.sub('><', inner.strip())}</w:tcPr>")
         root = etree.fromstring(wrapped)
+        for child in [c for c in root if isinstance(c.tag, str)
+                      and etree.QName(c).localname in without]:
+            root.remove(child)
         for box in root.iter(f"{{{W_NS}}}tcBorders"):
             edges = list(box)
             for edge in edges:
@@ -807,6 +815,91 @@ def _cell_props(xml: str) -> list[list[list[str]]]:
     return out
 
 
+_GRID_COL_RE = re.compile(r'<w:gridCol\b[^>]*?\bw:w="(\d+)"')
+_VAL_RE = re.compile(r'\bw:val="(\d+)"')
+
+
+def _grid_of(tbl: str) -> list[int] | None:
+    """The table's LIVE grid, column widths in order, or None.
+
+    `w:tblGrid` comes before the first row, so the search stops there and
+    a nested table's grid is never read; the old grid a tracked change
+    keeps in `w:tblGridChange` is cut out first."""
+    rows = element_spans(tbl, "tr")
+    head = tbl[:rows[0][0]] if rows else tbl
+    spans = element_spans(head, "tblGrid")
+    if not spans:
+        return None
+    grid = head[spans[0][0]:spans[0][1]]
+    for s, e in reversed(element_spans(grid, "tblGridChange")):
+        grid = grid[:s] + grid[e:]
+    return [int(w) for w in _GRID_COL_RE.findall(grid)]
+
+
+def _count(props: str, tag: str, absent: int) -> int:
+    """`w:val` of the live `tag` child of `props`, `absent` when there is
+    none (the schema's defaults: 1 for `gridSpan`, 0 for `gridBefore`)."""
+    child = own_child(props, tag)
+    m = _VAL_RE.search(child) if child is not None else None
+    return int(m.group(1)) if m else absent
+
+
+def _cell_edges(xml: str) -> list[list[list[tuple[int, int] | None]]]:
+    """Every cell's left and right EDGE on its table's live grid, in the
+    shape `_cell_props` returns: the sums of the `w:gridCol` widths
+    before the cell and through it, after the row's `w:gridBefore`.
+    None where the grid does not cover the cell, or there is none."""
+    out: list[list[list[tuple[int, int] | None]]] = []
+    for s, e in element_spans(xml, "tbl"):
+        tbl = xml[s:e]
+        cols = _grid_of(tbl)
+        edges = [0]
+        for width in cols or []:
+            edges.append(edges[-1] + width)
+        rows: list[list[tuple[int, int] | None]] = []
+        for a, b in element_spans(tbl, "tr"):
+            tr = tbl[a:b]
+            # the row's own `w:trPr` sits before its first cell, after a
+            # `w:tblPrEx` when there is one; its content, tags cut off
+            tcs = element_spans(tr, "tc")
+            trpr = element_spans(tr[:tcs[0][0]] if tcs else tr, "trPr")
+            at = 0
+            if trpr:
+                elem = tr[trpr[0][0]:trpr[0][1]]
+                at = _count(elem[elem.find(">") + 1:-len("</w:trPr>")],
+                            "gridBefore", 0)
+            cells: list[tuple[int, int] | None] = []
+            for c, d in tcs:
+                pr = own_properties(tr[c:d], "tcPr")
+                span = _count(pr[2], "gridSpan", 1) if pr else 1
+                cells.append((edges[at], edges[at + span])
+                             if cols and at + span < len(edges) else None)
+                at += span
+            rows.append(cells)
+        out.append(rows)
+    return out
+
+
+def _same_cell(was: str, now: str, same_edges: bool) -> bool:
+    """One cell's properties, `w:gridSpan` read for what it MEANS;
+    `same_edges` says the cell covers the same edges on both grids.
+
+    Word's Compare lays a table it changed on a grid fine enough for
+    both versions, so a view's cell can span two of its columns where
+    the source's spanned one of its own: le_aspir's replay refused 76
+    cells for that alone, and a render of the source, of the simulated
+    view and of Word's own Reject All moved no word by 0.3 pt. Where
+    the cell covers the same EDGES on its grid it is the same cell, and
+    its span is spelling. Where the edges differ it is not: on flops the
+    same re-grid left cells covering other edges, and Word's own Reject
+    All prints those tables up to 116 pt off the original — so that
+    stays a difference, as does any cell with no grid to read."""
+    if _same_props(was, now):
+        return True
+    return same_edges and _same_props(was, now,
+                                      without=frozenset({"gridSpan"}))
+
+
 def cell_property_changes(base: Parts, view: Parts) -> list[str]:
     """Cells whose properties `view` does not reproduce from `base`.
 
@@ -826,16 +919,22 @@ def cell_property_changes(base: Parts, view: Parts) -> list[str]:
     cells do not line up with `base` is left to the structure counts,
     which already report it.
     """
-    was = _cell_props(base[DOCUMENT].decode("utf-8"))
-    now = _cell_props(view[DOCUMENT].decode("utf-8"))
+    base_xml = base[DOCUMENT].decode("utf-8")
+    view_xml = view[DOCUMENT].decode("utf-8")
+    was, now = _cell_props(base_xml), _cell_props(view_xml)
     if [[len(r) for r in t] for t in was] != [[len(r) for r in t]
                                              for t in now]:
         return []
+    at, then = _cell_edges(base_xml), _cell_edges(view_xml)
     moved = [(t, r, c)
-             for t, (ta, tb) in enumerate(zip(was, now, strict=True))
-             for r, (ra, rb) in enumerate(zip(ta, tb, strict=True))
-             for c, (ca, cb) in enumerate(zip(ra, rb, strict=True))
-             if not _same_props(ca, cb)]
+             for t, (ta, tb, ea, eb) in enumerate(
+                 zip(was, now, at, then, strict=True))
+             for r, (ra, rb, xa, xb) in enumerate(
+                 zip(ta, tb, ea, eb, strict=True))
+             for c, (ca, cb, wa, wb) in enumerate(
+                 zip(ra, rb, xa, xb, strict=True))
+             # no grid to read the span on: compared as written
+             if not _same_cell(ca, cb, wa is not None and wa == wb)]
     if not moved:
         return []
     where = ", ".join(f"table {t + 1} row {r + 1} cell {c + 1}"

@@ -20,7 +20,9 @@ from test_tracked_gates import MARK, _compare_output
 
 from docxkit._report import Report, Severity
 from docxkit._tracked_gates import (
+    _cell_edges,
     _first_difference,
+    _grid_of,
     _revision_gap,
     _same_props,
     accepted_extras,
@@ -644,6 +646,107 @@ def test_the_ORDER_of_a_cell_s_properties_is_not_a_property():
     assert cell_property_changes(base, view) == []
     (said,) = cell_property_changes(base, lower)
     assert said.startswith("cell properties: 5 cell(s) differ")
+
+
+def _gridded(cols: tuple[int, ...] | None, *rows: tuple[int, ...],
+             before: int = 0, extra: str = "") -> str:
+    """A table on the grid `cols` (None: no `w:tblGrid`), each row's
+    cells given by their `gridSpan`, every cell 900 dxa wide by `tcW`;
+    `before` is each row's `w:gridBefore`, `extra` more of every cell's
+    properties."""
+    grid = ("" if cols is None else "<w:tblGrid>" + "".join(
+        f'<w:gridCol w:w="{w}"/>' for w in cols) + "</w:tblGrid>")
+    trpr = (f'<w:trPr><w:gridBefore w:val="{before}"/></w:trPr>'
+            if before else "")
+
+    def cell(span: int) -> str:
+        pr = '<w:tcW w:w="900" w:type="dxa"/>' + (
+            f'<w:gridSpan w:val="{span}"/>' if span > 1 else "") + extra
+        return f"<w:tc><w:tcPr>{pr}</w:tcPr><w:p/></w:tc>"
+
+    body = "".join("<w:tr>" + trpr + "".join(cell(s) for s in row)
+                   + "</w:tr>" for row in rows)
+    return f"<w:tbl>{grid}{body}</w:tbl><w:p/>"
+
+
+def test_a_span_over_a_FINER_grid_covering_the_same_edges_is_the_same_cell():
+    """BACKLOG S3 (2026-12-15), measured 2026-12-16. Word's Compare lays a
+    changed table on a grid fine enough for both versions: le_aspir's
+    rejected view spans two of its columns where the original spanned
+    one, and the cell gate refused 76 cells over that alone — while a
+    render of the original and of Word's own Reject All moved no word
+    by 0.3 pt. The same edges are the same cell: 0-3000 and 3000-6000
+    on both grids here."""
+    base = make_parts(_gridded((3000, 3000), (1, 1), (1, 1)))
+    view = make_parts(_gridded((1000, 2000, 3000), (2, 1), (2, 1)))
+
+    assert cell_property_changes(base, view) == []
+
+
+def test_a_span_covering_OTHER_edges_still_differs():
+    """flops: the same re-grid left cells covering other edges, and
+    Word's own Reject All printed those tables up to 116 pt off the
+    original. The second cell's span now covers 1000-6000 against
+    3000-6000: a change, in each row. (The first cell's properties are
+    written identically, which the gate has always read as unchanged.)
+    And a cell on the same edges whose OTHER properties changed is still
+    a change."""
+    base = make_parts(_gridded((3000, 3000), (1, 1), (1, 1)))
+    moved = make_parts(_gridded((1000, 2000, 3000), (1, 2), (1, 2)))
+    lower = make_parts(_gridded((1000, 2000, 3000), (2, 1), (2, 1),
+                                extra='<w:vAlign w:val="bottom"/>'))
+
+    (said,) = cell_property_changes(base, moved)
+    (also,) = cell_property_changes(base, lower)
+
+    assert said == ("cell properties: 2 cell(s) differ — table 1 row 1 "
+                    "cell 2, table 1 row 2 cell 2")
+    assert also.startswith("cell properties: 4 cell(s) differ")
+
+
+@pytest.mark.parametrize("cols", [None, (3000,)],
+                         ids=["no-grid", "grid-too-short"])
+def test_a_span_with_NO_grid_to_read_it_on_still_differs(cols):
+    """The edges settle a span only where the grid covers the cell. With
+    no `w:tblGrid`, or one that ends inside the cell, there is nothing to
+    read it on, and the span is compared as written."""
+    base = make_parts(_gridded((1500, 1500), (1,)))
+    view = make_parts(_gridded(cols, (2,)))
+
+    (said,) = cell_property_changes(base, view)
+
+    assert said.startswith("cell properties: 1 cell(s) differ")
+
+
+def test_the_edges_start_after_the_row_s_GRID_BEFORE():
+    """A row offset by `w:gridBefore` starts its first cell that many
+    columns in: 1000-4000 and 4000-7000 on both grids here. Without the
+    offset on the view, its spanning first cell covers 0-2000 and
+    differs."""
+    base = make_parts(_gridded((1000, 3000, 3000), (1, 1), before=1))
+    view = make_parts(_gridded((1000, 1000, 2000, 3000), (2, 1), before=1))
+    flush = make_parts(_gridded((1000, 1000, 2000, 3000), (2, 1)))
+
+    assert cell_property_changes(base, view) == []
+    assert cell_property_changes(base, flush) == [
+        "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
+    assert _cell_edges(_gridded((1000, 3000, 3000), (1, 1), before=1)) == [
+        [[(1000, 4000), (4000, 7000)]]]
+
+
+def test_the_grid_read_is_the_table_s_OWN_and_LIVE():
+    """The old grid a tracked change keeps in `w:tblGridChange` is the
+    past, and a nested table's grid is another table's."""
+    tracked_grid = ('<w:tbl><w:tblGrid><w:gridCol w:w="1000"/>'
+                    '<w:tblGridChange w:id="1"><w:tblGrid>'
+                    '<w:gridCol w:w="9"/><w:gridCol w:w="8"/></w:tblGrid>'
+                    '</w:tblGridChange></w:tblGrid><w:tr/></w:tbl>')
+    nested = ('<w:tbl><w:tr><w:tc><w:tbl><w:tblGrid><w:gridCol w:w="5"/>'
+              '</w:tblGrid><w:tr/></w:tbl><w:p/></w:tc></w:tr></w:tbl>')
+
+    assert _grid_of(tracked_grid) == [1000]
+    assert _grid_of(nested) is None
+    assert _grid_of("<w:tbl><w:tblGrid/><w:tr/></w:tbl>") is None
 
 
 def test_a_CELL_PROPERTIES_only_refusal_does_not_blame_a_move():
