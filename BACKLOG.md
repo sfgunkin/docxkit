@@ -48,34 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S3 — the cell gate reads a table Word RE-GRIDDED as hundreds of changed cells
-<!-- status: open -->
-
-Measured 2026-12-15 on the `flops` replay capture (`DOCXKIT_REPLAY`,
-Word's own Compare output, replayed by `tools/build_replay.py`). The
-redline holds 1,808 `w:gridSpan` and 273 `w:gridCol` against the
-original's 7 and 86 and the clean copy's 11 and 153, and 6
-`w:tblGridChange`: Compare laid the tables on a finer common grid.
-`cell_property_changes` then reports **1,563 cells on the rejected side
-and 68 on the accepted side** whose one difference is a `gridSpan` the
-view has and the source does not — `tcW` unchanged (`tcW 650` ->
-`tcW 650 + gridSpan 2`, 217 times). Both checks refuse. Base refused the
-same capture the same way; this is not from the 12-15 batch, which
-removed the other half of these lines (children compared in written
-order: 54 rejected and 253 accepted cells on `flops`, all 3 on
-`afi_v13`).
-
-**Not established: whether the layout changes.** A grid-sum check (each
-cell's `tcW` against the `gridCol`s it spans) was inconclusive — Word's
-grid counts the cell margins (8,640 -> 8,856 dxa is 2 x 108), so
-untouched two-column tables fail it too. Settling it is a render: the
-accepted view and the clean copy through Word, widths read off the
-table Word SAVES (the `insert_column` entry's method, archive
-2026-12-08). Fix, if the layout holds: compare a cell by the width of
-the grid columns it covers, not by its `gridSpan`. `le_aspir`'s 76
-refused cells (rejected side) were not examined. Workaround: none in
-use — `flops` refuses first for its lost bookmarks.
-
 ### ~~S4 — `crossrefs.link` walks the whole body once per exhibit~~ — NOT WORTH A CACHE 15.12
 <!-- status: not-a-defect -->
 

@@ -14,6 +14,70 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S3 — the cell gate reads a table Word RE-GRIDDED as hundreds of changed cells~~ — FIXED 16.12, `fa4c4b4`
+
+<!-- status: fixed -->
+
+Measured 2026-12-15 on the `flops` replay capture (`DOCXKIT_REPLAY`,
+Word's own Compare output, replayed by `tools/build_replay.py`). The
+redline holds 1,808 `w:gridSpan` and 273 `w:gridCol` against the
+original's 7 and 86 and the clean copy's 11 and 153, and 6
+`w:tblGridChange`: Compare laid the tables on a finer common grid.
+`cell_property_changes` then reports **1,563 cells on the rejected side
+and 68 on the accepted side** whose one difference is a `gridSpan` the
+view has and the source does not — `tcW` unchanged (`tcW 650` ->
+`tcW 650 + gridSpan 2`, 217 times). Both checks refuse. Base refused the
+same capture the same way; this is not from the 12-15 batch, which
+removed the other half of these lines (children compared in written
+order: 54 rejected and 253 accepted cells on `flops`, all 3 on
+`afi_v13`).
+
+**Not established: whether the layout changes.** A grid-sum check (each
+cell's `tcW` against the `gridCol`s it spans) was inconclusive — Word's
+grid counts the cell margins (8,640 -> 8,856 dxa is 2 x 108), so
+untouched two-column tables fail it too. Settling it is a render: the
+accepted view and the clean copy through Word, widths read off the
+table Word SAVES (the `insert_column` entry's method, archive
+2026-12-08). Fix, if the layout holds: compare a cell by the width of
+the grid columns it covers, not by its `gridSpan`. `le_aspir`'s 76
+refused cells (rejected side) were not examined. Workaround: none in
+use — `flops` refuses first for its lost bookmarks.
+
+**Fixed 2026-12-16, and settled by a render, as the entry asked.** Each
+replay capture was exported to PDF six ways: the original, the clean
+copy, docxkit's simulated rejected and accepted views, and Word's OWN
+Reject All and Accept All of the redline (`RejectAllRevisions` /
+`AcceptAllRevisions`, then `ExportAsFixedFormat`). Every word was then
+paired by difflib and its page position compared.
+
+- **`le_aspir`, layout holds.** The original, the simulated rejected view
+  and Word's own Reject All place every word within 0.3 pt. All 76
+  refused cells differ only in `gridSpan`, and each covers the SAME edges
+  on its grid: the gate's refusal was false.
+- **`flops`, layout does not hold, and the refusal is right.** Word's own
+  Reject All prints the tables on pp. 31–42 36 to 116 pt off the
+  original. Word's own Accept All runs 63 pages against the clean copy's
+  62, and its Table 18 sits up to 42 pt off. The simulated views
+  disagree with Word's own by up to 208 pt, but both differ from the
+  source, so the verdict is the same. Of the 1,563 rejected-side cells,
+  1,342 differ only in `gridSpan`, and every one covers OTHER edges than
+  in the original. The remaining 221 changed `tcW`.
+
+So the entry's fix, stated exactly: `cell_property_changes` reads each
+cell's left and right edge on its table's LIVE grid (`_cell_edges`:
+`w:gridCol` sums after the row's `w:gridBefore`, with `w:tblGridChange`
+and nested grids not read). It sets `gridSpan` aside only where both
+sides cover the same edges. A cell with no grid to read keeps the old
+comparison. The grid-sum check the entry found inconclusive compared
+`tcW` with the grid. Comparing edge with edge is what the renders agree
+with. Replay against master: `le_aspir`'s default build, refused before
+on the cells alone, now publishes. `flops` keeps 1,563/68, `afi_v13` 0,
+and the other six captures are identical.
+
+Tests in `test_tracked_edges.py`: the same edges on a finer grid, other
+edges, no grid or a grid ending inside the cell, `gridBefore`, and the
+live own grid. The le_aspir shape is red on `4dcb420`.
+
 ### ~~S2 — a lone citation in a table with no other signal is still read as a row label~~ — FIXED 16.12, `06fdde3`
 
 <!-- status: fixed -->
