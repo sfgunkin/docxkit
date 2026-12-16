@@ -14,6 +14,36 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 — a lone citation in a table with no other signal is still read as a row label~~ — FIXED 16.12, `06fdde3`
+
+<!-- status: fixed -->
+
+The 12-15 fix (`refstyle.audit`, review §cite-5) holds a cell that
+reads like a row label until the whole paper is read, and counts it as
+a citation when the paper cites that name anywhere else or its table
+cites a listed entry in a cell of its own. A bare `Card 1999` in a
+table with neither signal is still skipped — it cannot be told from
+R49's `Cutoff 2015` on synthetic fixtures. No low-confidence finding was
+added, because `refstyle` exits 1 on any issue and that brings back
+R49's exit 1. Next: measure both shapes on the corpus with `sweep.py
+--findings`.
+
+**Fixed 2026-12-16.** Measured both shapes first, as the entry asked:
+over the corpus (3,352 files) the cells `_row_label` holds and nothing
+overrules number 115 in 38 documents, every one a label — "Sample",
+"Cutoff", "May", "Consumption", "Since", "Total" — and no real citation
+among them. 112 are a SERIES, one word over two or more years in one
+table; three stand alone. So a lone held cell is a NOTE now
+(`RefStyleReport.notes`, code `row-label`): printed after the issues,
+never counted among them, so `refstyle` still exits on issues alone and
+R49 keeps its exit 0. A series is an axis and prints nothing; the corpus
+prints three notes where every held cell would have been 115. What the
+series rule still passes is two works of one author that the paper cites
+nowhere else and does not list, in one table — the corpus holds none.
+Tests: `test_a_LONE_label_nothing_else_names_is_a_NOTE_not_a_finding`,
+`test_a_SERIES_of_years_under_one_word_is_an_axis_with_NO_note`, both red
+on `76780d8` (`RefStyleReport` had no `notes`).
+
 ### ~~S4 — four more paper imports of private helpers since 2026-11-20~~ — FIXED 16.12, `6caab5e`
 
 <!-- status: fixed -->

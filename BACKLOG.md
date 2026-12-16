@@ -76,19 +76,6 @@ the grid columns it covers, not by its `gridSpan`. `le_aspir`'s 76
 refused cells (rejected side) were not examined. Workaround: none in
 use — `flops` refuses first for its lost bookmarks.
 
-### S2 — a lone citation in a table with no other signal is still read as a row label
-<!-- status: open -->
-
-The 12-15 fix (`refstyle.audit`, review §cite-5) holds a cell that
-reads like a row label until the whole paper is read, and counts it as
-a citation when the paper cites that name anywhere else or its table
-cites a listed entry in a cell of its own. A bare `Card 1999` in a
-table with neither signal is still skipped — it cannot be told from
-R49's `Cutoff 2015` on synthetic fixtures. No low-confidence finding was
-added, because `refstyle` exits 1 on any issue and that brings back
-R49's exit 1. Next: measure both shapes on the corpus with `sweep.py
---findings`.
-
 ### ~~S4 — `crossrefs.link` walks the whole body once per exhibit~~ — NOT WORTH A CACHE 15.12
 <!-- status: not-a-defect -->
 
