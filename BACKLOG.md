@@ -76,19 +76,6 @@ the grid columns it covers, not by its `gridSpan`. `le_aspir`'s 76
 refused cells (rejected side) were not examined. Workaround: none in
 use — `flops` refuses first for its lost bookmarks.
 
-### S2 — `find.heading_level` reads the outline level a tracked change REMEMBERS
-<!-- status: open -->
-
-Measured 2026-12-15: a paragraph whose live `w:pPr` has no
-`w:outlineLvl`, and whose `w:pPrChange` records an old level 1, reads
-as heading 2 — body text now, a heading only before the change. With a
-live level as well the live one wins, because it comes first. The
-pattern searches the whole paragraph. Callers include compare's
-structure layer, so a tracked demotion of a heading is not seen there.
-Fix: read `own_properties(para, "pPr")` and `live_properties` of it —
-what `_tracked_gates._cell_props` does for `w:tcPr`. Found by the 12-15
-hygiene fix (outline level 9 is body text), out of its scope.
-
 ### S2 — a lone citation in a table with no other signal is still read as a row label
 <!-- status: open -->
 

@@ -14,6 +14,41 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 — `find.heading_level` reads the outline level a tracked change REMEMBERS~~ — FIXED 16.12, `b5d2ead`
+
+<!-- status: fixed -->
+
+Measured 2026-12-15: a paragraph whose live `w:pPr` has no
+`w:outlineLvl`, and whose `w:pPrChange` records an old level 1, reads
+as heading 2 — body text now, a heading only before the change. With a
+live level as well the live one wins, because it comes first. The
+pattern searches the whole paragraph. Callers include compare's
+structure layer, so a tracked demotion of a heading is not seen there.
+Fix: read `own_properties(para, "pPr")` and `live_properties` of it —
+what `_tracked_gates._cell_props` does for `w:tcPr`. Found by the 12-15
+hygiene fix (outline level 9 is body text), out of its scope.
+
+**Fixed 2026-12-15.** `heading_level` reads the outline level and the
+style off the paragraph's OWN live `w:pPr` (`own_properties` +
+`own_child`), and so does its sibling `styles.Cascade.paragraph_style`,
+which had the same search and fed compare's style cascade and `house`.
+The same reading had a second shape the entry did not name: a text box
+anchored in the paragraph carries paragraphs of its own, so a body
+paragraph hosting a boxed title read as a level-1 heading.
+
+Measured over the corpus before the change (3,347 documents, 2.6 million
+paragraphs): `heading_level` answers differently for 105 — 91 snapshot
+cases (46 reference entries of HCW's T9 batch read as level-3 headings),
+14 text-box hosts — and `paragraph_style` for 184 in every text part: 149
+snapshot, 27 text-box hosts, and 8 in markup that is not valid OOXML (a
+`w:pStyle` straight inside `w:p` in two AFI r6 builds; a paragraph with
+TWO `w:pPr` in one Month_of_birth scratch file), where the first own
+`w:pPr` is now read, as every other property reader in the package does.
+Tests: `test_what_a_TRACKED_change_remembers_is_not_the_paragraph_s_level`,
+`test_a_heading_in_a_TEXT_BOX_does_not_make_its_host_a_heading`,
+`test_the_style_a_paragraph_NAMES_is_its_own_live_one` — 7 cases red on
+2a3cecb.
+
 ### ~~S4 `revision build` says rejecting EMPTIES a note that the batch newly added, because `emptied_footnotes` pairs notes by id and the batch renumbered them~~ — FIXED 14.12, `73114fd`
 
 <!-- status: fixed -->
