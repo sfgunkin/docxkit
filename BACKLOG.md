@@ -133,28 +133,6 @@ Review 2026-12-15: 100 `replace` calls take 1.0 s at 0.9 MB, 4.1 s at
 the whole part. Fix: cache each part's paragraph texts and shift the
 offsets after `_put`.
 
-### S4 — four more paper imports of private helpers since 2026-11-20
-<!-- status: open -->
-
-The `PRIVATE` pin in `tests/test_consumers.py` held 34 module/name
-pairs at REVIEW_2026-11-20 (09fa037) and holds 38 now: `_xml.live_properties`
-(LFP_Inflows, c84b8d1), `_xml.normalize_glyphs` (AFI),
-`_cite_grammar.wrap_visible_span` (LI7, both 9005612) and
-`_cite_grammar.key_for` (LI7's apply_sir3.py and apply_sir4.py, recorded
-when consumers.txt was refreshed on 2026-12-15). `wrap_visible_span` and
-`key_for` are public in `docxkit.citations` already, so for those two
-the paper only needs the public path. The other two are helpers a paper
-needed and the public API does not offer: decide per name whether to
-publish it under a public module or give the paper a public call that
-does the job.
-
-The pin reads the module path only, so it does not see an underscore
-name imported from a PUBLIC module. `tools/consumers.txt` lists 20 of
-those, five of them new in the 2026-12-15 refresh: `comments._now`,
-`placement._flag`, `placement._ppr`, `placement._trpr` and
-`refstyle._list_key`. A pin on the name as well as the path would make
-them visible the way the 38 are.
-
 ### Latent revision shapes the 2026-10-24 review reasoned out but found in no file
 <!-- status: note -->
 

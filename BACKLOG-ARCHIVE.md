@@ -14,6 +14,48 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 — four more paper imports of private helpers since 2026-11-20~~ — FIXED 16.12, `6caab5e`
+
+<!-- status: fixed -->
+
+The `PRIVATE` pin in `tests/test_consumers.py` held 34 module/name
+pairs at REVIEW_2026-11-20 (09fa037) and holds 38 now: `_xml.live_properties`
+(LFP_Inflows, c84b8d1), `_xml.normalize_glyphs` (AFI),
+`_cite_grammar.wrap_visible_span` (LI7, both 9005612) and
+`_cite_grammar.key_for` (LI7's apply_sir3.py and apply_sir4.py, recorded
+when consumers.txt was refreshed on 2026-12-15). `wrap_visible_span` and
+`key_for` are public in `docxkit.citations` already, so for those two
+the paper only needs the public path. The other two are helpers a paper
+needed and the public API does not offer: decide per name whether to
+publish it under a public module or give the paper a public call that
+does the job.
+
+The pin reads the module path only, so it does not see an underscore
+name imported from a PUBLIC module. `tools/consumers.txt` lists 20 of
+those, five of them new in the 2026-12-15 refresh: `comments._now`,
+`placement._flag`, `placement._ppr`, `placement._trpr` and
+`refstyle._list_key`. A pin on the name as well as the path would make
+them visible the way the 38 are.
+
+**Fixed 2026-12-16.** Decided per name. `_xml.live_properties` and
+`_xml.normalize_glyphs` are exported from `docxkit` (`__all__`,
+`PROMOTED`): both are general primitives, the first the in-force half of
+the already public `own_properties`, the second what `normalize=True`
+does to an anchor. `wrap_visible_span` and `key_for` already had public
+paths in `docxkit.citations`, so they needed nothing. The papers were not
+edited: the four imports sit in round scripts (LFP_Inflows'
+`revise_assumptions_box.py`, AFI's `r8_redline.py`, LI7's `apply_sir*.py`),
+and each entry in `PRIVATE` now names its public path to move to.
+
+The pin now reads the NAME as well as the path (`_private(module,
+name)`), and the twenty underscore names from public modules are pinned
+as they stood in the snapshot, so a twenty-first fails the test. The
+snapshot was refreshed first (`73e7fe3`): one new import since 12-15,
+the public `tracked.drop_kept_bookmarks` (LI's
+`sir4_accept_hygiene.py`). Test:
+`test_a_private_NAME_is_a_private_import_whatever_the_module` (six
+cases; the helper does not exist before the fix).
+
 ### ~~S2 — `find.heading_level` reads the outline level a tracked change REMEMBERS~~ — FIXED 16.12, `b5d2ead`
 
 <!-- status: fixed -->
