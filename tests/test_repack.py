@@ -1179,8 +1179,9 @@ def test_a_table_in_PANELS_ends_where_its_LAST_panel_does():
 
 
 def test_a_HEADING_STYLED_cell_does_not_end_the_reference_list():
-    """`heading_level` reads the string it is handed, so a table whose
-    cell is styled Heading1 reads as a heading — the zone walks
+    """A table whose cell is styled Heading1 read as a heading while
+    `heading_level` searched the string it was handed (it reads the
+    paragraph's own properties since 2026-12-15) — the zone walks
     paragraphs, and a table inside the list is neither."""
     styled = ('<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Heading1"/>'
               "</w:pPr><w:r><w:t>Not a references heading</w:t></w:r></w:p>"

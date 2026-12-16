@@ -26,6 +26,7 @@ from ._xml import (
     PARA_RE,
     RUN_RE,
     Parts,
+    own_child,
     own_properties,
     visible_text,
 )
@@ -610,8 +611,17 @@ class Cascade:
         want ``paragraph_style(p) or cascade.default_paragraph_style``;
         callers reporting on the MARKUP (has this footnote lost its
         style?) want this one, unchanged.
+
+        Off the paragraph's OWN live ``w:pPr``, as `find.heading_level`
+        reads it and for the same two reasons: searched for anywhere in
+        the paragraph, it was the style a tracked change REMEMBERS when
+        the live properties name none (149 corpus paragraphs, 2026-12-15),
+        or the style of a paragraph inside a text box this one anchors
+        (25) — and compare resolved the paragraph's formatting through it.
         """
-        m = _PSTYLE_VAL_RE.search(p_xml)
+        own = own_properties(p_xml, "pPr")
+        named = own_child(own[2], "pStyle") if own is not None else None
+        m = _PSTYLE_VAL_RE.match(named) if named is not None else None
         return m.group(1) if m else None
 
     @property

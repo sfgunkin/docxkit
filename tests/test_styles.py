@@ -282,6 +282,35 @@ def test_paragraph_style_reads_off_an_instance_too():
     assert Cascade.paragraph_style(p) == "Note"
 
 
+_OLD_HEADING = ('<w:pPrChange w:id="7" w:author="A" '
+                'w:date="2026-12-15T00:00:00Z"><w:pPr>'
+                '<w:pStyle w:val="Heading1"/></w:pPr></w:pPrChange>')
+_BOXED_HEADING = ('<w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:pPr>'
+                  '<w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Boxed</w:t>'
+                  "</w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r>")
+
+
+@pytest.mark.parametrize("p,style", [
+    (f"<w:p><w:pPr>{_OLD_HEADING}</w:pPr></w:p>", None),
+    (f'<w:p><w:pPr><w:pStyle w:val="Note"/>{_OLD_HEADING}</w:pPr></w:p>',
+     "Note"),
+    ('<w:p><w:pPr><w:jc w:val="both"/></w:pPr>' + _BOXED_HEADING + "</w:p>",
+     None),
+    ("<w:p>" + _BOXED_HEADING + "</w:p>", None),
+    ('<w:p>\n <w:pPr>\n  <w:pStyle w14:x="1" w:val="Note"/>\n </w:pPr></w:p>',
+     "Note"),
+], ids=["old-style-only", "live-beside-old", "text-box-host",
+        "text-box-host-bare", "pretty-printed"])
+def test_the_style_a_paragraph_NAMES_is_its_own_live_one(p, style):
+    """The style compare resolves a paragraph's formatting through, and
+    house style decides by. Searched for anywhere in the paragraph, it
+    was the one a tracked change REMEMBERS when the live properties name
+    none — 149 paragraphs in the corpus, Heading2, Caption, ListParagraph
+    — or the one of a paragraph inside a text box the paragraph anchors
+    (25), so a body paragraph resolved through Heading1 (2026-12-15)."""
+    assert Cascade.paragraph_style(p) == style
+
+
 def test_a_package_missing_a_referring_part_keeps_going():
     """`continue`, not `break`: a document with no footnotes must not
     stop the walk before comments."""

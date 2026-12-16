@@ -19,6 +19,8 @@ from ._xml import (
     element_spans,
     internal_links,
     normalize_glyphs,
+    own_child,
+    own_properties,
     set_para_property,
     visible_text,
 )
@@ -293,11 +295,26 @@ def heading_level(para_xml: str) -> int | None:
     that takes a paragraph OUT of the outline, so it answers None. Read
     as one level more and capped, it made a level-6 heading of every
     paragraph set to body text (review, 2026-12-15).
+
+    Both are read off the paragraph's OWN live ``w:pPr``, never searched
+    for in the string. A tracked formatting change keeps the replaced
+    properties in a ``w:pPrChange`` inside it, and a text box anchored
+    in the paragraph carries whole paragraphs of its own; the search
+    found either, so a heading demoted with tracking on still read as
+    one (46 reference entries of one HCW batch read as level-3
+    headings) and a paragraph hosting a boxed title read as a title.
+    Over the corpus (3,347 documents, 2.6 million paragraphs,
+    2026-12-15) 105 paragraphs answer differently, every one of them
+    those two shapes or markup that is not valid OOXML.
     """
-    if (m := _OUTLINE_RE.search(para_xml)) is not None:
+    own = own_properties(para_xml, "pPr")
+    ppr = own[2] if own is not None else ""
+    outline = own_child(ppr, "outlineLvl")
+    if outline is not None and (m := _OUTLINE_RE.match(outline)) is not None:
         level = int(m.group(1))
         return None if level >= _BODY_TEXT_OUTLINE else min(level + 1, 6)
-    if (m := _PSTYLE_RE.search(para_xml)) is not None:
+    named = own_child(ppr, "pStyle")
+    if named is not None and (m := _PSTYLE_RE.match(named)) is not None:
         style = m.group(1)
         if style == "Title":
             return 1

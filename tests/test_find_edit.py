@@ -986,6 +986,76 @@ def test_a_heading_DEEPER_than_six_is_capped_not_dropped():
     assert heading_level(xml) == 6
 
 
+def _snapshot(old: str) -> str:
+    """A tracked formatting change: the OLD properties, kept inside the
+    new ones, last, as Word writes them."""
+    return ('<w:pPrChange w:id="7" w:author="A" w:date="2026-12-15T00:00:00Z">'
+            f"<w:pPr>{old}</w:pPr></w:pPrChange>")
+
+
+def _text_box(inner_ppr: str) -> str:
+    """A run holding a text box, which holds a whole paragraph of its own."""
+    return ('<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>'
+            '<wps:txbx><w:txbxContent><w:p><w:pPr>' + inner_ppr + "</w:pPr>"
+            "<w:r><w:t>Boxed</w:t></w:r></w:p></w:txbxContent></wps:txbx>"
+            "</w:drawing></mc:Choice></mc:AlternateContent></w:r>")
+
+
+@pytest.mark.parametrize("live,old,level", [
+    ("", '<w:outlineLvl w:val="0"/>', None),
+    ("", '<w:pStyle w:val="Heading2"/>', None),
+    ('<w:pStyle w:val="Heading2"/>', '<w:outlineLvl w:val="0"/>', 2),
+    ('<w:outlineLvl w:val="2"/>', '<w:outlineLvl w:val="0"/>', 3),
+    ('<w:pStyle w:val="Normal"/>', '<w:pStyle w:val="Heading1"/>', None),
+], ids=["old-outline-only", "old-style-only", "old-outline-over-live-style",
+        "live-outline-wins", "live-style-wins"])
+def test_what_a_TRACKED_change_remembers_is_not_the_paragraph_s_level(
+        live, old, level):
+    """`w:pPrChange` holds the properties a tracked change REPLACED. A
+    search of the whole paragraph found its outline level or style when
+    the live properties state none, so a heading demoted with tracking
+    on still read as one — and an old outline level outranked the live
+    style. In one HCW batch, 46 reference entries read as level-3
+    headings (BACKLOG, 2026-12-15). The last two are the controls the
+    old reading already got right, because the live element came first.
+    """
+    xml = (f"<w:p><w:pPr>{live}{_snapshot(old)}</w:pPr>"
+           "<w:r><w:t>Aaskoven, M. (2024).</w:t></w:r></w:p>")
+
+    assert heading_level(xml) == level
+
+
+def test_a_heading_in_a_TEXT_BOX_does_not_make_its_host_a_heading():
+    """A text box's paragraphs sit inside a run of the paragraph that
+    anchors it. Their style is theirs: a body paragraph hosting a boxed
+    title read as a level-1 heading, with or without properties of its
+    own (13 paragraphs in the corpus, 2026-12-15). A real heading that
+    hosts a plain box stays a heading."""
+    box = _text_box('<w:pStyle w:val="Heading1"/>')
+
+    assert heading_level('<w:p><w:pPr><w:jc w:val="both"/></w:pPr>' + box
+                         + "<w:r><w:t>Body.</w:t></w:r></w:p>") is None
+    assert heading_level("<w:p>" + box + "</w:p>") is None
+    assert heading_level('<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>'
+                         + _text_box('<w:pStyle w:val="Normal"/>')
+                         + "</w:p>") == 2
+
+
+def test_a_heading_reads_through_WHITESPACE_and_a_namespace_declaration():
+    """The paragraph's own properties are found right after its open
+    tag. A pretty-printed part puts whitespace there, and `repack` hands
+    over `etree.tostring` of an element, whose open tag declares the
+    namespace — neither may cost a heading."""
+    pretty = ('<w:p>\n  <w:pPr>\n    <w:pStyle w:val="Heading2"/>\n'
+              "  </w:pPr>\n  <w:r><w:t>Methods</w:t></w:r>\n</w:p>")
+    declared = ('<w:p xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main"><w:pPr><w:outlineLvl w:val="1"/>'
+                "</w:pPr></w:p>")
+
+    assert heading_level(pretty) == 2
+    assert heading_level(declared) == 2
+
+
 def test_body_elements_are_in_DOCUMENT_order_not_by_kind():
     """`sort(key=el[1])` — the offset. Keyed on the tag instead, every
     paragraph sorts before every table, and a reader walking the result
