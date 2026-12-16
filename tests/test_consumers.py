@@ -76,10 +76,12 @@ PRIVATE = {
     ("docxkit._xml", "field_spans"),
     ("docxkit._xml", "internal_links"),
     # LFP_Inflows' revise_assumptions_box.py, the 2026-12-06 Box 1 round
-    # that reached into the layer; withdrawn, kept as the round's record
+    # that reached into the layer; withdrawn, kept as the round's record.
+    # Public as `docxkit.live_properties` since 2026-12-16
     ("docxkit._xml", "live_properties"),
     # AFI's revision/scripts/r8_redline.py (2026-12-11), folding glyphs
-    # before a text comparison; no public spelling yet
+    # before a text comparison. Public as `docxkit.normalize_glyphs`
+    # since 2026-12-16, so a path to move off
     ("docxkit._xml", "normalize_glyphs"),
     # LI7's revision/scripts/apply_sir1.py; also public as
     # `docxkit.citations.wrap_visible_span`, a path to move off
@@ -116,7 +118,39 @@ PRIVATE = {
     # Public as `docxkit.citations.key_for`, which apply_sir1.py and
     # apply_sir2.py import, so a path to move off.
     ("docxkit._cite_grammar", "key_for"),
+    # An underscore NAME from a public module is the same reach. The
+    # pin read the module path only until 2026-12-16 (BACKLOG S4), so
+    # these twenty arrived unseen; five came with the 2026-12-15
+    # refresh (`comments._now`, the three `placement` row writers, and
+    # `refstyle._list_key`). Pinned as they stand, so the next one shows.
+    ("docxkit.comments", "_now"),
+    ("docxkit.edit", "_links_to"),
+    ("docxkit.edit", "_locate"),
+    ("docxkit.edit", "_plain_runs"),
+    ("docxkit.placement", "_flag"),
+    ("docxkit.placement", "_ppr"),
+    ("docxkit.placement", "_trpr"),
+    ("docxkit.refstyle", "_fold"),
+    ("docxkit.refstyle", "_list_key"),
+    ("docxkit.renumber", "_shift_in_para"),
+    ("docxkit.renumber", "_shift_names"),
+    ("docxkit.revision", "_build"),
+    ("docxkit.tables", "_RUN_RE"),
+    ("docxkit.tables", "_SPAN_RE"),
+    ("docxkit.tables", "_TC_RE"),
+    ("docxkit.tables", "_TR_RE"),
+    ("docxkit.tables", "_table_spans"),
+    ("docxkit.tracked", "_accept"),
+    ("docxkit.tracked", "_reject"),
+    ("docxkit.tracked", "_simulate"),
 }
+
+
+def _private(module: str, name: str) -> bool:
+    """Through a module private by name, or a private NAME of any."""
+    last = module.rsplit(".", maxsplit=1)[-1]
+    return last.startswith("_") or name.startswith("_")
+
 
 #: The four promoted on 2026-09-01, with the public path they now have.
 #: `_xml` is 41 of 58 modules' bottom layer and keeps its name; what
@@ -124,13 +158,16 @@ PRIVATE = {
 #: Nine more on 2026-09-29, from the refreshed snapshot (the six
 #: private pairs it added are recorded above: the papers still spell the
 #: old path, and a promotion gives them the public one to move to).
+#: Two more on 2026-12-16, the two `_xml` helpers papers needed that had
+#: no public spelling at all (BACKLOG S4).
 PROMOTED = {"DOCUMENT": "docxkit", "PARA_RE": "docxkit",
             "RUN_RE": "docxkit", "visible_text": "docxkit",
             "ENDNOTES": "docxkit", "FOOTNOTES": "docxkit",
             "field_spans": "docxkit", "internal_links": "docxkit",
             "own_properties": "docxkit", "run_open_before": "docxkit",
             "set_para_property": "docxkit", "set_run_property": "docxkit",
-            "set_run_text": "docxkit"}
+            "set_run_text": "docxkit",
+            "live_properties": "docxkit", "normalize_glyphs": "docxkit"}
 
 
 def test_the_snapshot_is_not_empty():
@@ -172,7 +209,7 @@ def test_every_import_a_paper_makes_still_resolves(module, name):
 def test_the_private_path_imports_are_the_known_set():
     """Pinned so a new one cannot arrive unnoticed. Shrinking this is
     the work; growing it is the thing to notice."""
-    found = {(m, n) for m, n in PAIRS if m.split(".")[-1].startswith("_")}
+    found = {(m, n) for m, n in PAIRS if _private(m, n)}
 
     assert found <= PRIVATE, (
         f"a paper now reaches into private machinery that nothing "
@@ -180,6 +217,22 @@ def test_the_private_path_imports_are_the_known_set():
     # Nothing is asserted the other way, and nothing can be: shrinking
     # is the work this list exists to see done. The line that stood here
     # (`assert not PRIVATE - found or True`) could not fail.
+
+
+@pytest.mark.parametrize("module,name,private", [
+    ("docxkit._xml", "PARA_RE", True),          # a private module
+    ("docxkit.revision._config", "load_paper", True),
+    ("docxkit.edit", "_locate", True),          # a private NAME
+    ("docxkit.revision", "_build", True),       # ...a private submodule
+    ("docxkit.edit", "replace_in_para", False),
+    ("docxkit", "visible_text", False),
+])
+def test_a_private_NAME_is_a_private_import_whatever_the_module(
+        module, name, private):
+    """BACKLOG S4, 2026-12-16: the pin read the module path alone, so
+    `from docxkit.edit import _locate` passed as public and twenty such
+    imports arrived unrecorded."""
+    assert _private(module, name) is private
 
 
 def test_the_promoted_names_are_importable_from_the_public_path():

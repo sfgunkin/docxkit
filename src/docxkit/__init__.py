@@ -28,6 +28,12 @@ Windows and ``pip install docxkit[word]``.
 # consumer snapshot shows papers importing from `_xml` (REVIEW_2026-09-28
 # §5): the note parts, the property writers, the field and link readers.
 # The raw field regexes stay private — `field_spans` is their reading.
+#
+# Two more on 2026-12-16 (BACKLOG S4, private imports): `live_properties`,
+# the half of `own_properties`' answer in force now, which LFP_Inflows
+# needed beside it; and `normalize_glyphs`, Word's glyph substitutions
+# folded — what `normalize=True` does to an anchor, which AFI needed to
+# compare two texts.
 from ._xml import (
     DOCUMENT,
     ENDNOTES,
@@ -36,6 +42,8 @@ from ._xml import (
     RUN_RE,
     field_spans,
     internal_links,
+    live_properties,
+    normalize_glyphs,
     own_properties,
     run_open_before,
     set_para_property,
@@ -84,6 +92,8 @@ __all__ = [
     "field_spans",
     "internal_links",
     "is_locked",
+    "live_properties",
+    "normalize_glyphs",
     "own_properties",
     "para_slice",
     "para_text_at",
