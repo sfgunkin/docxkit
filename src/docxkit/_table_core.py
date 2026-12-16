@@ -204,9 +204,12 @@ class Table:
         get merge geometry read out of a neighbouring table's bytes, with
         ``rows`` still holding the right text — or a bare ``ValueError``
         from ``matching_close`` with nothing to say about a Table.
+
+        `row` counts :attr:`rows`, so on a redline it is a row of the
+        table's `view`, and the spans are that view's (:func:`_viewed`).
         """
         me = _fresh(xml, self, "grid_columns")
-        trs = list(rows_of(xml[me.start:me.end]))
+        trs = list(rows_of(_viewed(xml, me)))
         if row >= len(trs):
             raise AnchorError(f"table {self.index} has {len(trs)} rows, "
                               f"cannot read row {row}")
@@ -229,13 +232,13 @@ class Table:
         continuation ``<w:tc>`` holds no text of its own and reading it
         plainly loses the row label entirely.
 
-        Cells still come from the chosen `view`, so this reads a redline
-        the same way :func:`read_all` does.
+        A redline is read in the chosen `view`, the geometry as well as
+        the text (:func:`_viewed`).
 
         Freshness-checked, for the reason given on :meth:`grid_columns`.
         """
         me = _fresh(xml, self, "grid_rows")
-        body = xml[me.start:me.end]
+        body = _viewed(xml, me)
         width = len(grid_cols(body))
         rows = list(rows_of(body))
         if not width:                       # no tblGrid: take the widest row
@@ -259,6 +262,24 @@ class Table:
                 col += span
             out.append(row)
         return out
+
+
+def _viewed(xml: str, table: Table) -> str:
+    """The table as its `view` shows it: the XML :attr:`Table.rows` came from.
+
+    A geometry reader has to read this and not the raw table, as
+    :meth:`Table.grid_rows` and :meth:`Table.grid_columns` did until
+    2026-12-16. The raw table still holds the rows and cells the view
+    drops (a deleted row in ``final``, an inserted cell in
+    ``original``), so they no longer line up with `rows`. Of the 16
+    tables in the LI7 redline, 3 raised in ``final`` and 7 in
+    ``original``. Its live grid and spans are also not the
+    ``original`` view's: those are the snapshots in
+    ``w:tblGridChange`` and ``w:tcPrChange``. :func:`revisions.reject`
+    restores them, and :func:`revisions.accept` drops them. A table with
+    no revisions comes back unchanged.
+    """
+    return view_transform(table.view)(xml[table.start:table.end])
 
 
 def _fresh(xml: str, table: Table, what: str) -> Table:

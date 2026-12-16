@@ -425,7 +425,10 @@ HARNESS: dict[str, list[str]] = {
                        # out
                        "tests/test_table_decimal_comma.py",
                        # the 2026-09-29 survivor round's tests
-                       "tests/test_table_core_edges.py"],
+                       "tests/test_table_core_edges.py",
+                       # grid_rows/grid_columns read in the table's view
+                       # since 2026-12-16
+                       "tests/test_grid_rows_view.py"],
     "_xml.py": ["tests/test_xml_primitives.py", "tests/test_span_membership.py",
                 "tests/test_field_walk.py", "tests/test_find_edit.py",
                 "tests/test_locate_spans.py",
