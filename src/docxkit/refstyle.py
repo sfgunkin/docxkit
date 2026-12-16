@@ -1449,6 +1449,38 @@ def _names_after_all(held: list[_HeldCell], citing_tables: set[int],
             if cell[3] in citing_tables or _fold(cell[0].surname) in named]
 
 
+def _label_notes(labels: list[_HeldCell]) -> list[Issue]:
+    """A NOTE for each LONE cell nothing in the paper said was a citation.
+
+    What is left once :func:`_names_after_all` has spoken is a row label
+    — or a missing reference: a bare ``Card 1999`` in a table with no
+    other signal reads exactly as R49's ``Cutoff 2015`` does, and no
+    rule on the cell's own text tells them apart. A finding would bring
+    back R49's exit 1; silence hides the missing work. A note is
+    printed, read by a person, and fails nothing.
+
+    Not for a SERIES: one word over two or more years in one table is an
+    axis — "Cutoff 2015 / 2016 / 2017", "Sample 2016 / 2023". Measured
+    2026-12-16 over the corpus (3,352 files): 115 held cells in 38
+    documents, every one a label, 112 of them in a series; the lone
+    three, each in a document of its own, are "May 2023", "Since 2015"
+    and "Total 2035" — three notes, where every cell was 115.
+    The series rule would also pass two works of one author that the
+    paper cites nowhere else and does not list — a table of an author's
+    own studies, none of them in its own reference list, which the
+    corpus does not hold.
+    """
+    years: dict[tuple[int, str], set[str]] = {}
+    for c, _text, _where, table in labels:
+        years.setdefault((table, _fold(c.surname)), set()).add(c.year)
+    return [Issue("row-label",
+                  f"read as a table label, not a citation; if it cites "
+                  f"{c.surname} ({c.year}), that work is not in the list",
+                  where=where, snippet=text.strip()[:60])
+            for c, text, where, table in labels
+            if len(years[table, _fold(c.surname)]) < 2]
+
+
 def _header_rows(doc: str) -> list[tuple[int, int]]:
     """The span of the FIRST row of every table.
 
@@ -1503,6 +1535,10 @@ class RefStyleReport:
     """The reference list as parsed, in document order."""
     cited: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Distinct works cited in the text: key -> (where, snippet)."""
+    notes: list[Issue] = field(default_factory=list)
+    """What a person should look at and the audit cannot decide. Printed
+    after the issues, never counted among them: ``refstyle`` exits on
+    `issues` alone."""
 
     @property
     def n_entries(self) -> int:
@@ -1521,6 +1557,9 @@ class RefStyleReport:
             lines.append(f"  {where:<7} {i.code:<13} {i.message}{tail}")
         if not self.issues:
             lines.append("  clean — no style departures found")
+        for i in self.notes:
+            lines.append(f"  {i.where or 'list':<7} note: {i.code:<7} "
+                         f"{i.message}  \"{i.snippet}\"")
         return "\n".join(lines)
 
     def as_rows(self) -> list[dict[str, str]]:
@@ -1859,9 +1898,11 @@ def audit(parts: Parts, style: Style = HOUSE, *,
               table=_table_at(tables, at))
     for xml, text, where in _note_paragraphs(parts):
         prose(text, where, xml)
-    for found, text, where, _table in _names_after_all(held, citing_tables,
-                                                       named):
+    after_all = _names_after_all(held, citing_tables, named)
+    for found, text, where, _table in after_all:
         cite(found, text, where)
+    report.notes.extend(_label_notes(
+        [cell for cell in held if not any(cell is c for c in after_all)]))
     _credit_unread(linked, entry_keys, cited)
 
     istyles = _italic_styles(parts.get("word/styles.xml"))

@@ -8,7 +8,7 @@ from conftest import NS, make_parts, note, notes, para, run
 
 from docxkit import refstyle
 from docxkit._cite_grammar import Reference
-from docxkit._xml import visible_text
+from docxkit._xml import PARA_RE, visible_text
 from docxkit.citations import find_citations
 from docxkit.errors import ConversionRefused
 from docxkit.refstyle import (
@@ -2603,6 +2603,66 @@ def test_ROW_LABELS_stay_labels_beside_a_table_that_cites():
 
     assert not any("cutoff" in k for k in report.cited), report.cited
     assert _missing(report) == ["Maestas et al. (2023)"]
+
+
+def _notes(report) -> list[tuple[str, str]]:
+    return [(n.where, n.snippet) for n in report.notes
+            if n.code == "row-label"]
+
+
+def test_a_LONE_label_nothing_else_names_is_a_NOTE_not_a_finding():
+    """BACKLOG S2 (2026-12-15): a bare "Card 1999" in a table with no
+    other signal — the paper cites no Card anywhere, the table cites no
+    listed entry — reads exactly as R49's "Cutoff 2015", and a missing
+    reference went unreported. It is a NOTE now: printed for a person,
+    not an issue, so R49's exit 0 stands. Where it is, and the cell."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    doc = (head + para(run("Each card was coded twice."))
+           + _card_table("Card 1999")
+           + para(run("References")) + rest)
+
+    report = audit(make_parts(doc))
+
+    assert "card_1999" not in report.cited, report.cited
+    assert _missing(report) == ["Maestas et al. (2023)"]
+    # the head's paragraphs, the prose, the header row's two cells, then it
+    table_row = len(PARA_RE.findall(head)) + 4
+    assert _notes(report) == [(f"¶{table_row}", "Card 1999")]
+    assert "Card (1999), that work is not in the list" in \
+        report.notes[0].message
+    printed = report.format().splitlines()
+    assert printed[-1].split() == [
+        f"¶{table_row}", "note:", "row-label", "read", "as", "a", "table",
+        "label,", "not", "a", "citation;", "if", "it", "cites", "Card",
+        "(1999),", "that", "work", "is", "not", "in", "the", "list",
+        '"Card', '1999"']
+    assert not any("row-label" in row["code"] for row in report.as_rows())
+
+
+def test_a_SERIES_of_years_under_one_word_is_an_axis_with_NO_note():
+    """"Cutoff 2015 / 2016 / 2017" is the table's axis, and three notes a
+    paper cannot clear would be what R49 had, a step down. One word over
+    two years in ONE table is a series; the same word once in each of
+    two tables is two lone cells, two notes."""
+    head, _, rest = body_paragraphs().partition(para(run("References")))
+    axis = ("<w:tbl>" + _cells("Cohort", "Estimate")
+            + _cells("Cutoff 2015", "0.4") + _cells("Cutoff 2016", "0.5")
+            + "</w:tbl>")
+    apart = ("<w:tbl>" + _cells("Cohort", "Estimate")
+             + _cells("Cutoff 2015", "0.4") + "</w:tbl>"
+             + para(run("Between the tables."))
+             + "<w:tbl>" + _cells("Cohort", "Estimate")
+             + _cells("Cutoff 2016", "0.5") + "</w:tbl>")
+    prose = para(run("Each cutoff moves the entry age."))
+
+    series = audit(make_parts(head + prose + axis
+                              + para(run("References")) + rest))
+    lone = audit(make_parts(head + prose + apart
+                            + para(run("References")) + rest))
+
+    assert series.notes == []
+    assert [s for _w, s in _notes(lone)] == ["Cutoff 2015", "Cutoff 2016"]
+    assert _missing(series) == _missing(lone) == ["Maestas et al. (2023)"]
 
 
 @pytest.mark.parametrize("cell", ["Kowalski 2021", "WHO 2023",
