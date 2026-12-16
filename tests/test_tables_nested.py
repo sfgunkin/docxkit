@@ -22,11 +22,11 @@ from docxkit import tables
 from docxkit._table_layout import (
     _AFTER_TBLLAYOUT,
     _TBLLAYOUT_RE,
-    _own_grid,
     _own_tblpr,
     _set_tbl_pr,
     _side_margins,
 )
+from docxkit._xml import own_grid
 from docxkit.errors import AnchorError
 from docxkit.tables import fit_columns, read_all
 
@@ -199,10 +199,10 @@ def test_a_tracked_property_change_is_not_where_the_width_is_written():
 def test_own_grid_and_own_tblpr_agree_about_which_table_this_is():
     xml = doc(OUTER_W, INNER_FULL)
     body = xml[xml.index("<w:tbl>"):xml.index("</w:body>")]
-    grid, pr = _own_grid(body), _own_tblpr(body)
+    grid, pr = own_grid(body), _own_tblpr(body)
     assert grid is not None and pr is not None
     # properties come before the grid, and the grid before any row
-    assert pr[1] <= grid.start() < body.index("<w:tr>")
+    assert pr[1] <= grid[0] < body.index("<w:tr>")
 
 
 def test_a_table_that_is_only_a_nested_table_still_fits_its_own_grid():
@@ -427,22 +427,19 @@ def test_a_width_Word_wrote_TYPE_FIRST_is_replaced_not_doubled():
 
 
 def test_a_table_with_a_GRID_and_no_rows_still_owns_its_grid():
-    """`first_row != -1`, the sentinel `str.find` returns. The clause
-    exists to reject a grid that starts AFTER the first row — which can
-    only be a nested table's, since CT_Tbl puts the grid before the
-    rows — and with no rows there is nothing for it to reject.
+    """A grid that starts AFTER the first row can only be a nested
+    table's, since CT_Tbl puts the grid before the rows — and with no
+    rows there is nothing to bound the search, so the whole table is.
 
-    Read as `!= 0` (which is what `~-1` gives) a table with no rows
-    takes the wrong branch: `grid.start() > -1` is true of every grid,
-    so the table is reported as having none, and `_set_tbl_pr` then
-    writes its properties in the fallback position. A grid without rows
-    is what `body.table()` builds before its rows are filled in."""
-    from docxkit._table_layout import _own_grid
-
+    `_table_layout._own_grid`, which `_xml.own_grid` replaced on
+    2026-12-16, once read a missing row as "the grid is past it": every
+    grid failed, the table was reported as having none, and `_set_tbl_pr`
+    wrote its properties in the fallback position. A grid without rows is
+    what `body.table()` builds before its rows are filled in."""
     body = ('<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/>'
             '<w:gridCol w:w="1000"/></w:tblGrid></w:tbl>')
 
-    grid = _own_grid(body)
+    grid = own_grid(body)
 
     assert grid is not None
-    assert grid.start() == body.index("<w:tblGrid>")
+    assert grid[0] == body.index("<w:tblGrid>")

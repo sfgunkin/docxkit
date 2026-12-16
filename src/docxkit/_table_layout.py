@@ -37,10 +37,13 @@ from ._xml import (
     RUN_RE,
     T_PARTS_RE,
     TCW_RE,
+    cell_span,
     element_spans,
     escape_attr,
+    grid_cols,
     live_properties,
     matching_close,
+    own_grid,
     own_properties,
     set_para_property,
     set_run_property,
@@ -75,9 +78,9 @@ from .revisions import _has_revisions
 # write `<w:sz w:val="20" />`, and of 2,954 corpus packages 32 hold such a
 # `w:sz`, 32 a `w:b`, 22 a `w:vertAlign` and 13 a `w:gridCol`. Read only
 # as `…"/>`, a size fell back to the table's commonest, a bold or raised
-# run measured plain, and a grid read as absent (2026-09-17).
-_GRIDCOL_RE = re.compile(r'<w:gridCol w:w="(\d+)"\s*/>')
-_RUN_RE = RUN_RE                       # the shared definition
+# run measured plain, and a grid read as absent (2026-09-17; the grid is
+# `_xml.grid_cols` since 2026-12-16, which reads any spelling).
+_RUN_RE = RUN_RE                      # the shared definition
 _SZ_RE = re.compile(r'<w:sz w:val="(\d+)"\s*/>')
 _ASCII_RE = re.compile(r'<w:rFonts[^>]*w:ascii="([^"]+)"')
 # Word writes w:ascii and w:hAnsi together, but a document from another
@@ -94,7 +97,6 @@ _VERT_RE = re.compile(
     r'<w:vertAlign w:val="(?:superscript|subscript)"\s*/>')
 
 
-_TBLGRID_RE = re.compile(r"<w:tblGrid\b[^>]*>.*?</w:tblGrid>", re.DOTALL)
 # `[^>]*` and not `w:w="..." w:type="..."`: XML attribute order carries no
 # meaning, and the Corruption and Wages manuscript states
 # `<w:tblW w:type="auto" w:w="0"/>`. The order-bound pattern matched
@@ -121,33 +123,14 @@ _AFTER_TBLCELLMAR = ("<w:tblLook", "<w:tblCaption", "<w:tblDescription",
                      "<w:tblPrChange")
 
 
-def _own_grid(body: str) -> re.Match[str] | None:
-    """The table's OWN ``w:tblGrid``.
-
-    ``CT_Tbl`` is ``(tblPr, tblGrid, rows)`` and a nested table can only
-    appear inside a CELL, so everything before the first ``w:tblGrid``
-    belongs to the outer table and the first match is always its own.
-
-    This is :func:`_table_core.rows_of`'s rule — "a nested table's rows
-    are not its rows" — applied to the parts of a table that are not
-    rows. They were exempt from it, and a plain scan for ``w:gridCol``
-    counted a nested table's columns as this one's: a two-column table
-    was rewritten with a four-column grid, whose widths then summed to
-    the wrong total and whose extra columns no row had cells for.
-
-    "The first match is always its own" holds only while the table HAS
-    one. A hand-built fragment need not, and the first `w:tblGrid` in
-    the body is then a NESTED table's — reached by everything that asks
-    this: `fit_columns` rewrote the inner table's grid, and `house`
-    wrote the outer table's width into the inner table's properties and
-    reported success. A grid that starts after the first row cannot be
-    this table's, because CT_Tbl puts the grid before the rows.
-    """
-    grid = _TBLGRID_RE.search(body)
-    first_row = body.find("<w:tr")
-    if grid is not None and first_row != -1 and grid.start() > first_row:
-        return None
-    return grid
+# The table's OWN grid is `_xml.own_grid` / `grid_cols` (2026-12-16), the
+# one reading every module shares. This module's `_own_grid` held the
+# rule first: a plain scan for `w:gridCol` counted a nested table's
+# columns as this one's, so a two-column table was rewritten with a
+# four-column grid. A grid that starts after the first row is not this
+# table's either, because CT_Tbl puts the grid before the rows. Without
+# that rule, `fit_columns` rewrote an inner table's grid and `house`
+# wrote the outer width into the inner table's properties.
 
 
 def _own_tblpr(body: str) -> tuple[int, int, str] | None:
@@ -163,9 +146,9 @@ def _own_tblpr(body: str) -> tuple[int, int, str] | None:
     self-closing tag, so a caller expands it in place rather than
     writing a second properties element beside it.
     """
-    grid = _own_grid(body)
+    grid = own_grid(body)
     if grid is not None:
-        head = body[:grid.start()]
+        head = body[:grid[0]]
     else:
         # No grid to bound the search, so the first ROW does it: a
         # table's own properties precede its first row, and a nested
@@ -196,11 +179,11 @@ def _set_tbl_pr(body: str, pattern: re.Pattern[str], element: str,
     """
     own = _own_tblpr(body)
     if own is None:
-        grid = _own_grid(body)
+        grid = own_grid(body)
         if grid is not None:
             # tblPr sits immediately before the grid — after any range
             # markup, which CT_Tbl allows to precede it.
-            at = grid.start()
+            at = grid[0]
         else:
             # No grid: before the first row instead, and after the open
             # tag when a fragment has neither. `len(body)` was here, and
@@ -533,8 +516,7 @@ def _cell_walk(body: str, n: int) -> Iterable[
         for tc in cells_of(tr.group(0)):
             if c >= n:
                 break
-            s = _SPAN_RE.search(tc.group(0))
-            k = int(s.group(1)) if s else 1
+            k = cell_span(tc.group(0))
             yield tr, tc, c, k
             c += k
 
@@ -640,9 +622,7 @@ def fit_columns(xml: str, table: Table, *, total: int | None = None,
         raise AnchorError(
             f"table {table.index} contains tracked changes - fit the "
             f"clean build and rebuild the redline from it")
-    own_grid = _own_grid(body)
-    grid = ([int(m.group(1)) for m in _GRIDCOL_RE.finditer(own_grid.group(0))]
-            if own_grid is not None else [])
+    grid = [width for _, _, width in grid_cols(body)]
     if not grid:
         raise AnchorError(f"table {table.index} has no tblGrid")
 
@@ -911,9 +891,9 @@ def _apply_widths(body: str, widths: list[int], total: int,
     """Write the division back: grid, tblW, fixed layout, margins, tcWs."""
     new_grid = "<w:tblGrid>" + "".join(
         f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
-    grid = _own_grid(body)
+    grid = own_grid(body)
     if grid is not None:
-        body = body[:grid.start()] + new_grid + body[grid.end():]
+        body = body[:grid[0]] + new_grid + body[grid[1]:]
     # Each of these goes through the table's OWN tblPr. A `re.sub` over
     # the whole body wrote into a NESTED table whenever the outer one
     # lacked the property being set — and the tblW substitution, having
@@ -1057,8 +1037,7 @@ def set_decimals(xml: str, table: Table, places: int, *,
     changed = unchanged = 0
     midpoints: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    grid = _own_grid(body)
-    n = len(_GRIDCOL_RE.findall(grid.group(0))) if grid is not None else 0
+    n = len(grid_cols(body))
     for tr, tc, col, _span in _cell_walk(body, n):
         if wanted is not None and col not in wanted:
             continue
@@ -1135,8 +1114,7 @@ def _row_structure(body: str, n: int) -> list[list[int]]:
         for tc in cells_of(tr.group(0)):
             if c >= n:
                 break
-            s = _SPAN_RE.search(tc.group(0))
-            k = int(s.group(1)) if s else 1
+            k = cell_span(tc.group(0))
             spans.append(k)
             c += k
         out.append(spans)
@@ -1265,9 +1243,7 @@ def regrid(xml: str, table: Table) -> tuple[str, RegridReport]:
         raise AnchorError(
             f"table {table.index} contains tracked changes - regrid the "
             f"clean build and rebuild the redline from it")
-    own_grid = _own_grid(body)
-    grid = ([int(m.group(1)) for m in _GRIDCOL_RE.finditer(own_grid.group(0))]
-            if own_grid is not None else [])
+    grid = [width for _, _, width in grid_cols(body)]
     if not grid:
         raise AnchorError(f"table {table.index} has no tblGrid")
 
@@ -1319,8 +1295,9 @@ def regrid(xml: str, table: Table) -> tuple[str, RegridReport]:
 
     new_grid = "<w:tblGrid>" + "".join(
         f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
-    if own_grid is not None:
-        body = body[:own_grid.start()] + new_grid + body[own_grid.end():]
+    at = own_grid(body)
+    if at is not None:
+        body = body[:at[0]] + new_grid + body[at[1]:]
 
     edits: list[tuple[int, int, str]] = []
     for row, tr in zip(new_spans, rows_of(body), strict=True):
@@ -1784,7 +1761,7 @@ def booktabs(xml: str, table: Table, *, plan: BooktabsPlan | None = None,
     trs = list(rows_of(body))
     if not trs:
         raise AnchorError(f"table {table.index} has no rows")
-    jc = (_alignment(align, body.count("<w:gridCol") or len(table.rows[0]))
+    jc = (_alignment(align, len(grid_cols(body)) or len(table.rows[0]))
           if align is not None else None)
 
     edits: list[tuple[int, int, str]] = []
@@ -1938,8 +1915,7 @@ def _group_columns(cells: list[_Span]) -> set[int]:
     """
     out = set()
     for j, tc in enumerate(cells):
-        span = _SPAN_RE.search(tc.group(0))
-        if span and int(span.group(1)) > 1 and _cell_text(tc.group(0)):
+        if cell_span(tc.group(0)) > 1 and _cell_text(tc.group(0)):
             out.add(j)
     return out
 

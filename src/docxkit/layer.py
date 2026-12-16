@@ -58,6 +58,7 @@ from ._xml import (
     Parts,
     element_spans,
     field_spans,
+    grid_cols,
     live_properties,
     matching_close,
     own_properties,
@@ -676,16 +677,15 @@ class Layer:
         """`tbl` with the tracked column in it (:meth:`insert_column`):
         only the donor's widths change in place, and the new cells and
         grid column go in beside them."""
-        grid = _GRID_RE.search(tbl)
-        if grid is None:
+        cols = grid_cols(tbl)
+        if not cols:
             raise LayerError("the table has no <w:tblGrid>")
-        cols = list(_GRID_COL_RE.finditer(tbl, grid.start(), grid.end()))
         _refuse_column(tbl, at, cells, width, len(cols))
         donor = at - 1 if at else 0
-        cut = cols[at].start() if at < len(cols) else cols[-1].end()
-        col = cols[donor]
-        out = _splice(tbl, [(col.start(), col.end(),
-                             _narrowed(col.group(0), width, "grid column")),
+        cut = cols[at][0] if at < len(cols) else cols[-1][1]
+        start, end, _ = cols[donor]
+        out = _splice(tbl, [(start, end,
+                             _narrowed(tbl[start:end], width, "grid column")),
                             (cut, cut, f'<w:gridCol w:w="{width}"/>')])
         return _splice(out, [
             (s, e, self._row_with_cell(out[s:e], at, donor, text, width))
@@ -1042,8 +1042,6 @@ _UNBLOCKABLE_RE = re.compile(
 #: A row's opening tag, capturing the slash of an empty `<w:tr/>`.
 _ROW_OPEN_RE = re.compile(r"<w:tr\b[^>]*?(/?)>")
 _BLOCK_OPEN_RE = re.compile(r"\s*<w:(p|tbl)\b[^>]*?(/?)>")
-_GRID_RE = re.compile(r"<w:tblGrid\b[^>]*>(.*?)</w:tblGrid>", re.DOTALL)
-_GRID_COL_RE = re.compile(r"<w:gridCol\b[^>]*/>")
 #: A ``w:tcW`` in twips: typed ``dxa``, or untyped, which defaults to it.
 _IN_TWIPS_RE = re.compile(r'w:type="dxa"|^(?!.*w:type=)')
 _W_ATTR_RE = re.compile(r'\bw:w="(-?\d+)"')
@@ -1213,7 +1211,5 @@ def _shape(tbl: str) -> tuple[list[list[str]], list[list[int]], list[int]]:
             w = _W_ATTR_RE.search(tcw.group(0)) if tcw is not None else None
             row.append(int(w.group(1)) if w is not None else 0)
         widths.append(row)
-    grid = _GRID_RE.search(tbl)      # no record: pending ones are refused
-    cols = [int(w.group(1)) for c in _GRID_COL_RE.findall(
-        grid.group(1) if grid else "") if (w := _W_ATTR_RE.search(c))]
-    return rows, widths, cols
+    # the live grid: a pending grid change is refused before this is read
+    return rows, widths, [width for _, _, width in grid_cols(tbl)]

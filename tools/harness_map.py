@@ -432,7 +432,10 @@ HARNESS: dict[str, list[str]] = {
                 # the masking of a field's cached result moved here from
                 # `_compare_read` (2026-12-15), and its tests stayed
                 # with `compare`, which is where they read it
-                "tests/test_compare.py"],
+                "tests/test_compare.py",
+                # a table's grid, a cell's span, a row's offset: one
+                # reading since 2026-12-16
+                "tests/test_xml_grid.py"],
     "authors.py": ["tests/test_authors.py", "tests/test_authors_parts.py"],
     # Neither of these had an entry until 2026-08-24, and the cost was
     # not that they were unmeasurable — `harness_for` falls back to the

@@ -45,12 +45,14 @@ from ._xml import (
     TEXT_PARTS,
     WORD_ANCHOR,
     Parts,
+    cell_span,
     element_spans,
     field_anchors,
     fields,
+    grid_before,
+    grid_cols,
     internal_links,
     live_properties,
-    own_child,
     own_properties,
     text_parts,
     visible_text,
@@ -815,35 +817,6 @@ def _cell_props(xml: str) -> list[list[list[str]]]:
     return out
 
 
-_GRID_COL_RE = re.compile(r'<w:gridCol\b[^>]*?\bw:w="(\d+)"')
-_VAL_RE = re.compile(r'\bw:val="(\d+)"')
-
-
-def _grid_of(tbl: str) -> list[int] | None:
-    """The table's LIVE grid, column widths in order, or None.
-
-    `w:tblGrid` comes before the first row, so the search stops there and
-    a nested table's grid is never read; the old grid a tracked change
-    keeps in `w:tblGridChange` is cut out first."""
-    rows = element_spans(tbl, "tr")
-    head = tbl[:rows[0][0]] if rows else tbl
-    spans = element_spans(head, "tblGrid")
-    if not spans:
-        return None
-    grid = head[spans[0][0]:spans[0][1]]
-    for s, e in reversed(element_spans(grid, "tblGridChange")):
-        grid = grid[:s] + grid[e:]
-    return [int(w) for w in _GRID_COL_RE.findall(grid)]
-
-
-def _count(props: str, tag: str, absent: int) -> int:
-    """`w:val` of the live `tag` child of `props`, `absent` when there is
-    none (the schema's defaults: 1 for `gridSpan`, 0 for `gridBefore`)."""
-    child = own_child(props, tag)
-    m = _VAL_RE.search(child) if child is not None else None
-    return int(m.group(1)) if m else absent
-
-
 def _cell_edges(xml: str) -> list[list[list[tuple[int, int] | None]]]:
     """Every cell's left and right EDGE on its table's live grid, in the
     shape `_cell_props` returns: the sums of the `w:gridCol` widths
@@ -852,28 +825,19 @@ def _cell_edges(xml: str) -> list[list[list[tuple[int, int] | None]]]:
     out: list[list[list[tuple[int, int] | None]]] = []
     for s, e in element_spans(xml, "tbl"):
         tbl = xml[s:e]
-        cols = _grid_of(tbl)
         edges = [0]
-        for width in cols or []:
+        for _, _, width in grid_cols(tbl):
             edges.append(edges[-1] + width)
         rows: list[list[tuple[int, int] | None]] = []
         for a, b in element_spans(tbl, "tr"):
             tr = tbl[a:b]
-            # the row's own `w:trPr` sits before its first cell, after a
-            # `w:tblPrEx` when there is one; its content, tags cut off
-            tcs = element_spans(tr, "tc")
-            trpr = element_spans(tr[:tcs[0][0]] if tcs else tr, "trPr")
-            at = 0
-            if trpr:
-                elem = tr[trpr[0][0]:trpr[0][1]]
-                at = _count(elem[elem.find(">") + 1:-len("</w:trPr>")],
-                            "gridBefore", 0)
+            at = grid_before(tr)
             cells: list[tuple[int, int] | None] = []
-            for c, d in tcs:
-                pr = own_properties(tr[c:d], "tcPr")
-                span = _count(pr[2], "gridSpan", 1) if pr else 1
+            for c, d in element_spans(tr, "tc"):
+                span = cell_span(tr[c:d])
                 cells.append((edges[at], edges[at + span])
-                             if cols and at + span < len(edges) else None)
+                             if len(edges) > 1 and at + span < len(edges)
+                             else None)
                 at += span
             rows.append(cells)
         out.append(rows)

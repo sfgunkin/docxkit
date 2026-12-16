@@ -22,7 +22,6 @@ from docxkit._report import Report, Severity
 from docxkit._tracked_gates import (
     _cell_edges,
     _first_difference,
-    _grid_of,
     _revision_gap,
     _same_props,
     accepted_extras,
@@ -732,21 +731,6 @@ def test_the_edges_start_after_the_row_s_GRID_BEFORE():
         "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
     assert _cell_edges(_gridded((1000, 3000, 3000), (1, 1), before=1)) == [
         [[(1000, 4000), (4000, 7000)]]]
-
-
-def test_the_grid_read_is_the_table_s_OWN_and_LIVE():
-    """The old grid a tracked change keeps in `w:tblGridChange` is the
-    past, and a nested table's grid is another table's."""
-    tracked_grid = ('<w:tbl><w:tblGrid><w:gridCol w:w="1000"/>'
-                    '<w:tblGridChange w:id="1"><w:tblGrid>'
-                    '<w:gridCol w:w="9"/><w:gridCol w:w="8"/></w:tblGrid>'
-                    '</w:tblGridChange></w:tblGrid><w:tr/></w:tbl>')
-    nested = ('<w:tbl><w:tr><w:tc><w:tbl><w:tblGrid><w:gridCol w:w="5"/>'
-              '</w:tblGrid><w:tr/></w:tbl><w:p/></w:tc></w:tr></w:tbl>')
-
-    assert _grid_of(tracked_grid) == [1000]
-    assert _grid_of(nested) is None
-    assert _grid_of("<w:tbl><w:tblGrid/><w:tr/></w:tbl>") is None
 
 
 def test_a_CELL_PROPERTIES_only_refusal_does_not_blame_a_move():

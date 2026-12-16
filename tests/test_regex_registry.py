@@ -1657,7 +1657,6 @@ LONGER_NAMES: dict[str, str] = {
         "w:tblOverlap w:tblPr w:tblPrChange w:tblPrEx w:tblPrExChange "
         "w:tblStyle w:tblStyleColBandSize w:tblStylePr "
         "w:tblStyleRowBandSize w:tblW w:tblpPr"),
-    "w:tblGrid": "w:tblGridChange",
     "w:tblPr": "w:tblPrChange w:tblPrEx w:tblPrExChange",
     "w:tblStyle": "w:tblStyleColBandSize w:tblStylePr w:tblStyleRowBandSize",
     "w:tc": "w:tcBorders w:tcMar w:tcPr w:tcPrChange w:tcW",
@@ -1921,7 +1920,6 @@ PREFIX_READS: dict[tuple[str, str], str] = {
     ("batch.py", r"<w:t[^>]*>([^<]*)</w:t>"): _TEXT_THEN_CLOSE,
     ("hygiene.py", r"(<m:t[^>]*>)([^<]*)(</m:t>)"):
         _TEXT_THEN_CLOSE + " (`m:type` holds no text either)",
-    ("_table_layout.py", "_own_grid: find(<w:tr)"): _FIRST_ROW,
     ("_table_layout.py", "_own_tblpr: find(<w:tr)"): _FIRST_ROW,
     ("_table_layout.py", "_set_tbl_pr: find(<w:tr)"): _FIRST_ROW,
     ("_table_layout.py", "drop_blank_rows: in(<w:drawing)"): (

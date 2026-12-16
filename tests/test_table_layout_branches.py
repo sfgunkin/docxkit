@@ -731,7 +731,8 @@ def test_a_table_with_no_GRID_to_count_is_ruled_without_alignment():
 # than being asserted:
 #
 # * `_own_grid`: `grid.start() > first_row` read as `>=`. Two different
-#   elements cannot begin at the same offset.
+#   elements cannot begin at the same offset. (Gone on 2026-12-16:
+#   `_xml.own_grid` searches only ahead of the first row.)
 # * `_own_tblpr`: `first_row != -1` read as `!= 1`. `find` answers -1 or
 #   an offset inside a `<w:tbl ...>` open tag, never 1 — and on -1 the
 #   mutant reads `body[:-1]`, which drops the last `>` of `</w:tbl>`,

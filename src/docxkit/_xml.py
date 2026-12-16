@@ -55,6 +55,7 @@ __all__ = [
     "ZIP_STAMP",
     "Field",
     "Parts",
+    "cell_span",
     "delta_text",
     "editable_text",
     "element_spans",
@@ -63,6 +64,8 @@ __all__ = [
     "field_anchors",
     "field_spans",
     "fields",
+    "grid_before",
+    "grid_cols",
     "in_span",
     "internal_links",
     "isolate_field",
@@ -73,6 +76,7 @@ __all__ = [
     "matching_close",
     "normalize_glyphs",
     "overlaps",
+    "own_grid",
     "own_properties",
     "printed_text",
     "ref_anchor",
@@ -1931,6 +1935,96 @@ def own_child(inner: str, tag: str) -> str | None:
         # and the caller reads the tag itself, never pairing it
         m = re.search(rf"<w:{tag}\b[^>]*?(/?)>", flat)
         return None if m is None else m.group(0)
+
+
+# --- a table's GRID, read one way ---------------------------------------
+#
+# Five modules read a table's grid and a cell's span, each its own way,
+# until 2026-12-16. A whole-cell search for `w:gridSpan` read the OLD span
+# a tracked change keeps in `w:tcPrChange` as the cell's own: 7,210 cells
+# in 49 corpus redlines. It also read a nested table's span as the
+# outer cell's (8 cells). A whole-table count of `w:gridCol` counted the
+# old grid in `w:tblGridChange` and nested tables' grids: 248 tables in
+# 96 documents, typically twice the real width. The writers that read
+# that way refuse a tracked table, so the redlines reached only
+# `Table.grid_rows` / `grid_columns`. These are the one reading: a
+# table's own live grid, a cell's own live span, a row's own live
+# offset.
+
+_GRID_COL_RE = re.compile(r"<w:gridCol\b[^>]*>")
+_GRID_W_RE = re.compile(r'\bw:w="(\d+)"')
+_GRID_VAL_RE = re.compile(r'\bw:val="(\d+)"')
+
+
+def own_grid(tbl: str) -> tuple[int, int] | None:
+    """``(start, end)`` of the table `tbl`'s OWN ``w:tblGrid``, or None.
+
+    ``CT_Tbl`` is ``(tblPr, tblGrid, rows)`` and a nested table can only
+    sit inside a cell, so the grid is searched for only ahead of the
+    first row: a table with no grid of its own never answers with a
+    nested table's. The span is depth-counted, so a ``w:tblGridChange``
+    inside it (which holds a ``w:tblGrid`` of its own) stays inside.
+    """
+    rows = element_spans(tbl, "tr")
+    head = tbl[:rows[0][0]] if rows else tbl
+    spans = element_spans(head, "tblGrid")
+    return spans[0] if spans else None
+
+
+def grid_cols(tbl: str) -> list[tuple[int, int, int]]:
+    """``(start, end, width)`` of each column of `tbl`'s own LIVE grid,
+    offsets into `tbl`; empty when it has none (:func:`own_grid`).
+
+    The old grid a tracked change keeps in ``w:tblGridChange`` is not
+    read. A ``w:gridCol`` stating no ``w:w`` (the schema makes it
+    optional) is a column 0 wide, so the COUNT stays right.
+    """
+    grid = own_grid(tbl)
+    if grid is None:
+        return []
+    start, end = grid
+    old = [(start + s, start + e)
+           for s, e in element_spans(tbl[start:end], "tblGridChange")]
+    out = []
+    for m in _GRID_COL_RE.finditer(tbl, start, end):
+        if any(s <= m.start() < e for s, e in old):
+            continue
+        w = _GRID_W_RE.search(m.group(0))
+        out.append((m.start(), m.end(), int(w.group(1)) if w else 0))
+    return out
+
+
+def _live_count(props: str | None, tag: str, absent: int) -> int:
+    """``w:val`` of the live, direct `tag` child of the properties
+    content `props`, `absent` when there is none."""
+    child = own_child(props, tag) if props is not None else None
+    m = _GRID_VAL_RE.search(child) if child is not None else None
+    return int(m.group(1)) if m else absent
+
+
+def cell_span(tc: str) -> int:
+    """How many grid columns the cell `tc` covers: its own LIVE
+    ``w:gridSpan``, 1 when it states none. Neither a nested table's
+    spans nor the old span in a ``w:tcPrChange`` are this cell's."""
+    pr = own_properties(tc, "tcPr")
+    return _live_count(pr[2] if pr else None, "gridSpan", 1)
+
+
+def grid_before(tr: str) -> int:
+    """Grid columns the row `tr` leaves empty before its first cell: its
+    own LIVE ``w:gridBefore``, 0 when it states none.
+
+    ``CT_Row`` is ``(tblPrEx, trPr, cells)``, so ``w:trPr`` is not
+    always the first child: it is searched for ahead of the first cell.
+    """
+    cells = element_spans(tr, "tc")
+    head = tr[:cells[0][0]] if cells else tr
+    spans = element_spans(head, "trPr")
+    if not spans:
+        return 0
+    s, e = spans[0]
+    inner = head[head.index(">", s) + 1:e - len("</w:trPr>")]
+    return _live_count(inner, "gridBefore", 0)
 
 
 def _para_with_properties(para_xml: str, element: str) -> str:

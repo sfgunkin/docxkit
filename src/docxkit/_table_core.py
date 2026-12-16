@@ -26,7 +26,9 @@ from ._xml import (
     PARA_RE,
     RUN_RE,
     _own_children,
+    cell_span,
     element_spans,
+    grid_cols,
     live_properties,
     normalize_glyphs,
     own_properties,
@@ -49,12 +51,16 @@ _TC_RE = re.compile(r"<w:tc\b[^>]*(?<!/)>.*?</w:tc>", re.DOTALL)
 # a merged cell: structure, which is why it lives here and
 # not with the width fitting that also consumes it. `\s*/>`: other
 # producers close it ` />` (5,183 in 8 of 2,954 corpus packages), and read
-# only as `…"/>` such a merge counted as one column
+# only as `…"/>` such a merge counted as one column. A cell's SPAN is
+# read with `_xml.cell_span`, never by searching the cell with this
+# (2026-12-16): the first match in a cell can be a nested table's or the
+# old span in a `w:tcPrChange`. Kept for `_table_layout._set_span`,
+# which rewrites the element inside live properties, and for the paper
+# scripts that import it through `tables`.
 _SPAN_RE = re.compile(r'<w:gridSpan w:val="(\d+)"\s*/>')
 # the vertical half of the same story: a continuation cell carries no
 # text, so only the flag distinguishes "empty" from "merged upward"
 _VMERGE_RE = re.compile(r'<w:vMerge(?:\s+w:val="(\w+)")?\s*/>')
-_GRIDCOL_RE = re.compile(r"<w:gridCol\b")
 # a leading signed number, tolerating the typographic minus and separators
 _NUM_RE = re.compile(r"[-−+]?\d[\d,  ]*(?:\.\d+)?")
 # a picture: the OTHER thing a caption can name. `w:pict` is the VML
@@ -207,8 +213,7 @@ class Table:
         out, c = [], 0
         for tc in cells_of(trs[row].group(0)):
             out.append(c)
-            s = _SPAN_RE.search(tc.group(0))
-            c += int(s.group(1)) if s else 1
+            c += cell_span(tc.group(0))
         return out
 
     def grid_rows(self, xml: str) -> list[list[str]]:
@@ -231,12 +236,12 @@ class Table:
         """
         me = _fresh(xml, self, "grid_rows")
         body = xml[me.start:me.end]
-        width = len(_GRIDCOL_RE.findall(body))
+        width = len(grid_cols(body))
         rows = list(rows_of(body))
         if not width:                       # no tblGrid: take the widest row
-            width = max((sum(int(m.group(1)) if (m := _SPAN_RE.search(
-                tc.group(0))) else 1 for tc in cells_of(tr.group(0)))
-                for tr in rows), default=0)
+            width = max((sum(cell_span(tc.group(0))
+                             for tc in cells_of(tr.group(0)))
+                         for tr in rows), default=0)
         carried: dict[int, str] = {}
         out: list[list[str]] = []
         for r, tr in enumerate(rows):
@@ -244,8 +249,7 @@ class Table:
             col = 0
             for tc, cell in zip(cells_of(tr.group(0)), self.rows[r],
                                 strict=True):
-                s = _SPAN_RE.search(tc.group(0))
-                span = int(s.group(1)) if s else 1
+                span = cell_span(tc.group(0))
                 v = _VMERGE_RE.search(tc.group(0))
                 text = (cell or carried.get(col, "")
                         if v is not None and v.group(1) != "restart" else cell)
