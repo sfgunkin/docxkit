@@ -256,6 +256,7 @@ docxkit.tracked	_reject
 docxkit.tracked	_simulate
 docxkit.tracked	build
 docxkit.tracked	compare_collateral
+docxkit.tracked	drop_kept_bookmarks
 docxkit.tracked	package_counts
 docxkit.tracked	verify
 docxkit.word	export_pdf
