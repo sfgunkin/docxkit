@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import html
-import posixpath
 import re
 import zipfile
 from collections import Counter
@@ -41,7 +40,7 @@ from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
 from .find import TABLE_LABELS, caption_re, heading_level
 from .hygiene import furniture_pages, furniture_slots, section_properties
-from .package import is_part_name
+from .package import is_part_name, relationships, rels_name
 from .styles import Cascade
 
 #: An equation's text node spelled as a prose one, so that
@@ -651,9 +650,6 @@ class Media:
                                                          label)
 
 
-_REL_RE = re.compile(r"<Relationship\b[^>]*>")
-_ID_RE = re.compile(r'Id="([^"]+)"')
-_TARGET_RE = re.compile(r'Target="([^"]+)"')
 #: Every way a part points at a media part: DrawingML uses r:embed (and
 #: r:link for a linked image), VML uses r:id on v:imagedata. A hyperlink
 #: also carries r:id, which is why the id is resolved through the rels
@@ -661,19 +657,11 @@ _TARGET_RE = re.compile(r'Target="([^"]+)"')
 _RID_RE = re.compile(r'r:(?:embed|link|id)="([^"]+)"')
 
 
-def _rel_targets(rels: str, base: str) -> dict[str, str]:
-    """rId -> the part it names, resolved against `base` ("word/")."""
-    out: dict[str, str] = {}
-    for element in _REL_RE.findall(rels):
-        rid, target = _ID_RE.search(element), _TARGET_RE.search(element)
-        if not rid or not target:
-            continue
-        path = target.group(1).replace("\\", "/")
-        if path.startswith("/"):
-            out[rid.group(1)] = path.lstrip("/")
-            continue
-        out[rid.group(1)] = posixpath.normpath(base + path)
-    return out
+def _rel_targets(rels: str, rels_part: str) -> dict[str, str]:
+    """rId -> the part it names, for every internal relationship of the
+    rels part `rels_part` (`package.relationships`, the one reading)."""
+    return {r.id: r.part for r in relationships(rels, rels_part)
+            if r.part is not None}
 
 
 def _media_labels(raw: Parts) -> dict[str, str]:
@@ -804,10 +792,11 @@ def _drawings(raw: Parts) -> Iterator[tuple[list[str], int, list[str]]]:
     for name in sorted(raw):
         if not TEXT_PART_RE.match(name):
             continue
-        rels = raw.get(f"word/_rels/{name[len('word/'):]}.rels")
+        rels = raw.get(rels_name(name))
         if not rels:
             continue
-        targets = _rel_targets(rels.decode("utf-8", "replace"), "word/")
+        targets = _rel_targets(rels.decode("utf-8", "replace"),
+                               rels_name(name))
         paras = [m.group(0) for m in P_RE.finditer(
             raw[name].decode("utf-8", "replace"))]
         for i, para in enumerate(paras):

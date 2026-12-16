@@ -40,7 +40,7 @@ from ._xml import (
     visible_text,
 )
 from .errors import AnchorError, PackageError
-from .package import add_relationship, declare_default, rels_name
+from .package import add_relationship, declare_default, rels_name, target_of
 
 __all__ = [
     "EMU_PER_INCH",
@@ -257,14 +257,21 @@ def shared_relationships(doc_xml: str) -> dict[str, int]:
 
 
 def _relationship_target(rels_xml: str, rid: str) -> str:
-    # Either attribute order: 247 relationships in 23 of 2,954 corpus
-    # packages put `Target` before `Id`, and `Id="…"[^>]*Target=` refused
-    # the replacement there as "not found" (2026-09-17).
-    m = re.search(rf'<Relationship\b(?=[^>]*\bId="{re.escape(rid)}")'
-                  r'[^>]*\bTarget="([^"]+)"', rels_xml)
-    if not m:
+    """The part the body's relationship `rid` names, or a refusal.
+
+    Through `package.target_of`, the package's one reading. In either
+    attribute order: 247 relationships in 23 of 2,954 corpus packages put
+    `Target` before `Id`, and `Id="…"[^>]*Target=` refused the replacement
+    there as "not found" (2026-09-17). Resolved as a part name: this
+    prefixed "word/" to the Target until 2026-12-16, so an absolute
+    Target (`/media/image.png`) named a part the package does not hold,
+    and `replace_image` wrote the new picture there and left the drawn
+    one as it was.
+    """
+    part = target_of(rels_xml, rels_name(DOCUMENT), rid)
+    if part is None:
         raise PackageError(f"relationship {rid} not found in document rels")
-    return "word/" + m.group(1).lstrip("/")
+    return part
 
 
 def _png_size(blob: bytes) -> tuple[int, int]:

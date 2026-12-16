@@ -56,7 +56,18 @@ from ._xml import (
     section_spans as _section_spans,
 )
 from .errors import PackageError
-from .package import CORE_PART, core_property, rels_name, set_core_property
+from .package import (
+    CORE_PART,
+    core_property,
+    next_rid,
+    relationships,
+    rels_name,
+    set_core_property,
+    target_of,
+)
+from .package import (
+    rid_for as _rid_for,  # `restore_parts` keeps a `rid_for` map of its own
+)
 
 __all__ = [
     "CARRIED_PROPERTIES",
@@ -93,7 +104,12 @@ _CONTENT_TYPES = "[Content_Types].xml"
 _DOC_RELS = "word/_rels/document.xml.rels"
 _PKG_RELS = "_rels/.rels"
 _ID_RE = re.compile(r'\bId="rId(\d+)"')
-_TARGET_RE = re.compile(r'\bTarget="([^"]+)"')
+# A rels part is read through `package.relationships`, the package's one
+# reading of the element, its attributes and its Target as a part name.
+# This module had eight loops of its own (2026-12-16), each matching
+# only the self-closing `<Relationship …/>`, so one written with a close
+# tag, which the format allows, was neither stripped nor restored nor
+# counted as a reference.
 # `_HDR_FTR_RE` (`_xml.HDR_FTR_PART_RE`): the two part kinds a section
 # references BY NAME as well as by relationship, so restoring the part
 # is only half of putting one back.
@@ -174,17 +190,11 @@ def strip_parts(parts: Parts,
     # `../docProps/custom.xml` from `word/`, and a prefix test on the
     # raw string has to guess which spelling to expect.
     stripped = set(dropped)
-
-    def _unwire(m: re.Match[str]) -> str:
-        entry = m.group(0)
-        target = _TARGET_RE.search(entry)
-        if _external(entry) or target is None:
-            return entry
-        return "" if _resolve(name, target.group(1)) in stripped else entry
-
     for name in [n for n in parts if _is_rels(n)]:
-        xml = parts[name].decode("utf-8")
-        fixed = re.sub(r"<Relationship\b[^>]*/>", _unwire, xml)
+        xml = fixed = parts[name].decode("utf-8")
+        for rel in reversed(relationships(xml, name)):
+            if rel.part in stripped:
+                fixed = fixed[:rel.start] + fixed[rel.end:]
         _put_back(parts, name, xml, fixed)
     return dropped
 
@@ -193,8 +203,6 @@ def strip_parts(parts: Parts,
 #: embedded objects and workbooks, and charts with their style and
 #: colour parts. A part in one is kept by being REACHED (:func:`_reached`).
 _OBJECTS = ("word/media/", "word/embeddings/", "word/charts/")
-_REL_ID_RE = re.compile(r'\bId="([^"]+)"')
-_RELATIONSHIP_RE = re.compile(r"<Relationship\b[^>]*/>")
 
 
 def _reached(parts: Parts) -> set[str]:
@@ -228,13 +236,12 @@ def _reached(parts: Parts) -> set[str]:
             continue
         object_ = source.startswith(_OBJECTS)
         text = "" if object_ else parts[source].decode("utf-8", "replace")
-        for entry in _RELATIONSHIP_RE.findall(parts[rels].decode("utf-8")):
-            target, rid = _TARGET_RE.search(entry), _REL_ID_RE.search(entry)
-            if _external(entry) or target is None or rid is None:
+        for rel in relationships(parts[rels].decode("utf-8"), rels):
+            name = rel.part
+            if name is None or not rel.id:
                 continue
-            name = _resolve(rels, target.group(1))
             if (name.startswith(_OBJECTS) and name not in reached
-                    and (object_ or f'"{rid.group(1)}"' in text)):
+                    and (object_ or f'"{rel.id}"' in text)):
                 reached.add(name)
                 todo.append(name)
     return reached
@@ -264,12 +271,9 @@ def prune_media(parts: Parts, *, was: Parts) -> list[str]:
 
 
 def _free_rid(rels_xml: str, wanted: str) -> str:
-    """`wanted` if no relationship uses it, otherwise the next free rId."""
+    """`wanted` if no relationship uses it, otherwise `package.next_rid`."""
     taken = {f"rId{n}" for n in _ID_RE.findall(rels_xml)}
-    if wanted and wanted not in taken:
-        return wanted
-    n = max((int(x) for x in _ID_RE.findall(rels_xml)), default=0)
-    return f"rId{n + 1}"
+    return wanted if wanted and wanted not in taken else next_rid(rels_xml)
 
 
 def restore_parts(parts: Parts, source: Parts,
@@ -349,23 +353,21 @@ def restore_parts(parts: Parts, source: Parts,
         if rels_part in missing or rels_part not in parts:
             continue
         rels = parts[rels_part].decode("utf-8")
-        for m in re.finditer(r"<Relationship\b[^>]*/>",
-                             source[rels_part].decode("utf-8")):
-            target = _TARGET_RE.search(m.group(0))
-            if target is None or _external(m.group(0)):
+        src_rels = source[rels_part].decode("utf-8")
+        for rel in relationships(src_rels, rels_part):
+            part = rel.part
+            if part is None or part not in missing:
                 continue
-            name = _resolve(rels_part, target.group(1))
-            if name not in missing:
+            if (held := _rid_for(rels, rels_part, part)) is not None:
+                rid_for[part] = held           # already pointing at it
                 continue
-            if (held := _rid_for(rels, rels_part, name)) is not None:
-                rid_for[name] = held           # already pointing at it
-                continue
-            was = _ID_RE.search(m.group(0))
+            entry = src_rels[rel.start:rel.end]
+            was = _ID_RE.search(entry)
             rid = _free_rid(rels, f"rId{was.group(1)}" if was else "")
-            entry = re.sub(r'\bId="[^"]*"', f'Id="{rid}"', m.group(0))
+            entry = re.sub(r'\bId="[^"]*"', f'Id="{rid}"', entry)
             rels = _append_before_close(
                 rels, "</Relationships>", entry)
-            rid_for[name] = rid
+            rid_for[part] = rid
         parts[rels_part] = rels.encode("utf-8")
 
     _restore_section_references(parts, source, missing, rid_for)
@@ -442,17 +444,13 @@ def _furniture_map(parts: Parts) -> list[dict[tuple[str, str], str]]:
     """Each section's header and footer PARTS by ``(kind, type)``."""
     doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
     rels = parts.get(_DOC_RELS, b"").decode("utf-8", "replace")
-    target: dict[str, str] = {}
-    for m in re.finditer(r"<Relationship\b[^>]*/>", rels):
-        rid, to = _ID_ANY_RE.search(m.group(0)), _TARGET_RE.search(m.group(0))
-        if rid and to and not _external(m.group(0)):
-            target[rid.group(1)] = _resolve(_DOC_RELS, to.group(1))
+    target = {rel.id: rel.part for rel in relationships(rels, _DOC_RELS)
+              if rel.part is not None}
     return [{key: target[rid] for key, (rid, _lo, _hi) in refs.items()
              if rid in target}
             for refs in _section_refs(doc)]
 
 
-_ID_ANY_RE = re.compile(r'\bId="([^"]*)"')
 # the slash captured: `<mc:Fallback/>` is EMPTY, and a lazy run to the
 # next `</mc:Fallback>` from it swallows the text between (review of
 # ec8534e, 2026-11-28)
@@ -581,11 +579,7 @@ def _unrename_furniture(parts: Parts, source: Parts,
         if at >= len(src_map):
             break
         for key, (rid, lo, hi) in refs.items():
-            held = next((_resolve(_DOC_RELS, t.group(1))
-                         for m in re.finditer(r"<Relationship\b[^>]*/>", rels)
-                         if (i := _ID_ANY_RE.search(m.group(0)))
-                         and i.group(1) == rid
-                         and (t := _TARGET_RE.search(m.group(0)))), None)
+            held = target_of(rels, _DOC_RELS, rid)
             owner = src_map[at].get(key)
             if (held is None or owner is None or owner == held
                     or owner not in want or held not in compared
@@ -662,22 +656,18 @@ def unrenumber_furniture(parts: Parts, source: Parts) -> list[str]:
     for held, owner in rename.items():
         parts[owner] = blobs[held]
     rels = parts[_DOC_RELS].decode("utf-8")
-
-    def _retarget(m: re.Match[str]) -> str:
-        rel = m.group(0)
-        to = _TARGET_RE.search(rel)
-        if to is None or _external(rel):
-            return rel
-        owner = rename.get(_resolve(_DOC_RELS, to.group(1)))
-        if owner is None:
-            return rel
-        leaf = posixpath.basename(to.group(1))
-        new = to.group(1)[:len(to.group(1)) - len(leaf)] + (
+    for rel in reversed(relationships(rels, _DOC_RELS)):
+        if rel.part is None or (owner := rename.get(rel.part)) is None:
+            continue
+        leaf = posixpath.basename(rel.target)
+        new = rel.target[:len(rel.target) - len(leaf)] + (
             posixpath.basename(owner))
-        return rel[:to.start(1)] + new + rel[to.end(1):]
-
-    parts[_DOC_RELS] = re.sub(r"<Relationship\b[^>]*/>", _retarget,
-                              rels).encode("utf-8")
+        # `rel.target` is the value of the element's one Target, so the
+        # attribute as written is found exactly
+        entry = rels[rel.start:rel.end].replace(
+            f'Target="{rel.target}"', f'Target="{new}"', 1)
+        rels = rels[:rel.start] + entry + rels[rel.end:]
+    parts[_DOC_RELS] = rels.encode("utf-8")
     if _CONTENT_TYPES in parts:
         types = parts[_CONTENT_TYPES].decode("utf-8")
         override = {held: m.group(0) for held in rename
@@ -1013,48 +1003,9 @@ def _is_rels(name: str) -> bool:
     return name.startswith("_rels/") or "/_rels/" in name
 
 
-def _external(entry: str) -> bool:
-    """A relationship to a URL, which names no part of this package."""
-    return 'TargetMode="External"' in entry
-
-
-def _resolve(rels_part: str, target: str) -> str:
-    """A relationship Target read as a PART NAME.
-
-    A Target is relative to the folder of the part its rels file
-    describes, which is the parent of the ``_rels`` folder it sits in:
-    ``word/_rels/document.xml.rels`` resolves ``footer3.xml`` to
-    ``word/footer3.xml`` and ``../customXml/item1.xml`` to
-    ``customXml/item1.xml``.
-
-    Reading the Target as a part name with ``../`` stripped answered the
-    second form and only the second form, so every part under ``word/``
-    — footers, headers, a lost ``footnotes.xml`` — sat in a hole where
-    :func:`restore_parts` copied the file back and matched no
-    relationship at all (Aging_Well R1, 2026-08-21).
-    """
-    # The SEPARATOR first. A Target may legally be written with
-    # backslashes — some writers emit them on Windows — and
-    # `_compare_read` normalises them while this did not, so one package
-    # was read two ways: `compare` matched the relationship and every
-    # `hygiene` operation that restores or strips a part did not.
-    # Nothing here has been seen to write that spelling; what earns the
-    # change is that two readers of one format had drifted apart.
-    base = posixpath.dirname(posixpath.dirname(rels_part))
-    flat = target.replace(chr(92), "/")
-    return posixpath.normpath(posixpath.join(base, flat)).lstrip("/")
-
-
-def _rid_for(rels_xml: str, rels_part: str, part: str) -> str | None:
-    """The id of the relationship pointing at `part`, if there is one."""
-    for m in re.finditer(r"<Relationship\b[^>]*/>", rels_xml):
-        target = _TARGET_RE.search(m.group(0))
-        rid = re.search(r'\bId="([^"]*)"', m.group(0))
-        if (target is not None and rid is not None
-                and not _external(m.group(0))
-                and _resolve(rels_part, target.group(1)) == part):
-            return rid.group(1)
-    return None
+# `_resolve` and `_rid_for` are `package.resolve_target` and
+# `package.rid_for` since 2026-12-16, and `_external` is the
+# `part is None` of a `package.Relationship`.
 
 
 def _references(parts: Parts) -> dict[str, str]:
@@ -1063,11 +1014,9 @@ def _references(parts: Parts) -> dict[str, str]:
     for name, blob in parts.items():
         if not _is_rels(name):
             continue
-        for m in re.finditer(r"<Relationship\b[^>]*/>",
-                             blob.decode("utf-8", "replace")):
-            target = _TARGET_RE.search(m.group(0))
-            if target is not None and not _external(m.group(0)):
-                hit.setdefault(_resolve(name, target.group(1)), name)
+        for rel in relationships(blob.decode("utf-8", "replace"), name):
+            if rel.part is not None:
+                hit.setdefault(rel.part, name)
     return hit
 
 
@@ -1125,13 +1074,8 @@ def _part_of_rid(parts: Parts, ref: str) -> str | None:
     rid = re.search(r'r:id="([^"]+)"', ref)
     if rid is None:
         return None
-    rels = parts.get(_DOC_RELS, b"").decode("utf-8")
-    for m in re.finditer(r"<Relationship\b[^>]*/>", rels):
-        got = re.search(r'\bId="([^"]*)"', m.group(0))
-        target = _TARGET_RE.search(m.group(0))
-        if got and target and got.group(1) == rid.group(1):
-            return _resolve(_DOC_RELS, target.group(1))
-    return None
+    return target_of(parts.get(_DOC_RELS, b"").decode("utf-8"), _DOC_RELS,
+                     rid.group(1))
 
 
 def _source_type(src: str, src_rels: str, spans: list[tuple[int, int]],
@@ -1677,8 +1621,8 @@ def carry_properties(parts: Parts, source: Parts,
                     types, "</Types>", _CORE_CT).encode("utf-8")
         if _PKG_RELS in parts:
             rels = parts[_PKG_RELS].decode("utf-8")
-            if f'Target="{CORE_PART}"' not in rels:
-                entry = (f'<Relationship Id="{_free_rid(rels, "")}" '
+            if _rid_for(rels, _PKG_RELS, CORE_PART) is None:
+                entry = (f'<Relationship Id="{next_rid(rels)}" '
                          f'Type="{_CORE_REL_TYPE}" Target="{CORE_PART}"/>')
                 parts[_PKG_RELS] = _append_before_close(
                     rels, "</Relationships>", entry).encode("utf-8")

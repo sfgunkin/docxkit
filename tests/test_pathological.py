@@ -694,6 +694,8 @@ def test_a_relationship_with_NO_TARGET_is_stepped_over_not_crashed_on():
     """
     from docxkit._compare_read import _rel_targets
 
-    assert _rel_targets(REL_PART, "word/") == {
+    # the rels part's own NAME since 2026-12-16 (a "word/" base before),
+    # which is what `package.resolve_target` resolves a Target against
+    assert _rel_targets(REL_PART, "word/_rels/document.xml.rels") == {
         "rId2": "word/media/image1.png",
         "rId3": "word/media/image2.png"}

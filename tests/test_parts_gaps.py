@@ -2848,7 +2848,7 @@ def test_a_relationship_TARGET_written_with_backslashes_still_resolves():
 
     Nothing here has been seen to write that spelling. What earns the
     change is that two readers of one format had drifted apart."""
-    from docxkit.hygiene import _resolve
+    from docxkit.package import resolve_target as _resolve
 
     flat = "word" + chr(92) + "footer3.xml"
 
