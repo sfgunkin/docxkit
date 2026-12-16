@@ -48,6 +48,43 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S2 — `Table.grid_rows` on a redline raises, and its `original` view reads the live geometry
+<!-- status: open -->
+
+**Measured 2026-12-16** through the public API (`tables.read_all(xml,
+view=…)`, then `table.grid_rows(xml)`) on three corpus redlines:
+
+- LI7_tracked.docx (Loneliness Index export): `IndexError`, or
+  `ValueError: zip() argument 2 is shorter than argument 1`, on 3 of 16
+  tables in the final view and 7 of 16 in the original;
+- flop_trade_model_v35_tracked.docx: 2 of 32 final, 15 of 32 original;
+- CC_age_gap, "ed BK 7.22.24": 4 of 36 original. Its tables 8 and 9 also
+  printed 12 columns wide on a grid of 6. That half, the old grid in
+  `w:tblGridChange` counted as live, is fixed in 34fdcc4, which
+  gave every grid reader one live reading (`_xml.grid_cols`,
+  `cell_span`).
+
+**Diagnosis.** `read_all` reads a table's texts off the VIEW:
+`view_transform(view)` accepts or rejects the table first. `grid_rows`
+and `grid_columns` walk the RAW table, whose rows and cells still include
+the ones the view drops (a deleted row, an inserted cell). `self.rows[r]`
+then runs out, or the strict zip of a row's cells with its texts fails.
+Counted on the three files: the raw table's row/cell shape differs from
+`Table.rows` on 3/7, 2/15 and 0/4 tables (final/original); the
+transformed table's never does. The geometry is also read live in either
+view. For `view="original"` the grid is the old one in `w:tblGridChange`
+and a cell's span the one in its `w:tcPrChange`.
+
+**Fix.** Read the geometry off the same transformed table the texts came
+from: `view_transform(self.view)(xml[me.start:me.end])` in both methods.
+The accepted or rejected table carries its own grid and spans, so
+`grid_cols` and `cell_span` on it answer for that view, and its rows
+line up with `rows` by construction.
+
+**Workaround.** None in use: no paper calls `grid_rows` or `grid_columns`
+(consumers snapshot, 2026-12-16), and `booktabs`, their one caller in the
+package, refuses a table with tracked changes first.
+
 ### ~~S4 — `crossrefs.link` walks the whole body once per exhibit~~ — NOT WORTH A CACHE 15.12
 <!-- status: not-a-defect -->
 
