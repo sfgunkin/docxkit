@@ -48,6 +48,29 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S4 — `consumers.py` writes its snapshot CRLF on Windows, in a repo whose working trees are LF
+<!-- status: open -->
+
+**Measured 2026-12-20**, after the 2026-12-18 refresh:
+`tools/consumers.txt` in the worktree held 269 CRLF line ends, the
+committed blob none, and every `git add` warned "CRLF will be replaced
+by LF". `consumers.py` writes it with
+`SNAPSHOT.write_text(text, encoding="utf-8")`, which on Windows turns
+each `\n` into `\r\n`. `.gitattributes` holds line endings LF "in the
+index AND in every working tree", because the mutation tools compare
+bytes. Git normalises the snapshot on add and the `consumers` gate
+reads it with universal newlines, so nothing goes wrong in the repo:
+S4.
+
+The same call without `newline=` writes tracked files in `golden.py`
+(`MANIFEST`) and `coverage_floor.py` (its own source, when a floor
+moves); not run here. `backlog_close.py` writes bytes for exactly this
+reason (its docstring names a September scratch script that did not).
+
+**Fix:** `write_text(..., newline="\n")`, or `write_bytes`, in each, with
+a test that runs the writer and reads the file back as bytes.
+
+**Workaround in use:** none needed; git normalises on add.
 ### S4 — a claim on a mutant cosmic-ray JOINED across lines cannot be verified as the sweep ran it
 <!-- status: open -->
 
