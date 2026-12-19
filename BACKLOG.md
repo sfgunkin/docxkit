@@ -48,43 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S2 — `replay_survivors` replays a two-line mutant as the line above pasted into it
-<!-- status: open -->
-
-cosmic-ray's `NumberReplacer` on the FIRST number of a line inside a
-multi-line literal stores a diff that joins that line to the one above
-(the token's newline-and-indent prefix is lost). `mutation_survivors`
-shows the joined text as the line the mutant "became", and
-`replay_survivors.cases_for` builds the `kill_check` case from it: the
-anchor is the original start line, the replacement is the JOINED text.
-So the replay does not apply the mutation the sweep ran:
-
-- where the line above opens the literal (`_ARIAL_BOLD = _widths({`),
-  the replacement puts that opening inside the dict, does not compile,
-  and the case is SKIPPED;
-- everywhere else it pastes the whole line above into this one — a
-  different mutation — and reports a kill by whatever test notices the
-  DUPLICATED text.
-
-Measured 2026-12-18 on `_table_layout`'s 76 module-level survivors (the
-bold width tables): 4 skipped, 14 "killed" by
-`test_a_character_belongs_to_ONE_width_group`, which counts characters
-as written and caught the pasted copy, not the width edit. Re-run as the
-one-line edits they are (`389:` -> `390:` and so on), all 18 died to the
-tests aimed at them (`test_the_BOLD_width_GROUPS_are_the_ones_that_were_
-measured`, and the completeness test for the `555` -> `556` collision),
-so no figure of that round rests on the wrong kills. The tell was the
-killing test's NAME; the OK count said nothing.
-
-**Fix:** build the case from the stored diff's REMOVED and ADDED lines
-together — the removed lines, joined with newlines, as the anchor, the
-added as the replacement — so a mutation spanning lines replays as one;
-or refuse such a survivor by name, as an uncompilable one is refused.
-`kill_check` would need to accept a multi-line anchor (it counts
-places line-wise today).
-
-**Workaround in use:** the 18 were replayed by hand as one-line cases
-(round scratch `kc_first_keys.py`, `kc_line_heads.py`).
 ### S4 — a claim on a mutant cosmic-ray JOINED across lines cannot be verified as the sweep ran it
 <!-- status: open -->
 

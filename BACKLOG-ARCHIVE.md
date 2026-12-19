@@ -14,6 +14,68 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 — `replay_survivors` replays a two-line mutant as the line above pasted into it~~ — FIXED 20.12, `55999a8`
+
+<!-- status: fixed -->
+
+cosmic-ray's `NumberReplacer` on the FIRST number of a line inside a
+multi-line literal stores a diff that joins that line to the one above
+(the token's newline-and-indent prefix is lost). `mutation_survivors`
+shows the joined text as the line the mutant "became", and
+`replay_survivors.cases_for` builds the `kill_check` case from it: the
+anchor is the original start line, the replacement is the JOINED text.
+So the replay does not apply the mutation the sweep ran:
+
+- where the line above opens the literal (`_ARIAL_BOLD = _widths({`),
+  the replacement puts that opening inside the dict, does not compile,
+  and the case is SKIPPED;
+- everywhere else it pastes the whole line above into this one — a
+  different mutation — and reports a kill by whatever test notices the
+  DUPLICATED text.
+
+Measured 2026-12-18 on `_table_layout`'s 76 module-level survivors (the
+bold width tables): 4 skipped, 14 "killed" by
+`test_a_character_belongs_to_ONE_width_group`, which counts characters
+as written and caught the pasted copy, not the width edit. Re-run as the
+one-line edits they are (`389:` -> `390:` and so on), all 18 died to the
+tests aimed at them (`test_the_BOLD_width_GROUPS_are_the_ones_that_were_
+measured`, and the completeness test for the `555` -> `556` collision),
+so no figure of that round rests on the wrong kills. The tell was the
+killing test's NAME; the OK count said nothing.
+
+**Fix:** build the case from the stored diff's REMOVED and ADDED lines
+together — the removed lines, joined with newlines, as the anchor, the
+added as the replacement — so a mutation spanning lines replays as one;
+or refuse such a survivor by name, as an uncompilable one is refused.
+`kill_check` would need to accept a multi-line anchor (it counts
+places line-wise today).
+
+**Workaround in use:** the 18 were replayed by hand as one-line cases
+(round scratch `kc_first_keys.py`, `kc_line_heads.py`).
+
+**Fixed 2026-12-19:** `cases_for` reads the hunk: a diff that removes
+two or more lines and adds at least one is replayed as that block, the
+removed lines as one anchor and the added as its replacement.
+`kill_check._places` needed no change — `find` crosses newlines, and an
+indented anchor is still held to whole lines at both ends. A trailing
+line on both sides is trimmed as context (the claimed `find` and
+`snapshot` survivors redraw the blank line after a call), and a block
+whose lines are not the source's at the hunk's row is skipped AND
+named. On the round's session all 19 spanning survivors now build cases
+that compile and anchor once, and all 19 die to the tests aimed at them
+(`test_the_BOLD_width_GROUPS_are_the_ones_that_were_measured`, and the
+completeness test for the 555 -> 556 collision) — none to the
+duplicate-text check. Tests in `test_replay_survivors.py`, five of
+which fail on the old tool:
+`test_a_mutation_cosmic_ray_JOINED_across_lines_replays_as_it_ran`
+(first key; line head), `test_a_loop_header_on_TWO_lines_replays_as_the_zero_iteration_loop`,
+`test_a_LEADING_line_on_both_sides_replays_as_the_block`,
+`test_a_JOINED_block_the_source_no_longer_HAS_is_skipped_AND_named`,
+with `test_a_JOINED_block_that_is_REPEATED_names_which_occurrence` and
+`test_a_TRAILING_line_on_both_sides_is_context_and_stays_one_line`
+guarding the rest. The claims side of the same shape is filed
+separately (S4, a claim on a joined mutant).
+
 ### ~~S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation~~ — FIXED 20.12, `55999a8`
 
 <!-- status: fixed -->
