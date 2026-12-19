@@ -14,6 +14,51 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation~~ — FIXED 20.12, `55999a8`
+
+<!-- status: fixed -->
+
+`_cell_text` reads a cell through `visible_text`, which includes `m:t`,
+so a cell whose number is an `m:oMath` matches `_DECIMAL_CELL_RE`. The
+rewrite then goes through `replace_in_para`, which edits `w:r` text
+only, and raises. Measured 2026-12-18 on master (e11539b): a table of
+two cells, `Age` and `<w:p><m:oMath><m:r><m:t>0.0277</m:t></m:r>
+</m:oMath></w:p>`, `set_decimals(xml, table, 3)`:
+
+`AnchorError: replace_in_para: '0.0277' not in paragraph — it IS in the
+paragraph a reader sees, but it spans an equation (m:oMath), which this
+pass rewrites nothing inside. Anchor on prose either side of the maths.`
+
+Nothing in the table is rewritten, and the advice is addressed to a
+caller of `replace_in_para`, who is not the one reading it. Loud, so S4
+and not S2: no wrong table goes out, but no table with one such cell
+can be given its decimals at all.
+
+**Fix:** skip such a cell and say so — leave it out of `changed`, name
+it in the report — as `superscript_stars` does for the same shape
+(`test_a_starred_number_typeset_as_MATH_does_not_stop_the_row` is the
+precedent, where `break` instead of `continue` was the defect).
+
+**Workaround in use:** none needed yet; no paper has hit it. Repro:
+round scratch `agents\f\probe2.py`, section 1.
+
+**Fixed 2026-12-19:** such a cell is skipped and named in a new
+`DecimalsReport.typeset`; the rest of the table is rewritten. The test
+is where the DIGITS are — the number absent from the cell's text once
+`MATH_ZONE_RE` is cut out — so stars an author typed as an equation
+beside a prose number do not make the number maths. A cell already at
+`places` stays `unchanged` however it is set, and a typeset cell on a
+midpoint is named once, under `typeset`, since nothing was rounded.
+Tests in `test_tables_decimals.py`:
+`test_a_number_typeset_as_an_EQUATION_is_named_not_the_table_refused`,
+`test_an_EQUATION_already_at_the_places_is_unchanged_not_named`,
+`test_an_EQUATION_on_a_midpoint_is_named_once_as_typeset`,
+`test_stars_set_as_maths_do_not_make_the_NUMBER_maths`. The one paper
+that calls `set_decimals` (HCW `house_style.py`) reads the report by
+field name, so the added field breaks nothing; it also catches
+`AnchorError` and passes, which is how the old refusal would have
+reached it: a table silently left at its old precision.
+
 ### ~~S2 — `bottom_border` reads the WHOLE last-row cell for its rule, not the cell's own `w:tcPr`~~ — FIXED 20.12, `55999a8`
 
 <!-- status: fixed -->

@@ -48,32 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation
-<!-- status: open -->
-
-`_cell_text` reads a cell through `visible_text`, which includes `m:t`,
-so a cell whose number is an `m:oMath` matches `_DECIMAL_CELL_RE`. The
-rewrite then goes through `replace_in_para`, which edits `w:r` text
-only, and raises. Measured 2026-12-18 on master (e11539b): a table of
-two cells, `Age` and `<w:p><m:oMath><m:r><m:t>0.0277</m:t></m:r>
-</m:oMath></w:p>`, `set_decimals(xml, table, 3)`:
-
-`AnchorError: replace_in_para: '0.0277' not in paragraph — it IS in the
-paragraph a reader sees, but it spans an equation (m:oMath), which this
-pass rewrites nothing inside. Anchor on prose either side of the maths.`
-
-Nothing in the table is rewritten, and the advice is addressed to a
-caller of `replace_in_para`, who is not the one reading it. Loud, so S4
-and not S2: no wrong table goes out, but no table with one such cell
-can be given its decimals at all.
-
-**Fix:** skip such a cell and say so — leave it out of `changed`, name
-it in the report — as `superscript_stars` does for the same shape
-(`test_a_starred_number_typeset_as_MATH_does_not_stop_the_row` is the
-precedent, where `break` instead of `continue` was the defect).
-
-**Workaround in use:** none needed yet; no paper has hit it. Repro:
-round scratch `agents\f\probe2.py`, section 1.
 ### S2 — `replay_survivors` replays a two-line mutant as the line above pasted into it
 <!-- status: open -->
 
