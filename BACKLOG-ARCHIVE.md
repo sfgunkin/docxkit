@@ -14,6 +14,61 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 — `bottom_border` reads the WHOLE last-row cell for its rule, not the cell's own `w:tcPr`~~ — FIXED 20.12, `55999a8`
+
+<!-- status: fixed -->
+
+Both its `already` test and `existing = _EDGE_RE.search(cell)` search
+`tc.group(0)` — everything in the cell — where `_set_borders` beside them
+reads `own_properties(cell, "tcPr")`. Any `w:bottom` inside the cell
+answers for the cell's own edge. Measured 2026-12-18 on master
+(e11539b), a two-column table, last row `c` and a cell `d`:
+
+- **a nested table** in the last-row cell whose own cell already carries
+  `<w:bottom w:val="double" w:sz="4" w:space="0" w:color="auto"/>`:
+  `cells changed = 1`, the holder skipped as "already ruled" and left
+  with no `w:tcPr` at all. The line under the table stops short of that
+  column.
+- the nested cell states `w:top` and `w:left` (red, sz 12) and the
+  holder states nothing: the holder's new `w:tcBorders` is the INNER
+  cell's red top and left plus the rule — two edges copied onto the
+  outer cell that nobody asked for.
+- **a paragraph border**: cell `d`'s paragraph carries the same element
+  in `w:pPr/w:pBdr` (a paragraph's bottom border is spelled
+  `<w:bottom .../>` too). `cells changed = 1`, `d` gets no
+  `w:tcBorders`: a rule under one paragraph, inset by the cell's
+  padding, stands in for the table's closing rule.
+
+No gate sees any of them; the count says "1" and reads as a table with
+one cell already done.
+
+**Fix:** read `already` and `existing` from `live_properties` of
+`own_properties(cell, "tcPr")`'s inner, as `_set_borders` does, with a
+test for each of the three shapes. `booktabs` is not affected: it writes
+a full `_edges` spec through `_set_borders`.
+
+**Workaround in use:** none needed; no paper has a nested table or a
+paragraph-bordered cell in a table's last row. Repro: round scratch
+`agents\g\defect_bottom_border.py <src>` and `pbdr_probe.py`. Found by
+the `_table_layout` mutation sweep's triage (helper G).
+
+**Fixed 2026-12-19:** `already` and `existing` are read from the
+cell's own `w:tcBorders`, found in `live_properties` of
+`own_properties(cell, "tcPr")` as `_set_borders` reads them. Tests in
+`test_tables_fit.py`, read back with a parser:
+`test_a_NESTED_cell_s_rule_does_not_answer_for_its_holder`,
+`test_a_NESTED_cell_s_other_edges_are_not_copied_to_its_holder` and
+`test_a_PARAGRAPH_border_is_not_the_cell_s_rule` (all three fail on the
+old module); `test_a_holder_WITH_properties_reads_its_own_not_the_nested_ones`,
+the same two shapes with a holder that has a `w:tcPr` of its own — a
+hand-built mutation check of the new lines (20 mutants) found that the
+first three never gave the holder one, so two whole-cell searches
+behind the own-properties lookup survived them; this one kills both,
+so all 20 die, and it fails on the old module too; and
+`test_a_cell_s_OWN_rule_still_reads_as_done_beside_its_margins` — the
+cell's own `w:tcPr` also holds `w:tcMar`, whose `<w:bottom w:w=…/>` is
+not a rule.
+
 ### ~~S2 — `fit_columns` takes a NEGATIVE `margin` and writes a negative grid width~~ — FIXED 20.12, `55999a8`
 
 <!-- status: fixed -->

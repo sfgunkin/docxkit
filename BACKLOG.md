@@ -48,42 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S2 — `bottom_border` reads the WHOLE last-row cell for its rule, not the cell's own `w:tcPr`
-<!-- status: open -->
-
-Both its `already` test and `existing = _EDGE_RE.search(cell)` search
-`tc.group(0)` — everything in the cell — where `_set_borders` beside them
-reads `own_properties(cell, "tcPr")`. Any `w:bottom` inside the cell
-answers for the cell's own edge. Measured 2026-12-18 on master
-(e11539b), a two-column table, last row `c` and a cell `d`:
-
-- **a nested table** in the last-row cell whose own cell already carries
-  `<w:bottom w:val="double" w:sz="4" w:space="0" w:color="auto"/>`:
-  `cells changed = 1`, the holder skipped as "already ruled" and left
-  with no `w:tcPr` at all. The line under the table stops short of that
-  column.
-- the nested cell states `w:top` and `w:left` (red, sz 12) and the
-  holder states nothing: the holder's new `w:tcBorders` is the INNER
-  cell's red top and left plus the rule — two edges copied onto the
-  outer cell that nobody asked for.
-- **a paragraph border**: cell `d`'s paragraph carries the same element
-  in `w:pPr/w:pBdr` (a paragraph's bottom border is spelled
-  `<w:bottom .../>` too). `cells changed = 1`, `d` gets no
-  `w:tcBorders`: a rule under one paragraph, inset by the cell's
-  padding, stands in for the table's closing rule.
-
-No gate sees any of them; the count says "1" and reads as a table with
-one cell already done.
-
-**Fix:** read `already` and `existing` from `live_properties` of
-`own_properties(cell, "tcPr")`'s inner, as `_set_borders` does, with a
-test for each of the three shapes. `booktabs` is not affected: it writes
-a full `_edges` spec through `_set_borders`.
-
-**Workaround in use:** none needed; no paper has a nested table or a
-paragraph-bordered cell in a table's last row. Repro: round scratch
-`agents\g\defect_bottom_border.py <src>` and `pbdr_probe.py`. Found by
-the `_table_layout` mutation sweep's triage (helper G).
 ### S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation
 <!-- status: open -->
 
