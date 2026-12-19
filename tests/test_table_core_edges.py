@@ -11,7 +11,7 @@ import re
 import typing
 
 import pytest
-from conftest import document, para, row, run, table
+from conftest import PAST_THE_INT_CACHE, document, para, row, run, table
 from lxml import etree
 from test_tables_results import (
     ITALIC,
@@ -133,10 +133,24 @@ def test_a_FOUR_digit_tail_is_a_decimal_comma_whatever_the_table_says():
 
 def test_a_TIE_reads_as_no_evidence_however_large_the_table():
     """`comma == point` read as `comma is point`. The two are counts of
-    cells, and CPython shares int objects only up to 256: an appendix
-    table of 50 countries by 12 columns is past that, and there a tie was
-    settled as ``"."`` — the English reading made on no evidence at all."""
-    assert decimal_mark(["0,5"] * 300 + ["0.5"] * 300) is None
+    cells, and CPython shares an int object only up to a bound — 256
+    through 3.14, 1024 in 3.15: an appendix table of 50 countries by 24
+    columns is past either, and there a tie was settled as ``"."`` — the
+    English reading made on no evidence at all. Sized from the bound this
+    interpreter has: at the 300 a side it used to be, 3.15 let `is` pass."""
+    n = PAST_THE_INT_CACHE
+    assert decimal_mark(["0,5"] * n + ["0.5"] * n) is None
+
+
+def test_PAST_THE_INT_CACHE_is_where_THIS_python_stops_sharing_ints():
+    """The bound the identity fixtures are sized from, probed rather than
+    written down: two equal ints computed apart are ONE object below it
+    and two at it. If this fails, every fixture sized from it has stopped
+    telling `is` from `==`, and nothing else would say so."""
+    n = PAST_THE_INT_CACHE
+    assert n > 256
+    assert int(str(n)) is not int(str(n))
+    assert int(str(n - 1)) is int(str(n - 1))
 
 
 # --- addressing a row -------------------------------------------------------

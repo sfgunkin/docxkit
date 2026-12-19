@@ -16,6 +16,8 @@ caught it by eye.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import NS, document, para, row, run, table
 
@@ -763,3 +765,177 @@ def test_a_report_says_full_width_only_when_it_WROTE_one():
     assert "full width" not in report.format()
     assert "caption" not in report.format()
     assert "<w:tblW" not in out[out.index("<w:tbl"):]
+
+
+# --- what the _table_layout sweep of 2026-12-18 found --------------------
+#
+# Two branches no fixture had reached — a styled `w:tblPr` with no
+# `w:tblLook`, and a paragraph mark written `<w:rPr/>` — and four places
+# where a `!=` mutated to `<` lived because every fixture's new XML
+# happened to SORT below its old: a bare run gains `<w:rPr>` ahead of
+# `<w:t>`, and `b` < `r`. Real content sorts both ways.
+
+
+def _without_look(after: str) -> str:
+    """`_styled_table`'s properties with no `w:tblLook`, and `after` —
+    an element CT_TblPr puts behind it — where the look would end."""
+    xml = re.sub(r"<w:tblLook\b[^>]*/>", "", _styled_table(), count=1)
+    return xml.replace("</w:tblPr>", f"{after}</w:tblPr>", 1)
+
+
+@pytest.mark.parametrize("after", ["", '<w:tblCaption w:val="Costs"/>',
+                                   '<w:tblDescription w:val="By year"/>'],
+                         ids=["bare", "caption", "description"])
+def test_a_styled_table_with_NO_tblLook_gets_one_in_its_SCHEMA_SLOT(after):
+    """A generator that writes the style alone leaves a `w:tblPr` with no
+    `w:tblLook`, and the conditional formats are then the style's
+    defaults — on. The branch that adds the look had never run. CT_TblPr
+    puts it after the width and BEFORE `w:tblCaption` and
+    `w:tblDescription`: the mutants spliced it one character short of
+    the end — inside the width's own tag, a file that does not open — or
+    behind the caption, the misordered property Word drops on save."""
+    from lxml import etree
+
+    from docxkit.tables import booktabs
+
+    xml = _without_look(after)
+    assert "<w:tblLook" not in xml
+
+    ruled, _ = booktabs(xml, read_all(xml)[0])
+
+    etree.fromstring(ruled.encode())
+    props = ruled[ruled.index("<w:tblPr>"):ruled.index("</w:tblPr>")]
+    assert props.count("<w:tblLook") == 1, props
+    assert 'w:firstRow="0"' in props and 'w:noHBand="1"' in props
+    order = [props.index(t) for t in ("<w:tblStyle", "<w:tblW", "<w:tblLook")]
+    assert order == sorted(order), props
+    if after:
+        assert props.index("<w:tblLook") < props.index(after), props
+    assert ruled.count("<w:cnfStyle") == 0
+
+
+@pytest.mark.parametrize("mark", ["<w:rPr/>", "<w:rPr><w:i/></w:rPr>"],
+                         ids=["self-closing", "italic"])
+def test_the_paragraph_MARK_is_merged_whatever_its_rPr_holds(mark):
+    """`_house_para` tells a self-closing mark `<w:rPr/>` from one with
+    content. Swapped or blurred, a `<w:rPr/>` sent it looking for a
+    `</w:rPr>` that is not there, and `house` raised on a cell Word
+    wrote; a mark with content was read as empty and its properties
+    REPLACED by the bare face — the wholesale replacement this pass was
+    rewritten to stop, back by another road."""
+    from lxml import etree
+
+    xml = document(para(run("Table 1: Pupils")) + "<w:tbl><w:tr>"
+                   + _cell("Girls", ppr=f"<w:pPr>{mark}</w:pPr>")
+                   + "</w:tr></w:tbl>")
+
+    out, report = house(xml, read_all(xml)[0])
+
+    etree.fromstring(out.encode())
+    cell = out[out.index("<w:tc>"):out.index("</w:tc>")]
+    ppr = cell[cell.index("<w:pPr>"):cell.index("</w:pPr>")]
+    assert ppr.count("<w:rPr") == 1, ppr
+    assert 'w:ascii="Arial Narrow"' in ppr and '<w:sz w:val="20"/>' in ppr
+    assert ("<w:i/>" in ppr) == ("<w:i/>" in mark), "the mark's own italic"
+    assert report.paragraphs == 1
+
+
+def test_EVERY_row_marked_tblHeader_is_bold_not_only_the_first():
+    """A two-row header — a group row over a column row, both marked to
+    repeat — is ordinary. With the walk over the rows emptied, or the
+    empty-`w:trPr` check asked of the whole match, no row read as marked,
+    row 0 stood in for the header, and the second header row came out
+    plain. The flextable above cannot show it: its header runs were
+    bold before `house` touched them."""
+    from docxkit.tables import rows_of
+
+    xml = document(para(run("Table 1: Pupils")) + "<w:tbl>"
+                   + f"<w:tr>{_HEAD}{_cell('')}{_cell('Marks')}</w:tr>"
+                   + f"<w:tr>{_HEAD}{_cell('Group')}{_cell('Mean')}</w:tr>"
+                   + f"<w:tr>{_cell('Girls')}{_cell('0.21')}</w:tr>"
+                   + "</w:tbl>")
+
+    out, _ = house(xml, read_all(xml)[0])
+
+    body = out[out.index("<w:tbl"):out.index("</w:tbl>")]
+    rows = [m.group(0) for m in rows_of(body)]
+    assert [r.count("<w:b/>") for r in rows] == [2, 2, 0]
+
+
+def test_the_report_COUNTS_a_run_or_paragraph_that_already_had_properties():
+    """`runs += body != run.group(0)` as `<`, and the same for
+    paragraphs: a run was counted only if its new XML sorted BELOW the
+    old. A run already bold or italic gains `<w:rFonts` ahead of its
+    `<w:b/>` or `<w:i/>`, and a right-aligned paragraph gains
+    `<w:spacing` ahead of its `<w:jc` — both sort higher, both were set,
+    and neither was counted. Month_of_birth's Table 1 in miniature has
+    11 runs and 10 paragraphs, every one of them changed."""
+    xml = _flextable()
+
+    _out, report = house(xml, read_all(xml)[0])
+
+    assert (report.runs, report.paragraphs, report.rows) == (11, 10, 5)
+
+
+def test_widening_a_table_Word_set_to_AUTO_width_is_REPORTED():
+    """`return out, out != body` as `<`: "full width" was reported only
+    when the new properties sorted below the old. Word writes an
+    autofit table's width as `<w:tblW w:w="0" w:type="auto"/>`, and
+    `5000` sorts above `0` — so the commonest width Word writes was
+    replaced and the report said the table had been left alone. The
+    fixtures above sorted the lucky way: no properties at all, or a
+    `dxa` width starting with a 9."""
+    xml = document(para(run("Table 3: Costs"))
+                   + '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>'
+                   '<w:tblW w:w="0" w:type="auto"/><w:tblLook w:val="04A0"/>'
+                   '</w:tblPr><w:tblGrid><w:gridCol w:w="1000"/>'
+                   '<w:gridCol w:w="1000"/></w:tblGrid>'
+                   + row("Country", "Source") + "</w:tbl>")
+
+    out, report = house(xml, read_all(xml)[0])
+
+    assert '<w:tblW w:w="5000" w:type="pct"/>' in out
+    assert report.width
+    assert "full width" in report.format()
+
+
+def test_house_rpr_is_BOLD_only_when_asked():
+    """`bold=False` is the default, and `house_ppr` — a cell paragraph's
+    house default — leans on it. Defaulted True, or the condition
+    inverted, every empty cell that inherits the default reads bold and
+    `house_rpr(..., bold=True)` gives a header that is not."""
+    from docxkit.tables import house_ppr
+
+    assert "<w:b/>" not in house_rpr("Arial Narrow", 10)
+    assert "<w:b/>" not in house_ppr("Arial Narrow", 10)
+    bold = house_rpr("Arial Narrow", 10, bold=True)
+    assert bold.count("<w:b/>") == 1
+    # EG_RPrBase order: rFonts, then b, then the sizes
+    at = [bold.index(t) for t in ("<w:rFonts", "<w:b/>", "<w:sz ")]
+    assert at == sorted(at), bold
+
+
+def test_keep_together_reaches_a_cell_paragraph_that_ALREADY_has_properties():
+    """`if new != p.group(0)` as `<` — and here the splice sits under the
+    guard, not only the count. A centred cell, `<w:pPr><w:jc .../>`,
+    gains `<w:keepNext/>` AHEAD of its `w:jc`, which sorts above the old:
+    the row was left free to leave its table, and the call said it had
+    changed nothing. Word centres the number columns of most tables."""
+    from docxkit.tables import keep_together, rows_of
+
+    def cell(text: str) -> str:
+        return ('<w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>'
+                f"<w:t>{text}</w:t></w:r></w:p></w:tc>")
+
+    xml = document(para(run("Table 1: Pupils")) + "<w:tbl>"
+                   + "".join(f"<w:tr>{cell(k)}{cell(k)}</w:tr>"
+                             for k in ("Group", "Girls", "Boys"))
+                   + "</w:tbl>")
+
+    out, changed = keep_together(xml, read_all(xml)[0])
+
+    _parses(out)
+    body = out[out.index("<w:tbl"):out.index("</w:tbl>")]
+    rows = [m.group(0) for m in rows_of(body)]
+    assert [r.count("<w:keepNext/>") for r in rows] == [2, 2, 0]
+    assert changed == 4

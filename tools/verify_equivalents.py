@@ -157,12 +157,27 @@ def cases_for(module: str, claims: list[dict[str, str]],
         if nth is None:
             cases.append((label, old, indent + claim["line"], False))
         else:
-            # `kill_check`'s fifth element: WHICH occurrence to mutate.
-            # Counted the same way, so a case moved between the two
-            # tools means what it meant.
-            cases.append((f"{label} [#{nth}]", old,
-                          indent + claim["line"], False, nth))
+            # `kill_check`'s fifth element: WHICH occurrence to mutate —
+            # which is NOT the claim's `nth`. A claim counts the lines
+            # that STRIP to its anchor (`anchored`); `kill_check` counts
+            # the line as written, indentation and all. Twins at
+            # different depths — `_table_layout`'s three `break`s, at
+            # sixteen, twelve and sixteen spaces — are three to a claim
+            # and two and one to `kill_check`, and handing `nth` across
+            # unchanged asked for "occurrence 3 of 2", which was skipped,
+            # and would have mutated the wrong twin wherever the counts
+            # happened to fit (2026-12-18).
+            cases.append((f"{label} [#{nth}]", old, indent + claim["line"],
+                          False, _occurrence(src, claim["was"], nth)))
     return cases
+
+
+def _occurrence(src: Path, stripped: str, nth: int) -> int:
+    """The `nth` line stripping to `stripped`, counted as `kill_check`
+    counts it: among the lines written EXACTLY as that one is."""
+    hits = [ln for ln in src.read_text(encoding="utf-8").splitlines()
+            if ln.strip() == stripped]
+    return hits[:nth].count(hits[nth - 1])
 
 
 def groups(sizes: dict[str, int], jobs: int) -> list[list[str]]:

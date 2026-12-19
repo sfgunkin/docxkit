@@ -181,6 +181,17 @@ def test_a_value_type_cannot_be_assigned_to(path: str):
         "be assigned to lets whatever runs last rewrite what was found")
 
 
+@pytest.mark.parametrize("path", sorted(ACCUMULATORS))
+def test_a_listed_ACCUMULATOR_is_still_a_dataclass(path: str):
+    """The accumulator side of the list was read only as an allowance, so
+    a report that lost its `@dataclass` simply left it: `HouseReport`
+    without the decorator passed both tests here (mutation sweep,
+    2026-12-18). The value side has always asked this."""
+    assert path in _dataclasses(), (
+        f"{path} is gone, has moved, or is no longer a dataclass — "
+        "update the list")
+
+
 def test_every_dataclass_is_a_value_or_an_ACCUMULATOR():
     """A new one has to be put on a side. Reports are built by appending
     to them and are read once; everything else is an answer."""

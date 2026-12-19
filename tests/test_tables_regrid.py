@@ -10,9 +10,14 @@ against the first.
 from __future__ import annotations
 
 import pytest
+from conftest import NS, PAST_THE_INT_CACHE
+from lxml import etree
 
+from docxkit._table_layout import _canonical
 from docxkit.errors import AnchorError
 from docxkit.tables import fit_columns, read_all, regrid
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def cell(text: str, *, span: int | None = None, w: int | None = None) -> str:
@@ -362,3 +367,101 @@ def test_a_row_with_MORE_cells_than_the_grid_keeps_the_ones_that_fit():
     assert grid_of(out) == [2000, 2000]
     assert spans_of(out) == [[1, 1], [1, 1], [1, 1, 1]]
     assert cell_widths(out)[0] == [2000, 2000]
+
+
+# ------------------------------------------------ the 2026-12-18 sweep --
+#
+# Survivors in `regrid` and the two functions that read its structure:
+# the old grid left standing beside the new, a row that jumps PAST the
+# grid's end, and `_canonical`'s modal-count rule on the shapes and the
+# sizes the fixtures above never reached.
+
+
+def test_the_collapsed_grid_REPLACES_the_old_one():
+    """`body[:start] + new + body[end:]`. Spliced from the old grid's
+    START on both sides, the new grid went in ahead of the old one and
+    the old one stayed: two `w:tblGrid` in one table, which is invalid,
+    and `grid_of` above reads the first and never sees the second. The
+    parsed table's own children are what say so."""
+    xml = f"<w:document {NS}><w:body>{phantom()}</w:body></w:document>"
+
+    out, _report = regrid(xml, only(xml))
+
+    tbl = etree.fromstring(out).find(f".//{W}tbl")
+    assert tbl is not None
+    grids = tbl.findall(f"{W}tblGrid")
+    assert len(grids) == 1, "the old grid is still there"
+    assert [col.get(f"{W}w") for col in grids[0]] == ["900", "1200", "1900"]
+
+
+def test_a_row_that_OVERRUNS_the_grid_is_cut_where_it_crosses_it():
+    """`_row_structure` stops at the first cell that starts at or past
+    the grid's end. Two cells of span 2 over a three-column grid take the
+    count from 2 to 4 — past the end, never ON it — so read as `c == n`
+    the walk went on and counted the third cell, which starts at a
+    column that does not exist, as one more. The row then looked ragged
+    (a cut at 4, off every edge) instead of like a two-cell header, and
+    the table was rewritten with `x` cut to one column and `y` moved
+    under `b`."""
+    body = [row(cell("a"), cell("b"), cell("c")) for _ in range(3)]
+    over = row(cell("x", span=2), cell("y", span=2), cell("z"))
+    xml = doc(tbl([1000, 1000, 1000], *body, over))
+
+    out, report = regrid(xml, only(xml))
+
+    assert (report.ragged, report.snapped) == (0, ["xyz"])
+    assert out == xml
+
+
+def test_a_table_with_NO_rows_is_refused():
+    """A grid and nothing under it: there is no row to take a structure
+    from, and the refusal says so — rather than the `ValueError` that
+    `max()` of an empty count would raise from inside the module."""
+    xml = doc(tbl([900, 900]))
+
+    with pytest.raises(AnchorError, match="no rows"):
+        regrid(xml, only(xml))
+
+
+@pytest.mark.parametrize("label,structs,wanted", [
+    # five seven-cell rows in three span patterns, none of them on more
+    # than two rows, and four rows of a three-cell header shape
+    ("a commoner SHORTER shape does not outvote the modal count",
+     [(2, 1, 1, 1, 1, 1, 1)] * 2 + [(1, 2, 1, 1, 1, 1, 1)] * 2
+     + [(1, 1, 2, 1, 1, 1, 1)] + [(2, 3, 3)] * 4,
+     [2, 1, 1, 1, 1, 1, 1]),
+    ("nor does a commoner LONGER one",
+     [(1, 1, 2)] * 2 + [(2, 1, 1)] * 2 + [(1, 2, 1)] + [(1, 1, 1, 1)] * 4,
+     [1, 1, 2]),
+])
+def test_the_cell_COUNT_is_settled_before_the_shape(label, structs, wanted):
+    """The docstring's own case: a table whose rows describe the same
+    columns with several span patterns IS that many columns, and the
+    most frequent SHAPE is taken only among the rows of the modal count.
+    Widened to `<=` or `>=`, the shapes of other counts joined the vote,
+    and a header shape on four rows beat a body split two, two and one."""
+    assert _canonical([list(s) for s in structs]) == wanted, label
+
+
+def test_a_TIE_between_counts_past_the_int_cache_still_goes_to_the_finer():
+    """A tie on frequency goes to the finer structure — as many six-cell
+    rows as seven-cell ones is seven columns. The tie is found by
+    comparing every count with the largest. Read as `is`, only the count
+    that IS the largest object qualified, and past the int cache two
+    equal counts are two objects: the first one seen, the coarser, won
+    alone."""
+    n = PAST_THE_INT_CACHE
+
+    assert _canonical([[1] * 6] * n + [[1] * 7] * n) == [1] * 7
+
+
+def test_a_row_WIDER_than_the_int_cache_still_has_a_shape():
+    """`len(s) == width` keeps the rows of the modal count. Read as `is`,
+    a count past the int cache is built afresh by every `len`, no row
+    matched the count it had been counted under, and the table had no
+    canonical row at all — an IndexError out of `regrid`. Word draws at
+    most 63 columns, but nothing between the XML and this line refuses
+    a wider grid."""
+    n = PAST_THE_INT_CACHE
+
+    assert _canonical([[1] * n, [1] * n]) == [1] * n

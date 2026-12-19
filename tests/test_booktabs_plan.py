@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import pytest
 from conftest import NS
+from lxml import etree
 
 from docxkit import tables
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
 def tbl(rows: list[list[str]], *, width: int | None = None) -> str:
@@ -445,3 +448,68 @@ def test_a_LAST_row_that_is_only_a_label_opens_no_panel():
 
     assert plan_of(rows).panel_rows == []
     assert plan_of([*rows, ["z", "5", "6"]]).panel_rows == [3]
+
+
+# --- the 2026-12-18 whole-module sweep ----------------------------------
+
+
+def test_a_row_as_wide_as_the_table_spans_nothing_however_WIDE_it_is():
+    """`len(rows[i]) < width`. Read as `is not`, it is the same test
+    only while both counts are cached ints — and a row's cell count is
+    not bounded small by anything: past the cache every full-width row
+    "spans", so every labelled data row joined the header and the mid
+    rule went under the last row of the table."""
+    from conftest import PAST_THE_INT_CACHE
+
+    wide = PAST_THE_INT_CACHE
+    plan = plan_of([["", *(f"({j})" for j in range(1, wide))],
+                    ["Age", *("0.1" for _ in range(1, wide))],
+                    ["Income", *("0.2" for _ in range(1, wide))]])
+
+    assert plan.header_rows == 1
+    assert plan.group_rows == []
+
+
+def test_a_NUMBER_in_the_stub_does_not_make_a_names_row_DATA():
+    """`holds_values` asks whether something BESIDE the label parses as
+    a number. A row of column names whose stub cell holds a year — the
+    survey wave the columns belong to — is still a row of names, so the
+    lone group head above it takes it into the header. Counting the
+    label, the year read as a value and the names row was ruled off
+    into the data."""
+    plan = plan_of([["", "Region"],
+                    ["2024", "North", "South"],
+                    ["Income", "1.2", "3.4"]], width=3)
+
+    assert plan.header_rows == 2
+    assert plan.group_rows == [0]
+
+
+def test_a_header_cell_with_a_gridSpan_of_ZERO_gets_no_cmidrule():
+    """`cell_span(...) > 1`. A `w:gridSpan` of 0 is markup Word opens
+    with a repair warning, and whatever it covers, it is not a GROUP of
+    columns: the cmidrule goes under the cells that span two or more,
+    and `!= 1` drew one under this one as well."""
+    head = ('<w:tc><w:tcPr><w:gridSpan w:val="{}"/></w:tcPr>'
+            "<w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>")
+    plain = "<w:tc><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>"
+    body = ('<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/>'
+            '<w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid>'
+            "<w:tr>" + plain.format("") + head.format(0, "Ghost")
+            + head.format(2, "Region") + "</w:tr>"
+            "<w:tr>" + "".join(plain.format(t) for t in ("", "N", "S"))
+            + "</w:tr><w:tr>"
+            + "".join(plain.format(t) for t in ("Income", "1.2", "3.4"))
+            + "</w:tr></w:tbl>")
+    xml = f"<w:document {NS}><w:body>{body}</w:body></w:document>"
+
+    out, _ = tables.booktabs(xml, tables.read_all(xml)[0],
+                             plan=tables.BooktabsPlan(2, [0], [], []))
+
+    first = etree.fromstring(out.encode("utf-8")).find(f".//{{{W}}}tr")
+    assert first is not None
+    edges = [tc.find(f"{{{W}}}tcPr/{{{W}}}tcBorders/{{{W}}}bottom")
+             for tc in first.findall(f"{{{W}}}tc")]
+    assert all(e is not None for e in edges)
+    bottoms = [e.get(f"{{{W}}}val") for e in edges if e is not None]
+    assert bottoms == ["nil", "nil", "single"]

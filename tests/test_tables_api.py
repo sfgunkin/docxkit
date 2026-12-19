@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import document, ins, para, row, run, table
+from conftest import PAST_THE_INT_CACHE, document, ins, para, row, run, table
 
 from docxkit import _table_core
 from docxkit.errors import AnchorError
@@ -431,24 +431,27 @@ def test_a_caption_running_INLINE_still_names_a_table():
     assert found is not None and found.header == ["Country", "Score"]
 
 
-def test_reorder_rows_pairs_the_two_ROW_COUNTS_past_256():
+def test_reorder_rows_pairs_the_two_ROW_COUNTS_past_the_int_cache():
     """`len(shown) != len(trs)` and `sum(shown) != len(table.rows)`, the
     guard that says the view walk and the row walk disagree. Read as
     identity they answer "disagree" for any table with more rows than
-    CPython caches integers for — 257 of them — and the refusal it
-    raises names a docxkit bug on a table that is perfectly well formed.
+    CPython caches integers for, and the refusal it raises names a
+    docxkit bug on a table that is perfectly well formed.
 
     An appendix data table of this size is ordinary; it is the fixtures
-    that are small."""
-    rows = [row(f"r{i:03}", str(256 - i)) for i in range(257)]
+    that are small. The size is the interpreter's bound, not a literal:
+    this test held 257 rows, which 3.15 caches, and both `is not`
+    mutants passed it (2026-12-18)."""
+    n = PAST_THE_INT_CACHE
+    rows = [row(f"r{i:04}", str(n - i)) for i in range(n)]
     xml = document(table(*rows))
     table_read = read_all(xml)[0]
 
     out = reorder_rows(xml, table_read, key=lambda cells: cells[0],
                        header=0)
 
-    assert [r[0] for r in read_all(out)[0].rows[:3]] == ["r000", "r001",
-                                                        "r002"]
+    assert [r[0] for r in read_all(out)[0].rows[:3]] == ["r0000", "r0001",
+                                                        "r0002"]
 
 
 def test_a_figure_caption_owns_a_PASTED_picture_too():
@@ -1374,6 +1377,49 @@ def test_reorder_rows_still_refuses_when_the_two_lists_CANNOT_be_paired(
 
     with pytest.raises(AnchorError, match="could not be paired"):
         reorder_rows(xml, t, key=_by_name(["ALB", "POL", "SRB", "UZB"]))
+
+
+@pytest.mark.parametrize("shown", [
+    [True, True, False, True, True, True],                 # one row SHORT
+    [True, True, False, True, True, False, True, False],   # one row LONG
+], ids=["short", "long"])
+def test_the_guard_counts_the_ROWS_both_ways_not_only_the_visible_ones(
+        monkeypatch, shown):
+    """The guard's other half. A view walk one row short of the
+    document, or one row over, with the VISIBLE count still right: the
+    pairing would then hand each sorted row a slot belonging to its
+    neighbour, and the multiset check below passes it, since it reads
+    the visible rows only.
+
+    Neither list is one the two walkers produce today — since `_own_rows`
+    reads rows at any depth (2026-09-29) `shown` is never the shorter,
+    and the longer is caught by the visible half. So `>` and `<` on the
+    row half were each equivalent, and `<` was claimed as such. This
+    guard exists for the day the walkers disagree, which is the day a
+    refactor puts back the direct-children walk that caused the S4; held
+    both ways here, instead of resting on an argument about walkers that
+    has already changed under it once (2026-12-18)."""
+    xml = _six_countries()
+    t = read_all(xml)[0]
+    assert sum(shown) == len(t.rows), "the visible half must agree"
+    monkeypatch.setattr(_table_core, "rows_in_view",
+                        lambda body, view: list(shown))
+
+    with pytest.raises(AnchorError, match="could not be paired"):
+        reorder_rows(xml, t, key=_by_name(["ALB", "POL", "SRB", "UZB"]))
+
+
+def test_a_HouseReport_is_a_dataclass_that_compares_by_VALUE():
+    """`house` returns one per table, and a caller holding two — one per
+    table of a paper — compares them by what they say. Without
+    `@dataclass` the class still built and printed, because every field
+    has a class-level default, and two reports of identical work compared
+    unequal; nothing in the suite constructed one with arguments, so the
+    decorator could go unnoticed (mutation sweep, 2026-12-18)."""
+    from docxkit.tables import HouseReport
+
+    assert HouseReport(runs=3, rows=2) == HouseReport(runs=3, rows=2)
+    assert HouseReport() != HouseReport(width=True)
 
 
 def test_clone_row_copies_the_row_BELOW_itself_with_its_formatting():

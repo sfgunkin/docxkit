@@ -13,8 +13,11 @@ something sets one.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import NS
+from lxml import etree
 
 from docxkit import tables
 from docxkit._table_layout import (
@@ -32,6 +35,7 @@ from docxkit._table_layout import (
     _keep_with_table,
     _own_tblpr,
     _round_to,
+    _set_borders,
     _set_jc,
     _set_span,
     _set_tbl_pr,
@@ -43,6 +47,8 @@ from docxkit._table_layout import (
 from docxkit.errors import AnchorError
 
 FIXED = '<w:tblLayout w:type="fixed"/>'
+W_URI = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W = "{" + W_URI + "}"
 
 
 def doc(body: str) -> str:
@@ -363,6 +369,16 @@ def test_a_number_ON_the_midpoint_says_so(text, places, value, midpoint):
     assert _to_places(text, places) == (value, midpoint)
 
 
+def test_a_whole_part_of_EXACT_groups_gets_no_leading_separator():
+    """`_regroup` peels three digits off while MORE than three remain.
+    Peeling while three remain takes the last group as well and leaves
+    an empty one in front of it, which prints as a leading separator:
+    "123,456.789" to two places came back ",123,456.79". The grouped
+    case above has four digits, the length at which both readings stop
+    together."""
+    assert _to_places("123,456.789", 2) == ("123,456.79", False)
+
+
 # --- _cell_extents: the measurements, and the driver text ---------------
 
 
@@ -412,6 +428,28 @@ def test_a_hard_BREAK_closes_the_line_and_reads_as_a_space():
     assert hard == full, "the break closed the line, so the longest is one"
     assert full == pytest.approx(_widths(_text("expenditure"))[1])
     assert full < _widths(_text("Totalexpenditure"))[1]
+
+
+def test_a_ONE_word_line_is_its_own_cluster_with_a_space_at_its_EDGE():
+    """`_is_value` holds a line together only when it is SEVERAL words
+    that read as one value — "0.445 to 0.810". One word needs no holding:
+    it is its own cluster. Its edge is where that matters, because only
+    the PARAGRAPH's ends are trimmed: a line after a hard break can open
+    on a space, and one before it can close on one. Read as a value, the
+    one-word line took that space into its unbreakable width, though the
+    space is a break like any other. `len(words) > 0` and `>= 1` lived
+    through the sweep of 2026-12-18 on the reasoning that a one-word
+    line's cluster IS the line, which these two lines are not."""
+    bare = _widths(_text("0.5"))[0]
+
+    opens = _widths(_text("a"), "<w:br/>",
+                    '<w:t xml:space="preserve"> 0.5</w:t>')[0]
+    closes = _widths('<w:t xml:space="preserve">0.5 </w:t>', "<w:br/>",
+                     _text("a"))[0]
+
+    assert _widths(_text("a"))[0] < bare, "the other line is narrower"
+    assert opens == pytest.approx(bare)
+    assert closes == pytest.approx(bare)
 
 
 def test_a_SLASH_licenses_a_break_and_the_hard_width_is_the_longer_HALF():
@@ -469,6 +507,42 @@ def test_a_self_closing_tblpr_is_expanded_not_duplicated():
     out = _set_tbl_pr(body, _TBLLAYOUT_RE, FIXED, _AFTER_TBLLAYOUT)
     assert out.count("<w:tblPr") == 1
     assert f"<w:tblPr>{FIXED}</w:tblPr>" in out
+
+
+def test_a_table_serialized_ON_ITS_OWN_takes_its_properties_after_the_tag():
+    """A table with neither grid nor rows takes its `w:tblPr` straight
+    after its open tag, at `body.index(">") + 1`. Read as `^ 1` or `| 1`
+    that is the same offset whenever the `>` sits at an even one —
+    always, for the bare `<w:tbl>` Word writes — and one short of it at
+    an odd one. A table serialized on its own (lxml's `tostring` of the
+    one element) declares its namespace ON the open tag, which puts the
+    `>` at offset 77: the properties then landed inside the attribute's
+    quotes or inside the tag, and the fragment no longer parsed."""
+    body = f'<w:tbl xmlns:w="{W_URI}"></w:tbl>'
+    assert body.index(">") % 2 == 1, "the fixture needs an odd offset"
+
+    out = _set_tbl_pr(body, _TBLLAYOUT_RE, FIXED, _AFTER_TBLLAYOUT)
+
+    assert out == (f'<w:tbl xmlns:w="{W_URI}"><w:tblPr>{FIXED}</w:tblPr>'
+                   "</w:tbl>")
+    assert [child.tag for child in etree.fromstring(out)] == [W + "tblPr"]
+
+
+def test_a_GRIDLESS_table_takes_its_properties_after_the_markup_opening_it():
+    """No grid to sit in front of, so the properties go in front of the
+    first ROW — behind a bookmark that opens the table, as the grid
+    branch puts them behind range markup, because CT_Tbl lists
+    `EG_RangeMarkupElements` ahead of `w:tblPr`. Read as `first_row <
+    -1` the test is never true, every gridless table took its properties
+    straight after its open tag, and they went in front of the
+    bookmark."""
+    bookmark = '<w:bookmarkStart w:id="0" w:name="Table1"/>'
+    row = "<w:tr>" + cell("x") + "</w:tr>"
+
+    out = _set_tbl_pr(f"<w:tbl>{bookmark}{row}</w:tbl>", _TBLLAYOUT_RE,
+                      FIXED, _AFTER_TBLLAYOUT)
+
+    assert out == f"<w:tbl>{bookmark}<w:tblPr>{FIXED}</w:tblPr>{row}</w:tbl>"
 
 
 def test_fit_columns_handles_a_table_whose_properties_are_empty():
@@ -734,9 +808,11 @@ def test_a_table_with_no_GRID_to_count_is_ruled_without_alignment():
 #   elements cannot begin at the same offset. (Gone on 2026-12-16:
 #   `_xml.own_grid` searches only ahead of the first row.)
 # * `_own_tblpr`: `first_row != -1` read as `!= 1`. `find` answers -1 or
-#   an offset inside a `<w:tbl ...>` open tag, never 1 — and on -1 the
-#   mutant reads `body[:-1]`, which drops the last `>` of `</w:tbl>`,
-#   behind both the properties search and its depth count.
+#   an offset PAST the `<w:tbl ...>` open tag the body begins with, never
+#   1 — and on -1 the mutant reads `body[:-1]`, which drops the last `>`
+#   of `</w:tbl>`, behind both the properties search and its depth count.
+#   (Never filed until 2026-12-18, when it went in with its seven
+#   siblings on that line.)
 # * `_set_tbl_pr`: `p != -1` read as `is not -1`. CPython caches that
 #   int, and every value here comes from `str.find`.
 # * the two `ch == chr(10)` in `_cell_extents`, read as `is`: a
@@ -747,9 +823,9 @@ def test_a_table_with_no_GRID_to_count_is_ruled_without_alignment():
 #   cannot begin an element. (Gone on 2026-12-16: the cell's properties
 #   are read by `_xml.own_properties`.)
 # * `_set_tc_w`: `at = opening.end() if opening else 0` read as `else 1`.
-#   The one caller walks `<w:tc ...>` matches, so a fragment with no
-#   open tag cannot reach it; the docstring already says a second caller
-#   needs the guard.
+#   Both callers (`_apply_widths`, and `regrid` since) hand in a cell
+#   from `cells_of`, whose spans start at a `<w:tc ...>` open tag, so a
+#   fragment with no open tag cannot reach it.
 # * `_column_needs`: `sizes.most_common(1)[0]` read as `most_common(2)`.
 #   Same first element either way.
 # * `_column_needs`: the unfilled column`s `need_f` of 0 read as -1. The
@@ -769,9 +845,12 @@ def test_a_table_with_no_GRID_to_count_is_ruled_without_alignment():
 #   the last index it is iterating over.
 # * three on `i > header` read as `!=` or `is not`: the loop starts AT
 #   `header`.
-# * `drop_blank_rows`: `len(blank) == len(trs)` read as `is`. The
-#   standing small-int argument — a table would need more than 256 rows,
-#   all of them blank, for the two to part company.
+# * `drop_blank_rows`: `len(blank) == len(trs)` read as `is`. NOT an
+#   equivalence, and it was never filed: "a table would need more than
+#   256 rows, all of them blank" says the case is rare, not that it
+#   cannot happen, and since Python 3.15 the cache runs to 1,024. A
+#   table of `conftest.PAST_THE_INT_CACHE` blank rows parts the two; it
+#   is in the 2026-12-18 survivor list with the rest of that function.
 # * `drop_blank_rows`: `range(b + 1, len(trs))` read as `range(b * 1,
 #   ...)`. `b` came out of `blank`, and `gone` is the set of `blank`, so
 #   the extra candidate is dropped by the comprehension`s own guard.
@@ -821,6 +900,22 @@ def test_a_cell_width_present_twice_comes_out_in_full_too():
 
     assert '<w:tcW w:w="300" w:type="dxa"/>' in kept, "the past stands"
     assert kept.count("<w:tcW") == 2
+
+
+def test_the_width_that_STAYS_keeps_what_follows_the_one_removed():
+    """Two `w:tcW` and a property after them: the second copy goes, and
+    the first is replaced on its OWN offsets. Taken from the last copy's
+    end instead, the splice read the tail from an offset only the
+    deleted copy made sense of — past the end of what was left — and the
+    `w:vAlign` went with it. The fixture above ends at the second width,
+    the one shape where both readings agree."""
+    out = _set_tc_w('<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/>'
+                    '<w:tcW w:w="500" w:type="dxa"/>'
+                    '<w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>',
+                    '<w:tcW w:w="700" w:type="dxa"/>')
+
+    assert out == ('<w:tc><w:tcPr><w:tcW w:w="700" w:type="dxa"/>'
+                   '<w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>')
 
 
 # ------------------------------------- where a cell's SPAN is written --
@@ -903,3 +998,149 @@ def test_a_SECOND_span_in_one_cell_is_removed_not_left_standing():
 
     assert out == ('<w:tc><w:tcPr><w:gridSpan w:val="3"/>'
                    '<w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>')
+
+
+def test_a_span_of_ONE_in_properties_that_state_none_leaves_the_cell_alone():
+    """Nothing to write and nothing to take out: the cell comes back as
+    it was, so `regrid` records no edit for it. A width and no span is
+    the ordinary body cell of a table Word wrote, and no fixture before
+    this one handed `_set_span` that shape with a span of one."""
+    tc = '<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p/></w:tc>'
+
+    assert _set_span(tc, 1) == tc
+
+
+# ------------------------------------------- where a RULE is written --
+#
+# From the 2026-12-18 sweep: the border writers' survivors, each a shape
+# the fixtures never built — a bare cell, a row half-ruled already, a
+# `nil` that did not come from this module's own literal, and a snapshot
+# that is not where the schema puts it. Every structural claim below is
+# read from the PARSED output: the text and the counts come back the
+# same under most of these mutants.
+
+
+def _row_of(*cells: str) -> str:
+    return "<w:tr>" + "".join(cells) + "</w:tr>"
+
+
+def _two_columns(*rows: str) -> str:
+    return doc('<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/>'
+               '<w:gridCol w:w="1000"/></w:tblGrid>'
+               + "".join(rows) + "</w:tbl>")
+
+
+def _bare(text: str) -> str:
+    return f"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"
+
+
+def test_a_rule_given_to_a_BARE_cell_opens_its_properties_INSIDE_it():
+    """A cell with no `w:tcPr` gets one, after its `<w:tc>` tag: CT_Tc
+    puts the properties first. With the test on the tag's match
+    inverted, a cell whose tag matched sent them to offset 0, in front
+    of the tag — a `w:tcPr` loose in the row beside the cell it was
+    meant for. The border count and the text read back the same either
+    way."""
+    xml = _two_columns(_row_of(_bare(""), _bare("Mean")),
+                       _row_of(_bare("Age"), _bare("41.2")))
+
+    out, n = tables.bottom_border(xml, tables.read_all(xml)[0])
+
+    assert n == 2
+    last = etree.fromstring(out).findall(f".//{W}tr")[-1]
+    assert [child.tag for child in last] == [W + "tc", W + "tc"]
+    for tc in last:
+        assert tc[0].tag == W + "tcPr"
+        assert tc[0][0].tag == W + "tcBorders"
+
+
+def test_a_cell_ALREADY_ruled_does_not_stop_the_rest_of_the_row():
+    """`continue` past a cell that carries the rule already — ruled by
+    hand in the stub column, or by a pass that stopped part way. Read as
+    `break`, the walk ended there: every cell after it kept no rule, the
+    line under the table stopped one column in, and the count said there
+    had been nothing to do."""
+    ruled = ('<w:tc><w:tcPr><w:tcBorders><w:bottom w:val="double" '
+             'w:sz="4" w:space="0" w:color="auto"/></w:tcBorders>'
+             "</w:tcPr><w:p><w:r><w:t>N</w:t></w:r></w:p></w:tc>")
+    xml = _two_columns(_row_of(cell(""), cell("Mean")),
+                       _row_of(ruled, cell("120")))
+
+    out, n = tables.bottom_border(xml, tables.read_all(xml)[0])
+
+    assert n == 1, "the second cell was the one left to rule"
+    last = etree.fromstring(out).findall(f".//{W}tr")[-1]
+    assert [b.get(f"{W}val") for b in last.iter(W + "bottom")] == \
+        ["double", "double"]
+
+
+def test_alignment_keeps_everything_AHEAD_of_the_first_paragraph():
+    """`_align_cell` copies the cell piece by piece: what precedes the
+    first paragraph — the `<w:tc>` tag and its properties, with the
+    borders booktabs has just written there — and then each paragraph,
+    realigned. Started at 1 the copy dropped the tag's `<`; started at
+    -1 it read from the cell's LAST character and dropped all of it. The
+    `w:jc` values are right either way, and they are what the alignment
+    tests read; the parsed cell is not."""
+    xml = _two_columns(_row_of(cell(""), cell("Mean")),
+                       _row_of(cell("Age"), cell("41.2")))
+
+    out, _plan = tables.booktabs(xml, tables.read_all(xml)[0],
+                                 align="center")
+
+    tcs = etree.fromstring(out).findall(f".//{W}tc")
+    assert len(tcs) == 4
+    for tc in tcs:
+        assert [child.tag for child in tc] == [W + "tcPr", W + "p"]
+        assert tc.find(f"{W}tcPr/{W}tcW") is not None
+        assert tc.find(f"{W}tcPr/{W}tcBorders") is not None
+        jc = tc.find(f"{W}p/{W}pPr/{W}jc")
+        assert jc is not None and jc.get(f"{W}val") == "center"
+
+
+def test_a_NIL_bottom_asked_for_at_run_time_is_written_bare():
+    """`_edges` writes a nil edge as Word writes it back, `w:val="nil"`
+    and nothing more. An identity test against the literal holds for the
+    module's own "nil" — interned, one object everywhere — and fails for
+    the same word arriving from outside: a `bottom=` read from a paper's
+    configuration or a command line is a fresh string. The last row then
+    carried a size, a space and a colour on an edge that is not drawn,
+    which is the difference every Word-saved copy shows cell by cell."""
+    bottom = "".join(["n", "il"])        # equal to "nil", not the literal
+    xml = _two_columns(_row_of(cell(""), cell("Mean")),
+                       _row_of(cell("Age"), cell("41.2")),
+                       _row_of(cell("Income"), cell("3.7")))
+
+    out, _plan = tables.booktabs(xml, tables.read_all(xml)[0],
+                                 bottom=bottom)
+
+    last = re.findall(r"<w:tr>.*?</w:tr>", out, re.DOTALL)[-1]
+    assert re.findall(r"<w:bottom\b[^>]*/>", last) == \
+        ['<w:bottom w:val="nil"/>'] * 2
+
+
+def test_a_snapshot_AHEAD_of_the_live_borders_is_masked_to_its_own_length():
+    """`_set_borders` hides a `w:tcPrChange`'s snapshot behind a mask
+    before it searches, and indexes the real properties with what the
+    search finds — so the mask has to be exactly as long as what it
+    hides. The schema puts the change element last, where no offset
+    after it is ever needed; `live_properties` says the masking holds
+    even where a document puts it elsewhere, and this is that document,
+    the live borders AFTER the snapshot. Masked to the length of the
+    change's open tag, or of its close tag, every offset past the
+    snapshot moved and the new borders were spliced into the snapshot."""
+    change = ('<w:tcPrChange w:id="7" w:author="A" '
+              'w:date="2026-01-01T00:00:00Z"><w:tcPr><w:tcBorders>'
+              '<w:bottom w:val="single" w:sz="4" w:space="0" '
+              'w:color="auto"/></w:tcBorders></w:tcPr></w:tcPrChange>')
+    live = ('<w:tcBorders><w:top w:val="single" w:sz="4" w:space="0" '
+            'w:color="auto"/></w:tcBorders>')
+    new = ('<w:tcBorders><w:bottom w:val="double" w:sz="4" w:space="0" '
+           'w:color="auto"/></w:tcBorders>')
+    width = '<w:tcW w:w="900" w:type="dxa"/>'
+
+    out = _set_borders(f"<w:tc><w:tcPr>{width}{change}{live}</w:tcPr>"
+                       "<w:p/></w:tc>", new)
+
+    assert out == (f"<w:tc><w:tcPr>{width}{change}{new}</w:tcPr>"
+                   "<w:p/></w:tc>")

@@ -8,7 +8,10 @@ rows' height.
 """
 from __future__ import annotations
 
+import ast
+import math
 import re
+from pathlib import Path
 
 import pytest
 from conftest import NS
@@ -459,35 +462,102 @@ def test_the_width_GROUPS_are_the_ones_that_were_measured():
     assert (len(_ARIAL), sum(_ARIAL.values())) == (103, 53586)
 
 
-def test_every_printable_ASCII_has_a_width_in_both_faces():
+def test_every_printable_ASCII_has_a_width_in_every_face():
     """The omission failure, which the module's own comment calls the
     worse of the two: "!" and "P" were in no Arial group at all and
     predicted 600 against 278 and 667. Nothing about a table's shape
     says which characters it forgot — it still has twenty groups and
-    reads as complete."""
+    reads as complete. The bold faces too, since 2026-12-18: they came
+    in on 12-11 with no offline check at all."""
     import string
 
     from docxkit._table_layout import (
         _ARIAL,
+        _ARIAL_BOLD,
         _ARIAL_NARROW,
+        _ARIAL_NARROW_BOLD,
         _TIMES,
+        _TIMES_BOLD,
     )
 
     printable = set(string.printable) - set("\t\n\r\x0b\x0c")
     for name, table in (("Times", _TIMES), ("Arial", _ARIAL),
-                        ("Arial Narrow", _ARIAL_NARROW)):
+                        ("Arial Narrow", _ARIAL_NARROW),
+                        ("Times Bold", _TIMES_BOLD),
+                        ("Arial Bold", _ARIAL_BOLD),
+                        ("Arial Narrow Bold", _ARIAL_NARROW_BOLD)):
         assert not sorted(printable - set(table)), \
             f"{name} has no width for {sorted(printable - set(table))}"
+
+
+def _width_literals() -> dict[str, ast.Dict]:
+    """Each `_widths({...})` table as WRITTEN: the dict literal itself.
+
+    The built table cannot answer either question below. It is a dict
+    from character to width, so its keys are unique whatever the source
+    said — which is why this test, until 2026-12-18, compared
+    `len(list(d))` with `len(set(d))` and could not fail.
+    """
+    from docxkit import _table_layout
+
+    tree = ast.parse(Path(_table_layout.__file__).read_text(encoding="utf-8"))
+    return {node.targets[0].id: node.value.args[0]
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and getattr(node.value.func, "id", "") == "_widths"
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value.args[0], ast.Dict)}
 
 
 def test_a_character_belongs_to_ONE_width_group():
     """The groups are keyed by WIDTH, so a character written into two of
     them takes the later one silently and the table still looks
-    complete. Only counting says otherwise."""
-    from docxkit import _table_layout as tl
+    complete. Only counting the characters AS WRITTEN says otherwise."""
+    from docxkit import _table_layout
 
-    for groups in (tl._TIMES, tl._ARIAL):
-        assert len(list(groups)) == len(set(groups))
+    tables = _width_literals()
+    assert set(tables) == {"_TIMES", "_ARIAL", "_TIMES_BOLD", "_ARIAL_BOLD"}
+    for name, groups in tables.items():
+        written = "".join(v.value for v in groups.values
+                          if isinstance(v, ast.Constant)
+                          and isinstance(v.value, str))
+        assert len(written) == len(getattr(_table_layout, name)), name
+
+
+def test_no_two_groups_share_a_WIDTH():
+    """The other way to lose a group without a trace: two keys equal. A
+    dict literal keeps the LATER one, so every character of the earlier
+    group falls to the 600 fallback — 555 written as 556 in Times Bold
+    dropped `"` that way, 8 % too wide, and the table still read as
+    twenty groups to anyone who did not count (mutation sweep,
+    2026-12-18)."""
+    for name, groups in _width_literals().items():
+        keys = [k.value for k in groups.keys if isinstance(k, ast.Constant)]
+        assert len(keys) == len(set(keys)), name
+
+
+#: The BOLD tables' groups and totals, for the same reason as the regular
+#: ones above: `pytest -m word` is their measurement and a plain `pytest`
+#: deselects it. They arrived on 2026-12-11 with no second line of
+#: defence, and a whole-module sweep a week later found 65 width edits in
+#: them that no offline test noticed.
+TIMES_BOLD_GROUPS = [220, 250, 278, 333, 389, 394, 444, 500, 520, 555, 556,
+                     570, 581, 611, 667, 722, 778, 833, 930, 944, 1000]
+ARIAL_BOLD_GROUPS = [238, 278, 280, 333, 389, 474, 500, 556, 584, 611, 667,
+                     722, 778, 833, 889, 944, 975, 1000]
+
+
+def test_the_BOLD_width_GROUPS_are_the_ones_that_were_measured():
+    """Every distinct width in each bold table, and the total across its
+    102 characters. Arial Narrow Bold is Arial Bold at 0.820, so it is
+    held through this one."""
+    from docxkit._table_layout import _ARIAL_BOLD, _TIMES_BOLD
+
+    assert sorted(set(_TIMES_BOLD.values())) == TIMES_BOLD_GROUPS
+    assert sorted(set(_ARIAL_BOLD.values())) == ARIAL_BOLD_GROUPS
+    assert (len(_TIMES_BOLD), sum(_TIMES_BOLD.values())) == (102, 54581)
+    assert (len(_ARIAL_BOLD), sum(_ARIAL_BOLD.values())) == (102, 56063)
 
 
 def test_an_ALIASED_face_borrows_a_table_and_one_number():
@@ -510,6 +580,34 @@ def test_an_ALIASED_face_borrows_a_table_and_one_number():
         "segoe ui": (_ARIAL, 0.98), "tahoma": (_ARIAL, 0.993),
         "verdana": (_ARIAL, 1.145),
     }
+
+
+def test_a_BOLD_run_reads_its_face_s_bold_table_or_one_more_number():
+    """The bold half of the same map. A face with real metrics reads its
+    own bold table — Helvetica is Arial's, so Arial Bold's — and an
+    aliased one multiplies its regular prediction by Word's bold/regular
+    ratio for that face. `pytest -m word` holds those ratios to Word in
+    aggregate; nothing offline held them at all, so a scale of 0.073 or
+    2.073 for Cambria passed every everyday test (2026-12-18)."""
+    from docxkit._table_layout import (
+        _ARIAL_BOLD,
+        _ARIAL_NARROW_BOLD,
+        _BOLD_DEFAULT,
+        _BOLD_FACES,
+        _BOLD_SCALE,
+        _TIMES_BOLD,
+    )
+
+    assert _BOLD_FACES == {
+        "times new roman": (_TIMES_BOLD, 1.0), "arial": (_ARIAL_BOLD, 1.0),
+        "helvetica": (_ARIAL_BOLD, 1.0),
+        "arial narrow": (_ARIAL_NARROW_BOLD, 1.0),
+    }
+    assert _BOLD_SCALE == {
+        "calibri": 1.017, "cambria": 1.073, "garamond": 1.064,
+        "georgia": 1.155, "tahoma": 1.148, "verdana": 1.116,
+    }
+    assert _BOLD_DEFAULT == 1.05
 
 
 def test_page_break_before_creates_ppr_when_missing():
@@ -757,3 +855,125 @@ def test_a_stub_that_cannot_have_its_line_takes_what_the_values_LEAVE():
     assert grid_of(out)[1:] == need_h[1:]
     assert grid_of(out)[0] == total - sum(need_h[1:])
     assert rep.cramped
+
+
+# --- the 2026-12-18 whole-module sweep: when the header lines give way --
+#
+# `fit_columns` re-measures with ``header_full=False`` only when the whole
+# lines do not fit in what the SPACERS leave. The tests above sit well
+# inside each regime and have no spacer, so the comparison's edge and its
+# subtraction were both free to move.
+
+
+def test_by_DEFAULT_a_header_row_is_held_to_its_WHOLE_line():
+    """``header_full=True`` measures "p, wild bootstrap" as the line it
+    is, which is what a header gets whenever the lines fit.
+
+    Pinned against `_cell_extents` rather than against `_column_needs`
+    itself: the tests above compare the function with itself, so a
+    reading that swapped its two modes over agreed with itself and
+    passed them all."""
+    from docxkit._table_layout import _cell_extents
+
+    line = _cell_extents(f"<w:tc><w:p>{frun(_HEADED[0][2])}</w:p></w:tc>",
+                         (FONT, 20))[1]
+
+    assert _needs(_HEADED)[1][2] == math.ceil(line * 1.05) + 216
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_a_RELAXED_header_row_costs_only_its_longest_WORDS(count):
+    """``header_full=False`` holds a header row's cells to their hard
+    need: the same table with each heading cut to its longest word
+    needs exactly what it does.
+
+    From two rows on. `len(rows) < 2` is the one exception — a one-row
+    table is all header and has none to give up. Read as `< 3`, a
+    two-row table kept its header line however tight it was; read as
+    `!= 2`, ONLY a two-row table relaxed and no longer one ever did."""
+    rows = _HEADED[:count]
+    cut = [["Term", "Estimate", "bootstrap", "cluster-robust"], *rows[1:]]
+
+    assert _needs(rows, header_full=False)[1] == _needs(cut)[1]
+    assert _needs(rows)[1] != _needs(cut)[1], "the fixture has to relax"
+
+
+def test_whole_lines_that_fit_EXACTLY_are_all_kept():
+    """`sum(need_f) > total - spacers`: the header lines give way only
+    when they do NOT fit. At exactly their sum they do, and every column
+    is written at exactly its whole line; relaxed at the edge, the
+    header column is handed a proportional share of a smaller total and
+    wraps for no reason."""
+    _, need_f = _needs(_HEADED)
+    xml = _table_of(_HEADED)
+
+    out, rep = fit_columns(xml, read_all(xml)[0], total=sum(need_f))
+
+    assert grid_of(out) == need_f
+    assert not rep.cramped
+
+
+def _with_spacer(rows: list[list[str]], spacer: int) -> str:
+    """`rows` with an empty gutter column of `spacer` dxa after the
+    label: a column no cell writes into, which keeps its width."""
+    grid = [1000, spacer] + [1000] * (len(rows[0]) - 1)
+    return doc(tbl(grid, *(
+        "<w:tr>" + cell(frun(r[0])) + cell(frun(""), w=spacer)
+        + "".join(cell(frun(t)) for t in r[1:]) + "</w:tr>" for r in rows)))
+
+
+def test_a_SPACER_s_width_is_not_room_the_header_lines_can_use():
+    """`total - spacers`. A gutter keeps its width whatever the fit
+    does, so the whole lines compete for what is left after it. Counted
+    against the full total instead, the header lines look as though they
+    fit, nothing gives way, and the shortfall is shaved off the label
+    column — which then wraps on every row.
+
+    The total sits between the two readings: short of the lines by a
+    little, with room for them once the headings drop to their longest
+    words. It is chosen with the spacer's bit CLEAR in it, because
+    `total ^ spacers` IS `total - spacers` whenever that bit is set."""
+    spacer = 256
+    full = _needs(_HEADED)[1]
+    relaxed = _needs(_HEADED, header_full=False)[1]
+    short = next(d for d in range(2, sum(full) - sum(relaxed))
+                 if not (sum(full) + spacer - d) & spacer)
+    xml = _with_spacer(_HEADED, spacer)
+
+    out, rep = fit_columns(xml, read_all(xml)[0],
+                           total=sum(full) + spacer - short)
+
+    widths = grid_of(out)
+    assert widths[1] == spacer, "the gutter keeps its width"
+    assert widths[0] >= full[0], "the label wraps"
+    assert not rep.cramped
+
+
+def test_a_header_KEEPS_its_line_beside_a_spacer_when_there_is_room():
+    """The same table with room for every whole line after the gutter:
+    nothing gives way. The spacer is the reason this is a test of its
+    own — without one, every reading of `total - spacers` is `total`."""
+    spacer = 256
+    full = _needs(_HEADED)[1]
+    xml = _with_spacer(_HEADED, spacer)
+
+    out, _ = fit_columns(xml, read_all(xml)[0],
+                         total=sum(full) + spacer + 300)
+
+    widths = grid_of(out)
+    assert widths[1] == spacer
+    assert all(w >= n for w, n in zip([widths[0], *widths[2:]], full,
+                                      strict=True))
+
+
+def test_a_total_of_ONE_dxa_is_positive_and_is_divided():
+    """`total <= 0` is the refusal, and its message is the reason: a
+    table width must be positive. One dxa is positive — absurd, and
+    reported as cramped, but a width the arithmetic can divide, which
+    the refusal's own message would deny."""
+    xml = regression_doc()
+
+    out, rep = fit_columns(xml, read_all(xml)[0], total=1)
+
+    assert rep.total == 1 and rep.cramped
+    assert sum(grid_of(out)) == 1

@@ -251,6 +251,28 @@ def test_a_row_wider_than_the_grid_is_truncated_not_mismapped():
     etree.fromstring(out.encode("utf-8"))
 
 
+def test_a_row_whose_SPANS_overrun_the_grid_is_truncated_too():
+    """`c >= n`, not `c == n`. A row of merged cells does not step
+    through the grid one column at a time: two cells spanning two each
+    over a three-column grid put the next cell at column 4, which is
+    PAST the edge without ever landing on it. Tested for equality, that
+    stray cell is walked onto a column that does not exist and the fit
+    dies on an IndexError instead of ignoring it."""
+    d = doc(tbl([2000, 800, 800],
+                "<w:tr>" + cell(frun("Label here"), w=2000)
+                + cell(frun("Group"), w=1600, span=2) + "</w:tr>",
+                "<w:tr>" + cell(frun("Wide merged"), w=2800, span=2)
+                + cell(frun("-0.250***"), w=1600, span=2)
+                + cell(frun("stray"), w=800) + "</w:tr>"))
+
+    out, rep = fit_columns(d, read_all(d)[0])
+
+    assert len(rep.columns) == 3
+    assert sum(grid_of(out)) == 3600
+    assert "stray" not in [c.driver for c in rep.columns]
+    etree.fromstring(out.encode("utf-8"))
+
+
 def test_padded_cell_text_does_not_inflate_its_column():
     plain, _ = fit_columns(two_col(), read_all(two_col())[0])
     padded_doc = two_col(coef="   -0.250***   ")
@@ -345,6 +367,47 @@ def test_a_value_with_a_trailing_note_is_not_treated_as_stars():
                 + cell(frun("0.047 (see note)"), w=900) + "</w:tr>"))
     _, n = superscript_stars(d, read_all(d)[0])
     assert n == 0
+
+
+def test_the_raised_stars_sit_BEFORE_the_run_s_language():
+    """CT_RPr is a sequence, and `w:vertAlign` comes before `w:lang` in
+    it. Word writes a `w:lang` on any run typed with a proofing language
+    set, so the star run cloned from such a number carries one; the tag
+    goes in front of it, never at the end of the properties, or the run
+    is out of schema order and Word repairs the document."""
+    lang = (f'<w:rPr><w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}"/>'
+            '<w:sz w:val="20"/><w:lang w:val="en-US"/></w:rPr>')
+    d = doc(tbl([2000, 900],
+                "<w:tr>" + cell(frun("Label here"), w=2000)
+                + cell(frun("-0.250***", rpr=lang), w=900) + "</w:tr>"))
+
+    out, n = superscript_stars(d, read_all(d)[0])
+
+    assert n == 1
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    raised = etree.fromstring(out.encode("utf-8")).findall(
+        f".//{{{w}}}vertAlign/..")
+    assert [etree.QName(e).localname for e in raised[0]] == [
+        "rFonts", "sz", "vertAlign", "lang"]
+
+
+def test_an_EMPTY_text_run_after_the_number_does_not_hide_its_stars():
+    """`if t and t.group(2)`: the stars live in the last run with TEXT,
+    not the last run with a `w:t`. An empty `<w:t></w:t>` is ordinary in
+    a cell Word has edited — a run left behind by a deletion — and taken
+    as the star run it holds no stars to split, so the cell's stars
+    stayed inline."""
+    starred = frun("-0.250***") + "<w:r><w:t></w:t></w:r>"
+    d = doc(tbl([2000, 900],
+                "<w:tr>" + cell(frun("Label here"), w=2000)
+                + cell(starred, w=900) + "</w:tr>"))
+
+    out, n = superscript_stars(d, read_all(d)[0])
+
+    assert n == 1
+    assert read_all(out)[0].rows[0][1] == "-0.250***"
+    assert re.search(r'<w:vertAlign w:val="superscript"/>(?:(?!</w:r>).)*'
+                     r"<w:t>\*\*\*</w:t>", out)
 
 
 # ------------------------------------------------------ border variants ----

@@ -197,6 +197,47 @@ def test_a_silly_precision_is_refused():
         set_decimals(xml, only(xml), 11)
 
 
+def test_a_NEGATIVE_precision_is_refused_too():
+    """`0 <= places`. Minus one is not "no decimals" but rounding to
+    TENS — -19.00 would come back as -20 and 1.660 as 0 — and the
+    message says the range starts at 0, so the guard has to."""
+    xml = doc(ESTTAB)
+    with pytest.raises(AnchorError, match="between 0 and 10"):
+        set_decimals(xml, only(xml), -1)
+
+
+def test_TEN_places_the_stated_maximum_is_accepted():
+    """`places <= 10`, the other edge: "between 0 and 10" includes 10,
+    and a refusal of the very number the message offers is a refusal
+    the caller cannot act on."""
+    xml = doc(tbl(1, row(cell(run("0.5")))))
+
+    out, rep = set_decimals(xml, only(xml), 10)
+
+    assert texts(out) == ["0.5000000000"]
+    assert rep.changed == 1
+
+
+def test_a_number_below_an_EMPTY_paragraph_is_still_rewritten():
+    """The rewrite looks for the paragraph that HOLDS the number and
+    skips the rest — `continue`, not `break`. An empty paragraph above
+    the value is what a cell keeps after a line is deleted from it, and
+    the cell reads as one number either way; stopping at the first
+    paragraph left it at its old precision while the report called it
+    unchanged."""
+    empty = ('<w:p w14:paraId="AB"><w:pPr><w:jc w:val="center"/></w:pPr>'
+             "</w:p>")
+    xml = doc(tbl(2, row(
+        cell(run("Age")),
+        cell(run("0.0277")).replace('<w:p w14:paraId="AA">',
+                                    empty + '<w:p w14:paraId="AA">'))))
+
+    out, rep = set_decimals(xml, only(xml), 3)
+
+    assert texts(out) == ["Age", "0.028"]
+    assert rep.changed == 1
+
+
 def test_a_table_with_tracked_changes_is_refused():
     marked = ESTTAB.replace(
         "<w:tr>", '<w:tr><w:trPr><w:ins w:id="9" w:author="A"/></w:trPr>', 1)

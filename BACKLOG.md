@@ -48,6 +48,221 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
+### S3 — `verify_equivalents` hands a claim's `nth` to `kill_check`, which counts it differently
+<!-- status: open -->
+
+A claim's `nth` counts the lines that STRIP to its anchor
+(`verify_equivalents.anchored`); `kill_check._places` counts the line as
+written, indentation and all, and `cases_for` passed the one straight
+through as the other. Twins at different depths break it.
+`_table_layout`'s three `break`s sit at sixteen (`_cell_walk`), twelve
+(`set_decimals`) and sixteen (`_row_structure`) spaces: three to a
+claim, two and one to `kill_check`. Measured 2026-12-18:
+
+- `nth = 3` reached `kill_check` as "occurrence 3 of 2" and was SKIPPED,
+  so the claim could not be verified at all;
+- `nth = 2` as "occurrence 2 of 1", skipped the same way;
+- where the counts happen to fit — depths A, B, A with `nth = 2` — it
+  would have mutated the THIRD line and reported the second's argument
+  verified: a check of a line nobody argued for.
+
+No committed claim was affected: all four `nth` claims on master name
+the same occurrence either way (round scratch `nth_audit.py`). This
+round's would have been the first. Found by the `_table_layout`
+mutation sweep's triage (helper G).
+
+**Fix:** `cases_for` converts: the occurrence is the count of lines
+written EXACTLY as the anchored one, up to it (`_occurrence`). Test:
+`test_a_claim_s_nth_names_the_SAME_line_to_kill_check`, which kills the
+old handoff (`kill_check`, 2026-12-18).
+### S2 — `bottom_border` reads the WHOLE last-row cell for its rule, not the cell's own `w:tcPr`
+<!-- status: open -->
+
+Both its `already` test and `existing = _EDGE_RE.search(cell)` search
+`tc.group(0)` — everything in the cell — where `_set_borders` beside them
+reads `own_properties(cell, "tcPr")`. Any `w:bottom` inside the cell
+answers for the cell's own edge. Measured 2026-12-18 on master
+(e11539b), a two-column table, last row `c` and a cell `d`:
+
+- **a nested table** in the last-row cell whose own cell already carries
+  `<w:bottom w:val="double" w:sz="4" w:space="0" w:color="auto"/>`:
+  `cells changed = 1`, the holder skipped as "already ruled" and left
+  with no `w:tcPr` at all. The line under the table stops short of that
+  column.
+- the nested cell states `w:top` and `w:left` (red, sz 12) and the
+  holder states nothing: the holder's new `w:tcBorders` is the INNER
+  cell's red top and left plus the rule — two edges copied onto the
+  outer cell that nobody asked for.
+- **a paragraph border**: cell `d`'s paragraph carries the same element
+  in `w:pPr/w:pBdr` (a paragraph's bottom border is spelled
+  `<w:bottom .../>` too). `cells changed = 1`, `d` gets no
+  `w:tcBorders`: a rule under one paragraph, inset by the cell's
+  padding, stands in for the table's closing rule.
+
+No gate sees any of them; the count says "1" and reads as a table with
+one cell already done.
+
+**Fix:** read `already` and `existing` from `live_properties` of
+`own_properties(cell, "tcPr")`'s inner, as `_set_borders` does, with a
+test for each of the three shapes. `booktabs` is not affected: it writes
+a full `_edges` spec through `_set_borders`.
+
+**Workaround in use:** none needed; no paper has a nested table or a
+paragraph-bordered cell in a table's last row. Repro: round scratch
+`agents\g\defect_bottom_border.py <src>` and `pbdr_probe.py`. Found by
+the `_table_layout` mutation sweep's triage (helper G).
+### S2 — `fit_columns` takes a NEGATIVE `margin` and writes a negative grid width
+<!-- status: open -->
+
+`margin` is never checked. It becomes `side = 2 * margin`, added to every
+column's need, so a negative margin makes the needs negative. Measured
+2026-12-18 on master (e11539b): a two-column table, Arial Narrow 10 pt,
+label "A long label for the row here" in a 2000 grid column and "1" in
+800, `fit_columns(xml, table, margin=m)`:
+
+- `margin=-300`: grid `[4144, -1344]`, `cramped=False` — a
+  `<w:gridCol w:w="-1344"/>` and a `w:tcW` of -1344. ST_TwipsMeasure is
+  unsigned: invalid OOXML that Word repairs rather than lays out, which
+  is the reason `_divide`'s spacer refusal exists. Nothing reports it.
+- `margin=-1000` and `-5000`: `AnchorError: fit_columns: nothing to
+  apportion` — `_round_to`'s words, not the argument the caller got
+  wrong.
+
+Found by the `_table_layout` mutation sweep: the survivor at
+`_round_to`'s `if s <= 0:` (read as `s == 0`) is reachable ONLY this
+way, since a negative weight sum needs negative needs. With `margin`
+validated every weight is `>= 0` and that mutant is equivalent by the
+code; it is left alive and unclaimed until then.
+
+**Fix:** refuse `margin < 0` at entry, naming `margin`, as `total <= 0`
+is already refused by name. Then claim the `s == 0` mutant.
+
+**Workaround in use:** none needed; no caller passes a negative margin.
+Repro: round scratch `agents\f\probe1.py`, section 1.
+
+### S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation
+<!-- status: open -->
+
+`_cell_text` reads a cell through `visible_text`, which includes `m:t`,
+so a cell whose number is an `m:oMath` matches `_DECIMAL_CELL_RE`. The
+rewrite then goes through `replace_in_para`, which edits `w:r` text
+only, and raises. Measured 2026-12-18 on master (e11539b): a table of
+two cells, `Age` and `<w:p><m:oMath><m:r><m:t>0.0277</m:t></m:r>
+</m:oMath></w:p>`, `set_decimals(xml, table, 3)`:
+
+`AnchorError: replace_in_para: '0.0277' not in paragraph — it IS in the
+paragraph a reader sees, but it spans an equation (m:oMath), which this
+pass rewrites nothing inside. Anchor on prose either side of the maths.`
+
+Nothing in the table is rewritten, and the advice is addressed to a
+caller of `replace_in_para`, who is not the one reading it. Loud, so S4
+and not S2: no wrong table goes out, but no table with one such cell
+can be given its decimals at all.
+
+**Fix:** skip such a cell and say so — leave it out of `changed`, name
+it in the report — as `superscript_stars` does for the same shape
+(`test_a_starred_number_typeset_as_MATH_does_not_stop_the_row` is the
+precedent, where `break` instead of `continue` was the defect).
+
+**Workaround in use:** none needed yet; no paper has hit it. Repro:
+round scratch `agents\f\probe2.py`, section 1.
+### S2 — `replay_survivors` replays a two-line mutant as the line above pasted into it
+<!-- status: open -->
+
+cosmic-ray's `NumberReplacer` on the FIRST number of a line inside a
+multi-line literal stores a diff that joins that line to the one above
+(the token's newline-and-indent prefix is lost). `mutation_survivors`
+shows the joined text as the line the mutant "became", and
+`replay_survivors.cases_for` builds the `kill_check` case from it: the
+anchor is the original start line, the replacement is the JOINED text.
+So the replay does not apply the mutation the sweep ran:
+
+- where the line above opens the literal (`_ARIAL_BOLD = _widths({`),
+  the replacement puts that opening inside the dict, does not compile,
+  and the case is SKIPPED;
+- everywhere else it pastes the whole line above into this one — a
+  different mutation — and reports a kill by whatever test notices the
+  DUPLICATED text.
+
+Measured 2026-12-18 on `_table_layout`'s 76 module-level survivors (the
+bold width tables): 4 skipped, 14 "killed" by
+`test_a_character_belongs_to_ONE_width_group`, which counts characters
+as written and caught the pasted copy, not the width edit. Re-run as the
+one-line edits they are (`389:` -> `390:` and so on), all 18 died to the
+tests aimed at them (`test_the_BOLD_width_GROUPS_are_the_ones_that_were_
+measured`, and the completeness test for the `555` -> `556` collision),
+so no figure of that round rests on the wrong kills. The tell was the
+killing test's NAME; the OK count said nothing.
+
+**Fix:** build the case from the stored diff's REMOVED and ADDED lines
+together — the removed lines, joined with newlines, as the anchor, the
+added as the replacement — so a mutation spanning lines replays as one;
+or refuse such a survivor by name, as an uncompilable one is refused.
+`kill_check` would need to accept a multi-line anchor (it counts
+places line-wise today).
+
+**Workaround in use:** the 18 were replayed by hand as one-line cases
+(round scratch `kc_first_keys.py`, `kc_line_heads.py`).
+### S3 — on Python 3.15 the "past 256" fixtures cannot tell `is` from `==`
+<!-- status: open -->
+
+About 35 fixtures across some 25 test files are sized to just past 256
+(257 rows, 300 cells, a 300-character run) so that two equal ints
+computed apart are two objects, and a `==` mutated to `is` fails the
+test. The boundary is CPython's small-int cache, and it moved: this
+machine's only Python, 3.15.3, keeps one object per int up to **1024**.
+
+Measured 2026-12-18:
+
+    int(str(n)) is int(str(n))   for n = 256, 257, 1024, 1025
+    -> True, True, True, False                      (3.15.3)
+
+So on this machine every fixture between 257 and 1024 is inside the
+cache: the test passes whether the code says `==` or `is`. The whole-
+module mutation sweep of `_table_core` on 2026-12-18 shows it three
+times, out of its eight real survivors:
+
+- `reorder_rows`: `len(shown) != len(trs)` and `sum(shown) !=
+  len(table.rows)`, each -> `is not`, both SURVIVED, though
+  `test_reorder_rows_pairs_the_two_ROW_COUNTS_past_256` (257 rows) was
+  written to kill exactly them;
+- `decimal_mark`: `comma == point` -> `is` SURVIVED, though
+  `test_a_TIE_reads_as_no_evidence_however_large_the_table`
+  (300 cells a side) was written to kill exactly it.
+
+CI and the nightly mutation workflow both run 3.14, where the fixtures
+still bite, so nothing is unguarded TODAY. What is wrong is every local
+run: the gate chain's pytest cannot fail on these mutations here, and a
+local sweep counts each one as a real survivor. The day CI moves to
+3.15, all of them go dead everywhere and nothing turns red.
+
+One test already met this and was fixed alone:
+`test_counts_that_are_EQUAL_and_large_are_not_a_difference` in
+`test_tracked_gates.py` failed its own precondition at 300 on 3.15 and
+went to 100 000. The others assert nothing about the cache, or assert
+`> 256` (`test_insert_spans`, `test_replace_spans`, `test_compare`,
+`test_batch`), which still passes, so none of them said a word.
+
+**Half built, 2026-12-18:** `tests/conftest.py` now has
+`PAST_THE_INT_CACHE` — the first int THIS interpreter does not cache,
+probed at import (`int(str(n)) is not int(str(n))`) rather than written
+down, since it has moved once — and
+`test_PAST_THE_INT_CACHE_is_where_THIS_python_stops_sharing_ints` pins
+the probe. Sized from it in the same round: the two `_table_core`
+fixtures above, and the `_table_layout` fixtures that kill an identity
+mutant — `test_booktabs_rules.py` (a table past the cache still gets
+its rules), `test_booktabs_plan.py` (a full-width row spans nothing),
+`test_tables_blank_rows.py` (a long all-blank table is refused) and
+`test_tables_regrid.py` (two: a tie between counts, a wide row).
+
+**Still to do:** the other fixtures sized 257..1024 in the test files
+that argue the cache (`grep -n "256\|257" tests/*.py` finds them, with
+their prose), each resized from the constant, its `> 256` guard
+asserting against the constant, and each confirmed by mutating its
+target to `is` and watching the test fail on 3.15. The argued notes
+that say "CPython caches to 256" stay true as arguments — the cache only
+grew — but should say the bound moves.
+
 ### ~~S4 — `crossrefs.link` walks the whole body once per exhibit~~ — NOT WORTH A CACHE 15.12
 <!-- status: not-a-defect -->
 

@@ -147,6 +147,19 @@ def test_it_refuses_a_table_that_is_nothing_but_blank_rows():
         drop_blank_rows(xml, read_all(xml)[0])
 
 
+def test_a_LONG_table_of_nothing_but_blank_rows_is_refused_too():
+    """`len(blank) == len(trs)`. As `is`, the two counts are the same
+    object only inside the int cache, and a table's row count is not
+    bounded by anything small — appendix tables run to hundreds of rows.
+    Past the cache the refusal stopped firing, and every row of the
+    table was removed, leaving a `w:tbl` with no `w:tr` in it at all."""
+    from conftest import PAST_THE_INT_CACHE
+
+    xml = doc(table(*(("", "") for _ in range(PAST_THE_INT_CACHE))))
+    with pytest.raises(AnchorError, match="entirely blank"):
+        drop_blank_rows(xml, read_all(xml)[0])
+
+
 def test_a_stale_table_is_refused_rather_than_slicing_the_wrong_bytes():
     """Offsets read before an earlier edit point into the wrong bytes, and
     the slice is still valid-looking XML — so it has to be refused, not
@@ -186,8 +199,9 @@ def test_it_is_idempotent():
 
 # --- what is left in drop_blank_rows, and why ---------------------------
 #
-# `range(b + 1, len(trs))` -> `b * 1`, `b // 1`, `b ** 1`. The walk looks
-# for the first row AFTER a blank one that is not itself blank, and `b`
-# is by definition in `gone` — so starting at `b` rather than `b + 1`
-# skips the same row on the first step and finds the same successor.
-# Argued rather than tested: no fixture can separate them.
+# `range(b + 1, len(trs))` -> `b * 1`, `b // 1`, `b ** 1`, `b + 0`,
+# `b | 1`. The walk looks for the first row AFTER a blank one that is not
+# itself blank, and `b` is by definition in `gone` — so starting at `b`
+# rather than `b + 1` (`b | 1` is one or the other) skips the same row on
+# the first step and finds the same successor. Argued rather than tested,
+# in `tools/equivalents.toml`: no fixture can separate them.

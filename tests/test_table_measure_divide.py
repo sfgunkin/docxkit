@@ -20,9 +20,11 @@ import pytest
 from docxkit import tables
 from docxkit._table_layout import (
     _TAB_SPACES,
+    _bump,
     _cell_extents,
     _column_needs,
     _divide,
+    _divide_pinned,
     _round_to,
 )
 from docxkit.errors import AnchorError
@@ -417,3 +419,156 @@ def test_a_spans_bump_reaches_only_the_filled_columns_it_COVERS():
     span_need = needs([20000], tr(tc(word(wide))))[0][0]
     assert need_h[1] + need_h[2] + grid[3] == span_need
     assert need_h[4] == needs([6000], tr(tc(word("d"))))[0][0]
+
+
+# ------------------------------------ the 2026-12-18 whole-module sweep --
+#
+# What it left in the measurement and the division. The rest of those
+# survivors are argued in `tools/equivalents.toml` rather than tested:
+# a `strict=` on a zip whose two sides are built the same length, a
+# guard whose other side the line above has already returned for.
+
+
+def test_an_unknown_font_s_BOLD_is_measured_as_TIMES_BOLD():
+    """A face this model does not know reads as Times, so its bold reads
+    as Times Bold at Times Bold's own scale — the regular half of that
+    rule is pinned above, and nothing pinned the bold half. Scaled by 0
+    every bold run in an unlisted face measures nothing, and its column
+    is fitted around the regular cells beside it; by 2, twice over."""
+    unknown = full("Sample", font="Nonesuch Display", extra="<w:b/>")
+
+    assert unknown == pytest.approx(
+        full("Sample", font="Times New Roman", extra="<w:b/>"))
+
+
+def test_a_VALUE_ended_by_a_hard_break_is_still_one_unbreakable_value():
+    """`if _is_value(said): hard = max(hard, line)` at the BREAK, not
+    only at the paragraph's end. An interval set above its p-value with
+    a `w:br` is the shape a two-line results cell takes, and its first
+    line is one value to a reader however many spaces it holds.
+
+    Unread there, the cell's hard need was its widest NUMBER — the very
+    failure `_is_value` exists for (LI7 SIR-2, Table A7) — and the
+    column was shaved until the interval wrapped on every row."""
+    interval = "0.445 to 0.810"
+    broken = cell_of(word(interval), brk(), word("(0.004)"))
+
+    assert broken[0] == pytest.approx(extents(interval)[0])
+    assert broken[0] > extents("0.445")[0], "the fixture must have spaces"
+
+
+def test_LABEL_words_ended_by_a_hard_break_still_wrap_at_their_spaces():
+    """The other side of the same line: words that are NOT a value keep
+    their licence to wrap. Read the other way round, "Total expenditure"
+    above a break measured as one unbreakable cluster the width of the
+    whole line, and the label column bought that room from the values."""
+    broken = cell_of(word("Total expenditure"), brk(), word("x"))
+
+    assert broken[0] == pytest.approx(extents("expenditure")[0])
+    assert broken[0] < extents("Total expenditure")[1]
+
+
+def test_a_span_s_deficit_is_shared_in_PROPORTION_to_its_columns_needs():
+    """`_bump` grows the columns a group head covers by what the head is
+    short, each in proportion to what it already needs — a coefficient
+    column three times as wide as its SE column takes three quarters of
+    the growth. Shared equally instead, the narrow column is bought room
+    it has no content for, out of the same total."""
+    grown = [100, 300]
+
+    _bump(grown, [0, 1], 40)
+
+    assert grown == [110, 330]
+
+
+def test_a_span_over_columns_that_need_NOTHING_shares_its_deficit_EQUALLY():
+    """`needs[c] if base else 1`. Columns can need nothing at all: a
+    value column whose only content is a line break (what is left when
+    a two-line value is deleted) measures at zero, and with ``margin=0``
+    so does its need. A group head over two of them still has to sit
+    over SOMETHING, so the deficit is split evenly — weighted by the
+    needs themselves it is weighted by nothing, and `_round_to` refuses
+    to apportion it, which takes the whole fit down with it."""
+    head = "Unbreakableheading"
+    need_h, _full, _driver, filled = needs(
+        [2000, 1000, 1000],
+        tr(tc(word("Label")), tc(word(head), span=2)),
+        tr(tc(word("x")), tc(brk()), tc(brk())))
+
+    assert filled == [True, True, True], "a break-only cell is content"
+    span_need = needs([6000], tr(tc(word(head))))[0][0]
+    assert need_h[1] + need_h[2] == span_need
+    assert abs(need_h[1] - need_h[2]) <= 1
+
+
+def test_round_to_spreads_the_remainder_over_FOUR_columns_too():
+    """The remainder loop indexes `order[i % len(order)]`. Over THREE
+    columns `i & len(order)` is the same index for every `i` the loop
+    can reach (3 is 0b11), which is why the three-column test above
+    cannot see it; over four, `i & 4` is 0 for each of them and the
+    first column takes the whole remainder."""
+    got = _round_to(6, [1.0, 1.0, 1.0, 1.0])
+
+    assert sum(got) == 6
+    assert sorted(got) == [1, 1, 2, 2], got
+
+
+def test_spacers_that_leave_ONE_dxa_are_divided_not_refused():
+    """The refusal's other edge: `avail <= 0`, and one dxa is not zero.
+    A single filled column beside a spacer that holds all but one dxa of
+    the table is a cramped table, reported as one — not a table with
+    nothing in it, which is what the refusal's message would say."""
+    xml = tbl(1000, [999, 500], ["", "A"])
+
+    _, report = tables.fit_columns(xml, tables.read_all(xml)[0], total=1000)
+
+    assert [c.new for c in report.columns] == [999, 1]
+    assert report.cramped
+
+
+# The three edges of `_divide_pinned`'s cramped branch, each on numbers
+# small enough to check by hand: a stub needing 300 dxa for its longest
+# word and 800 for its whole line, one value column needing 200 and 400.
+
+
+def test_a_pinned_stub_whose_line_fits_EXACTLY_is_not_cramped():
+    """`budget < floor`. With exactly the values' minima left beside the
+    stub's whole line, the stub HAS its line — the pin was honoured, and
+    `cramped` is the report that it was not."""
+    pinned = _divide_pinned([1000, 1000], [300, 200], [800, 400],
+                            [True, True], 1000)
+    assert pinned is not None
+    widths, cramped = pinned
+
+    assert widths == [800, 200]
+    assert not cramped
+
+
+def test_a_pinned_stub_left_EXACTLY_its_longest_word_is_cramped_not_dropped():
+    """`avail - floor < need_h[stub]`. At equality the stub can still
+    have its unbreakable minimum, so the pin holds and says a label
+    will wrap. Refused there instead, the caller falls back to the
+    ordinary division — the same widths by coincidence of the edge,
+    with `cramped=False`, and the wrapped labels go unreported."""
+    pinned = _divide_pinned([1000, 1000], [300, 200], [800, 400],
+                            [True, True], 500)
+    assert pinned is not None
+    widths, cramped = pinned
+
+    assert widths == [300, 200]
+    assert cramped
+
+
+def test_a_pinned_stub_takes_ALL_the_values_leave_however_much_that_is():
+    """`widths[stub] = avail - floor`: everything the value columns'
+    minima leave. Every fixture before this left the stub LESS than
+    those minima, where `avail % floor` is the same number; here the
+    stub needs 1,500 for its line and has 800, four times the values'
+    200, and the modulo hands it nothing."""
+    pinned = _divide_pinned([1000, 1000], [300, 200], [1500, 400],
+                            [True, True], 1000)
+    assert pinned is not None
+    widths, cramped = pinned
+
+    assert widths == [800, 200]
+    assert cramped

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -869,6 +870,44 @@ def test_the_verifier_REFUSES_a_claim_whose_line_is_ambiguous(tmp_path):
 
     assert verify_equivalents.anchored(src, "return x") is None
     assert verify_equivalents.anchored(src, "def f():") == "def f():"
+
+
+def test_a_claim_s_nth_names_the_SAME_line_to_kill_check(tmp_path,
+                                                         monkeypatch):
+    """A claim's `nth` counts the lines that STRIP to its anchor;
+    `kill_check` counts the line as written, indentation and all. Twins
+    at different depths — `_table_layout`'s three `break`s sit at
+    sixteen, twelve and sixteen spaces — were three to a claim and two
+    and one to `kill_check`: `nth = 3` arrived as "occurrence 3 of 2" and
+    was skipped, `nth = 2` as "occurrence 2 of 1" (2026-12-18)."""
+    _tools_on_path()
+    import kill_check  # pyright: ignore[reportMissingImports]
+    import verify_equivalents  # pyright: ignore[reportMissingImports]
+
+    pkg = tmp_path / "src" / "docxkit"
+    pkg.mkdir(parents=True)
+    text = ("def f(xs):\n    for x in xs:\n        if x:\n            break\n"
+            "\n\ndef g(xs):\n    for x in xs:\n        break\n"
+            "\n\ndef h(xs):\n    for x in xs:\n        if x:\n"
+            "            break\n")
+    (pkg / "m.py").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(verify_equivalents, "ROOT", tmp_path)
+    claims: list[dict[str, Any]] = [{"was": "break", "nth": n,
+                                     "line": "continue",
+               "why": "the same guard over the same walk, every time"}
+              for n in (1, 2, 3)]
+
+    cases = verify_equivalents.cases_for("m.py", claims, print)
+
+    rows = [i for i, ln in enumerate(text.splitlines())
+            if ln.strip() == "break"]
+    assert cases is not None and len(cases) == len(rows) == 3
+    for case, row in zip(cases, rows, strict=True):
+        assert len(case) == 5, case
+        old, occurrence = case[1], case[4]
+        places = kill_check._places(text, old)
+        assert 1 <= occurrence <= len(places), case
+        assert text[:places[occurrence - 1]].count("\n") == row, case
 
 
 def test_the_SHIPPED_claims_file_parses_and_every_claim_is_complete():

@@ -15,11 +15,11 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import NS
+from conftest import NS, PAST_THE_INT_CACHE
 
 from docxkit import tables
 from docxkit._table_layout import _column_needs, _divide, _side_margins
-from docxkit.tables import read_all
+from docxkit.tables import BooktabsPlan, read_all
 
 CELL_RE = re.compile(r"<w:tc>.*?</w:tc>", re.DOTALL)
 ROW_RE = re.compile(r"<w:tr>.*?</w:tr>", re.DOTALL)
@@ -109,6 +109,36 @@ def test_the_bottom_rule_is_double_and_only_on_the_last_row():
     rows = ruled(BASIC)
     assert all(c["bottom"] == "double" for c in rows[-1])
     assert not any(c["bottom"] == "double" for r in rows[:-1] for c in r)
+
+
+def test_the_closing_rule_finds_the_last_row_of_an_EVEN_table():
+    """`i == len(trs) - 1`, and the mutant is `len(trs) ^ 1`: XOR with one
+    takes one off an ODD count and adds one to an even one, and every
+    table above has three or five rows. With four the closing rule went
+    to a fifth row that does not exist, and the table ended open."""
+    rows = ruled([["", "(1)"], ["Age", "0.1"], ["Income", "0.2"],
+                  ["Female", "0.3"]])
+
+    assert all(c["bottom"] == "double" for c in rows[3])
+    assert not any(c["bottom"] == "double" for r in rows[:3] for c in r)
+
+
+def test_a_table_PAST_the_int_cache_still_gets_its_mid_and_closing_rule():
+    """`i == shape.header_rows - 1` and `i == len(trs) - 1` as `is`.
+    CPython keeps one object per int only up to a bound (1024 on 3.15),
+    and past it a row index and a count computed beside it are EQUAL and
+    not the same object: the closing rule went missing from every table
+    longer than that — a data appendix — and the mid rule from a header
+    that ends there. The header is stated through `plan`, which is how a
+    caller tells `booktabs` a shape it would read otherwise."""
+    n = PAST_THE_INT_CACHE + 2
+    rows = ruled([["", str(k)] for k in range(n - 1)] + [["Age", "0.1"]],
+                 plan=BooktabsPlan(header_rows=n - 1, group_rows=[],
+                                   panel_rows=[], stats_rows=[]))
+
+    assert len(rows) == n
+    assert all(c["bottom"] == "single" for c in rows[n - 2]), "the mid rule"
+    assert all(c["bottom"] == "double" for c in rows[n - 1]), "the close"
 
 
 def test_no_vertical_rules_anywhere():

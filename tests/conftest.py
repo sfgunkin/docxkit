@@ -96,6 +96,28 @@ def module_name(path: Path) -> str:
     """
     return ".".join(path.relative_to(PACKAGE).with_suffix("").parts)
 
+
+def _first_uncached_int() -> int:
+    """The smallest non-negative int THIS interpreter builds afresh.
+
+    Measured, not written down, because it moved: CPython kept one
+    object per int up to 256 through 3.14 and up to 1024 in 3.15. A
+    fixture sized "just past 256" to tell `is` from `==` went quietly
+    inside the cache on 3.15 — 257 rows, 300 cells, both still passing
+    under the mutation they were written to kill (BACKLOG S3,
+    2026-12-18).
+    """
+    for n in range(1 << 20):
+        if int(str(n)) is not int(str(n)):
+            return n
+    raise AssertionError("no uncached int below 2**20")   # pragma: no cover
+
+
+#: A count no two separately computed ints share an object at: size a
+#: fixture from THIS, never from a literal, when the point of it is that
+#: `is` and `==` disagree.
+PAST_THE_INT_CACHE = _first_uncached_int()
+
 NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
     'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" '
