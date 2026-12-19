@@ -14,6 +14,105 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S3 — on Python 3.15 the "past 256" fixtures cannot tell `is` from `==`~~ — FIXED 20.12, `6a40553`
+
+<!-- status: fixed -->
+
+About 35 fixtures across some 25 test files are sized to just past 256
+(257 rows, 300 cells, a 300-character run) so that two equal ints
+computed apart are two objects, and a `==` mutated to `is` fails the
+test. The boundary is CPython's small-int cache, and it moved: this
+machine's only Python, 3.15.3, keeps one object per int up to **1024**.
+
+Measured 2026-12-18:
+
+    int(str(n)) is int(str(n))   for n = 256, 257, 1024, 1025
+    -> True, True, True, False                      (3.15.3)
+
+So on this machine every fixture between 257 and 1024 is inside the
+cache: the test passes whether the code says `==` or `is`. The whole-
+module mutation sweep of `_table_core` on 2026-12-18 shows it three
+times, out of its eight real survivors:
+
+- `reorder_rows`: `len(shown) != len(trs)` and `sum(shown) !=
+  len(table.rows)`, each -> `is not`, both SURVIVED, though
+  `test_reorder_rows_pairs_the_two_ROW_COUNTS_past_256` (257 rows) was
+  written to kill exactly them;
+- `decimal_mark`: `comma == point` -> `is` SURVIVED, though
+  `test_a_TIE_reads_as_no_evidence_however_large_the_table`
+  (300 cells a side) was written to kill exactly it.
+
+CI and the nightly mutation workflow both run 3.14, where the fixtures
+still bite, so nothing is unguarded TODAY. What is wrong is every local
+run: the gate chain's pytest cannot fail on these mutations here, and a
+local sweep counts each one as a real survivor. The day CI moves to
+3.15, all of them go dead everywhere and nothing turns red.
+
+One test already met this and was fixed alone:
+`test_counts_that_are_EQUAL_and_large_are_not_a_difference` in
+`test_tracked_gates.py` failed its own precondition at 300 on 3.15 and
+went to 100 000. The others assert nothing about the cache, or assert
+`> 256` (`test_insert_spans`, `test_replace_spans`, `test_compare`,
+`test_batch`), which still passes, so none of them said a word.
+
+**Half built, 2026-12-18:** `tests/conftest.py` now has
+`PAST_THE_INT_CACHE` — the first int THIS interpreter does not cache,
+probed at import (`int(str(n)) is not int(str(n))`) rather than written
+down, since it has moved once — and
+`test_PAST_THE_INT_CACHE_is_where_THIS_python_stops_sharing_ints` pins
+the probe. Sized from it in the same round: the two `_table_core`
+fixtures above, and the `_table_layout` fixtures that kill an identity
+mutant — `test_booktabs_rules.py` (a table past the cache still gets
+its rules), `test_booktabs_plan.py` (a full-width row spans nothing),
+`test_tables_blank_rows.py` (a long all-blank table is refused) and
+`test_tables_regrid.py` (two: a tie between counts, a wide row).
+
+**Still to do:** the other fixtures sized 257..1024 in the test files
+that argue the cache (`grep -n "256\|257" tests/*.py` finds them, with
+their prose), each resized from the constant, its `> 256` guard
+asserting against the constant, and each confirmed by mutating its
+target to `is` and watching the test fail on 3.15. The argued notes
+that say "CPython caches to 256" stay true as arguments — the cache only
+grew — but should say the bound moves.
+
+**Fixed 2026-12-19:** every test that argued the cache is sized from
+`conftest.PAST_THE_INT_CACHE` — 71 tests in 32 files use it, directly
+or through a module constant built from it (8 from the 12-18 table
+round, 63 today across 26 files), counted off the tree, since the name
+did not exist at e11539b. Each of today's 72 targeted identity mutants
+was kill-checked on 3.15 at the OLD size first and then at the new one:
+70 survived the old size (two already died to a sibling test, which
+the resized one now joins) and 71 die to the new size, to the test
+aimed at them. The 72nd, `edit.py:386` `hi == len(body)` -> `is`, has
+been equivalent since the `split_run` fix and was already claimed.
+Modules: `revision/_losses`, `_verdict`, `snapshot`, `_tracked_gates`,
+`tracked`, `batch`, `ingest`, `edit`, `find`, `_compare_diff`,
+`hygiene`, `footnotes`, `repack`, `sections`, `placement`, `exhibits`,
+`refstyle`, `pages`, `renumber`, `word`, `_cite_grammar`,
+`_cite_build`. Guards that asserted `> 256` assert against the
+constant; names that said "256" say "the int cache".
+
+Two tests turned out to kill nothing at ANY size, which the old size
+had hidden: `test_a_log_LONGER_than_the_int_cache_still_finds_the_end_of_its_table`
+(its line, `i != last + 1`, went in a9070e3; the walk's one identity
+mutant is the table-ENDS-the-file test's) and
+`test_styling_a_whole_LONG_run_leaves_its_tab_where_it_was` (the
+`edit.py:386` mutant above). Both are kept for the behaviour and say
+so. Two argued notes claimed as equivalent a mutant a later test kills
+(`find`'s `len(out) != expect`, `_compare_diff`'s `starts[i] !=
+ends[i]`); they now point at the killing test. One argued note had the
+wrong premise (`test_citations`, `at.index != owner.index`: paragraph
+positions, not entry counts; equivalent because both sides are one
+entry's).
+
+The ~36 claims in `tools/equivalents.toml` that cite the 256 bound were
+re-read: each needs the cache to cover AT LEAST -5..256, or holds at
+any size, so none changed; a note at the top of the file says so, and
+`docs/mutation-testing.md` ("`is not` is not `!=`") now says the bound
+moves and how to size such a fixture. Four pointers to a "count
+comparison CONTRIBUTING names" — a rule that moved to that doc — point
+there.
+
 ### ~~S2 — `replay_survivors` replays a two-line mutant as the line above pasted into it~~ — FIXED 20.12, `55999a8`
 
 <!-- status: fixed -->
