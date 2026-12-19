@@ -118,6 +118,14 @@ PRIVATE = {
     # Public as `docxkit.citations.key_for`, which apply_sir1.py and
     # apply_sir2.py import, so a path to move off.
     ("docxkit._cite_grammar", "key_for"),
+    # 2026-12-20, seen when the snapshot was refreshed in the table-round
+    # push: AFI's revision/scripts/r22_redline.py and r22_spans.py, the
+    # live r22 round. Neither has a public spelling — `element_spans`
+    # (a tag's OUTERMOST spans, nesting-aware) and `run_spans` (THE run
+    # walk) — so these are candidates to promote, as `live_properties`
+    # and `normalize_glyphs` were on 2026-12-16, not paths to move off.
+    ("docxkit._xml", "element_spans"),
+    ("docxkit._xml", "run_spans"),
     # An underscore NAME from a public module is the same reach. The
     # pin read the module path only until 2026-12-16 (BACKLOG S4), so
     # these twenty arrived unseen; five came with the 2026-12-15
