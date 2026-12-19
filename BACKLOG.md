@@ -84,35 +84,6 @@ a full `_edges` spec through `_set_borders`.
 paragraph-bordered cell in a table's last row. Repro: round scratch
 `agents\g\defect_bottom_border.py <src>` and `pbdr_probe.py`. Found by
 the `_table_layout` mutation sweep's triage (helper G).
-### S2 — `fit_columns` takes a NEGATIVE `margin` and writes a negative grid width
-<!-- status: open -->
-
-`margin` is never checked. It becomes `side = 2 * margin`, added to every
-column's need, so a negative margin makes the needs negative. Measured
-2026-12-18 on master (e11539b): a two-column table, Arial Narrow 10 pt,
-label "A long label for the row here" in a 2000 grid column and "1" in
-800, `fit_columns(xml, table, margin=m)`:
-
-- `margin=-300`: grid `[4144, -1344]`, `cramped=False` — a
-  `<w:gridCol w:w="-1344"/>` and a `w:tcW` of -1344. ST_TwipsMeasure is
-  unsigned: invalid OOXML that Word repairs rather than lays out, which
-  is the reason `_divide`'s spacer refusal exists. Nothing reports it.
-- `margin=-1000` and `-5000`: `AnchorError: fit_columns: nothing to
-  apportion` — `_round_to`'s words, not the argument the caller got
-  wrong.
-
-Found by the `_table_layout` mutation sweep: the survivor at
-`_round_to`'s `if s <= 0:` (read as `s == 0`) is reachable ONLY this
-way, since a negative weight sum needs negative needs. With `margin`
-validated every weight is `>= 0` and that mutant is equivalent by the
-code; it is left alive and unclaimed until then.
-
-**Fix:** refuse `margin < 0` at entry, naming `margin`, as `total <= 0`
-is already refused by name. Then claim the `s == 0` mutant.
-
-**Workaround in use:** none needed; no caller passes a negative margin.
-Repro: round scratch `agents\f\probe1.py`, section 1.
-
 ### S4 — `set_decimals` refuses the WHOLE table over one number typeset as an equation
 <!-- status: open -->
 

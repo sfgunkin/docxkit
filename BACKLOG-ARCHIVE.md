@@ -14,6 +14,51 @@ Newest first, as they were in BACKLOG.md.
 
 ## Fixed
 
+### ~~S2 — `fit_columns` takes a NEGATIVE `margin` and writes a negative grid width~~ — FIXED 20.12, `55999a8`
+
+<!-- status: fixed -->
+
+`margin` is never checked. It becomes `side = 2 * margin`, added to every
+column's need, so a negative margin makes the needs negative. Measured
+2026-12-18 on master (e11539b): a two-column table, Arial Narrow 10 pt,
+label "A long label for the row here" in a 2000 grid column and "1" in
+800, `fit_columns(xml, table, margin=m)`:
+
+- `margin=-300`: grid `[4144, -1344]`, `cramped=False` — a
+  `<w:gridCol w:w="-1344"/>` and a `w:tcW` of -1344. ST_TwipsMeasure is
+  unsigned: invalid OOXML that Word repairs rather than lays out, which
+  is the reason `_divide`'s spacer refusal exists. Nothing reports it.
+- `margin=-1000` and `-5000`: `AnchorError: fit_columns: nothing to
+  apportion` — `_round_to`'s words, not the argument the caller got
+  wrong.
+
+Found by the `_table_layout` mutation sweep: the survivor at
+`_round_to`'s `if s <= 0:` (read as `s == 0`) is reachable ONLY this
+way, since a negative weight sum needs negative needs. With `margin`
+validated every weight is `>= 0` and that mutant is equivalent by the
+code; it is left alive and unclaimed until then.
+
+**Fix:** refuse `margin < 0` at entry, naming `margin`, as `total <= 0`
+is already refused by name. Then claim the `s == 0` mutant.
+
+**Workaround in use:** none needed; no caller passes a negative margin.
+Repro: round scratch `agents\f\probe1.py`, section 1.
+
+**Fixed 2026-12-19:** `fit_columns` refuses `margin < 0` at entry,
+naming the argument, as `total <= 0` was refused already — and `pad`
+with it, which had the same hole: at `pad=-0.1` the table above was
+divided `[1310, 1490]`, the long label given less than the "1" beside
+it, with nothing reported, and at `-1.0` it was "nothing to apportion"
+again. The pad test is `not pad > 0`, so a NaN is refused too. Tests in
+`test_tables_fit.py`: `test_a_NEGATIVE_margin_is_refused_by_name` (-1,
+-300, -5000), `test_a_pad_that_is_not_POSITIVE_is_refused_by_name`
+(0, -0.1, -1, NaN), and the two boundaries that must still divide,
+`test_a_margin_of_ZERO_is_no_padding_and_is_divided` and
+`test_a_SMALL_positive_pad_is_a_squeeze_not_an_error`; all seven
+refusal cases fail on the old module, and both boundaries pass on it. `_round_to`'s `s <= 0` -> `s == 0`
+survivor is now claimed: every weight any caller passes is at or above
+0, so a non-positive sum is exactly 0.
+
 ### ~~S3 — `verify_equivalents` hands a claim's `nth` to `kill_check`, which counts it differently~~ — FIXED 20.12, `85be2e1`
 
 <!-- status: fixed -->
