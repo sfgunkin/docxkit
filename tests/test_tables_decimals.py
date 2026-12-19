@@ -238,6 +238,75 @@ def test_a_number_below_an_EMPTY_paragraph_is_still_rewritten():
     assert rep.changed == 1
 
 
+def maths(text: str) -> str:
+    """A cell whose number is an EQUATION: `m:t`, no `w:t` at all."""
+    return ('<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr>'
+            f'<w:p w14:paraId="AA"><m:oMath><m:r><m:t>{text}</m:t></m:r>'
+            "</m:oMath></w:p></w:tc>")
+
+
+def math_text(xml: str) -> list[str]:
+    return re.findall(r"<m:t>([^<]*)</m:t>", xml)
+
+
+def test_a_number_typeset_as_an_EQUATION_is_named_not_the_table_refused():
+    """`_cell_text` reads `m:t`, so the cell matched as a decimal, and
+    the run-aware rewrite raised `replace_in_para`'s advice — "anchor on
+    prose either side of the maths" — to a caller who never chose the
+    anchor, with nothing in the table rewritten (2026-12-18). The cells
+    around it are rewritten now; that one keeps its digits and is named."""
+    xml = doc(tbl(3,
+                  row(cell(run("Age")), maths("0.0277"),
+                      cell(run("0.00749"))),
+                  row(cell(run("Sex")), cell(run("(0.00880)")),
+                      cell(run("1.660")))))
+
+    out, rep = set_decimals(xml, only(xml), 3)
+
+    assert texts(out) == ["Age", "", "0.007", "Sex", "(0.009)", "1.660"]
+    assert math_text(out) == ["0.0277"]
+    assert rep.typeset == ["0.0277"]
+    assert (rep.changed, rep.unchanged, rep.midpoints) == (2, 1, [])
+
+
+def test_an_EQUATION_already_at_the_places_is_unchanged_not_named():
+    """`typeset` names what was LEFT undone. A number already at the
+    places asked for needs nothing, however it is set."""
+    xml = doc(tbl(2, row(cell(run("Age")), maths("0.028"))))
+
+    out, rep = set_decimals(xml, only(xml), 3)
+
+    assert out == xml
+    assert (rep.changed, rep.unchanged, rep.typeset) == (0, 1, [])
+
+
+def test_an_EQUATION_on_a_midpoint_is_named_once_as_typeset():
+    """A midpoint is a warning about a rounding that was MADE. The
+    typeset cell is not rounded at all, so it is named there, and
+    only there."""
+    xml = doc(tbl(2, row(cell(run("Age")), maths("(0.0165)"))))
+
+    _, rep = set_decimals(xml, only(xml), 3)
+
+    assert rep.typeset == ["(0.0165)"]
+    assert rep.midpoints == []
+
+
+def test_stars_set_as_maths_do_not_make_the_NUMBER_maths():
+    """The test is where the DIGITS are. A prose number whose stars an
+    author typed as an equation is still a run to rewrite."""
+    xml = doc(tbl(2, row(
+        cell(run("Age")),
+        cell(run("0.0277")).replace(
+            "</w:p>", "<m:oMath><m:r><m:t>***</m:t></m:r></m:oMath></w:p>"))))
+
+    out, rep = set_decimals(xml, only(xml), 3)
+
+    assert texts(out)[1] == "0.028"
+    assert math_text(out) == ["***"]
+    assert (rep.changed, rep.typeset) == (1, [])
+
+
 def test_a_table_with_tracked_changes_is_refused():
     marked = ESTTAB.replace(
         "<w:tr>", '<w:tr><w:trPr><w:ins w:id="9" w:author="A"/></w:trPr>', 1)

@@ -333,6 +333,126 @@ def test_bottom_border_result_parses():
     etree.fromstring(out.encode("utf-8"))
 
 
+_RULE = '<w:bottom w:val="double" w:sz="4" w:space="0" w:color="auto"/>'
+_RED = ('<w:top w:val="single" w:sz="12" w:space="0" w:color="FF0000"/>'
+        '<w:left w:val="single" w:sz="12" w:space="0" w:color="FF0000"/>')
+
+
+def _ruled_doc(last_cell: str) -> str:
+    """Two columns; the last row is `c` and `last_cell`."""
+    def plain(text: str) -> str:
+        return f"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"
+    return doc('<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/>'
+               '<w:gridCol w:w="1000"/></w:tblGrid>'
+               f"<w:tr>{plain('a')}{plain('b')}</w:tr>"
+               f"<w:tr>{plain('c')}{last_cell}</w:tr></w:tbl>")
+
+
+def _holding(borders: str, own: str = "") -> str:
+    """A last-row cell holding a one-cell table whose cell has
+    `borders` — and, unless `own` gives it a `w:tcPr`, none of its own."""
+    return (f'<w:tc>{own}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="500"/>'
+            '</w:tblGrid><w:tr><w:tc><w:tcPr><w:tcBorders>'
+            f"{borders}</w:tcBorders></w:tcPr><w:p><w:r><w:t>in</w:t>"
+            "</w:r></w:p></w:tc></w:tr></w:tbl>"
+            "<w:p><w:r><w:t>d</w:t></w:r></w:p></w:tc>")
+
+
+def _own_edges(xml: str) -> list[list[str]]:
+    """Each last-row cell's OWN border edges, `side=val/color`, read by
+    a parser — the outer table's cells only."""
+    from lxml import etree
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    tbl = etree.fromstring(xml.encode("utf-8")).find(f"{w}body/{w}tbl")
+    assert tbl is not None
+    last = tbl.findall(f"{w}tr")[-1]
+    return [[f"{e.tag[len(w):]}={e.get(w + 'val')}/{e.get(w + 'color')}"
+             for e in tc.findall(f"{w}tcPr/{w}tcBorders/*")]
+            for tc in last.findall(f"{w}tc")]
+
+
+def test_a_NESTED_cell_s_rule_does_not_answer_for_its_holder():
+    """`already` searched the whole cell, nested table included, so an
+    inner cell carrying the very rule this writes had the HOLDER skipped
+    as done: one cell changed, the holder left with no `w:tcPr` at all,
+    and the closing line stopping short of that column (2026-12-18)."""
+    xml = _ruled_doc(_holding(_RULE))
+
+    out, n = bottom_border(xml, read_all(xml)[0])
+
+    assert n == 2
+    assert _own_edges(out) == [["bottom=double/auto"]] * 2
+
+
+def test_a_NESTED_cell_s_other_edges_are_not_copied_to_its_holder():
+    """`existing` was the first `w:tcBorders` anywhere in the cell: the
+    inner cell's red top and left came out on the OUTER cell beside the
+    rule — two edges nobody asked for."""
+    xml = _ruled_doc(_holding(_RED))
+
+    out, _ = bottom_border(xml, read_all(xml)[0])
+
+    assert _own_edges(out)[1] == ["bottom=double/auto"]
+    assert out.count('w:color="FF0000"') == 2          # still inside
+
+
+def test_a_holder_WITH_properties_reads_its_own_not_the_nested_ones():
+    """The two above, with a holder that HAS a `w:tcPr` — the ordinary
+    shape, a width at least. Its own properties are found, and the rule
+    search and the edge copy still stay inside them: a whole-cell search
+    behind that lookup finds the nested cell's borders first.
+
+    First, own properties with no borders: nothing nested is copied.
+    Then own borders without the rule, beside a nested cell that has it:
+    the holder is not "already ruled"."""
+    width = '<w:tcPr><w:tcW w:w="1000" w:type="dxa"/></w:tcPr>'
+    xml = _ruled_doc(_holding(_RED, own=width))
+
+    out, _ = bottom_border(xml, read_all(xml)[0])
+
+    assert _own_edges(out)[1] == ["bottom=double/auto"]
+
+    nil_top = ('<w:tcPr><w:tcBorders><w:top w:val="nil"/></w:tcBorders>'
+               "</w:tcPr>")
+    xml = _ruled_doc(_holding(_RULE, own=nil_top))
+
+    out, n = bottom_border(xml, read_all(xml)[0])
+
+    assert n == 2
+    assert _own_edges(out)[1] == ["top=nil/None", "bottom=double/auto"]
+
+
+def test_a_PARAGRAPH_border_is_not_the_cell_s_rule():
+    """A paragraph's bottom border is spelled `<w:bottom .../>` too, in
+    `w:pPr/w:pBdr`. Taken for the cell's edge, it left the cell unruled:
+    a line under one paragraph, inset by the padding, standing in for
+    the table's closing rule."""
+    xml = _ruled_doc("<w:tc><w:p><w:pPr><w:pBdr>" + _RULE
+                     + "</w:pBdr></w:pPr><w:r><w:t>d</w:t></w:r></w:p>"
+                     "</w:tc>")
+
+    out, n = bottom_border(xml, read_all(xml)[0])
+
+    assert n == 2
+    assert _own_edges(out) == [["bottom=double/auto"]] * 2
+    assert "<w:pBdr>" + _RULE + "</w:pBdr>" in out     # left alone
+
+
+def test_a_cell_s_OWN_rule_still_reads_as_done_beside_its_margins():
+    """The fix reads the cell's own `w:tcPr` — where `w:tcMar` spells
+    `<w:bottom w:w=… w:type=…/>` as well. A margin is not a rule, and the
+    cell's own rule is still found past it: one change, not two."""
+    xml = _ruled_doc("<w:tc><w:tcPr><w:tcBorders>" + _RULE
+                     + '</w:tcBorders><w:tcMar><w:bottom w:w="0" '
+                     'w:type="dxa"/></w:tcMar></w:tcPr>'
+                     "<w:p><w:r><w:t>d</w:t></w:r></w:p></w:tc>")
+
+    out, n = bottom_border(xml, read_all(xml)[0])
+
+    assert n == 1
+    assert _own_edges(out) == [["bottom=double/auto"]] * 2
+
+
 # ------------------------------------------------- margins -----------------
 
 
@@ -977,3 +1097,65 @@ def test_a_total_of_ONE_dxa_is_positive_and_is_divided():
 
     assert rep.total == 1 and rep.cramped
     assert sum(grid_of(out)) == 1
+
+
+def _signed_grid(xml: str) -> list[int]:
+    """The grid WITH any sign — `grid_of` reads digits and would skip a
+    negative width rather than show it."""
+    return [int(w) for w in re.findall(r'<w:gridCol w:w="(-?\d+)"/>', xml)]
+
+
+@pytest.mark.parametrize("margin", [-1, -300, -5000])
+def test_a_NEGATIVE_margin_is_refused_by_name(margin):
+    """`margin` went into every column's need unchecked. At -300 the
+    two-column table below came back as `[4144, -1344]`, not cramped — a
+    negative `w:gridCol`, which Word repairs rather than lays out — and
+    at -1000 or -5000 as `_round_to`'s "nothing to apportion", which
+    names neither the argument nor the table (2026-12-18)."""
+    xml = doc(tbl([2000, 800],
+                  "<w:tr>" + cell(frun("A long label for the row here"),
+                                  w=2000)
+                  + cell(frun("1"), w=800) + "</w:tr>"))
+    with pytest.raises(AnchorError, match=f"margin={margin} - a cell "
+                                          f"margin .* cannot be negative"):
+        fit_columns(xml, read_all(xml)[0], margin=margin)
+
+
+def test_a_margin_of_ZERO_is_no_padding_and_is_divided():
+    """The refusal is `< 0`: no padding at all is a margin a caller may
+    want for a very wide table, and it divides like any other."""
+    xml = regression_doc()
+
+    out, rep = fit_columns(xml, read_all(xml)[0], margin=0)
+
+    grid = _signed_grid(out)
+    assert sum(grid) == rep.total == 2700 + 832 + 832
+    assert min(grid) > 0 and not rep.cramped
+    assert out.count('<w:left w:w="0" w:type="dxa"/>') == 1
+
+
+@pytest.mark.parametrize("pad", [0.0, -0.1, -1.0, float("nan")])
+def test_a_pad_that_is_not_POSITIVE_is_refused_by_name(pad):
+    """`pad` is the factor on every measured text width, so it shares
+    the margin's hole: at -0.1 the table below was divided `[1310,
+    1490]`, the long label given LESS than the "1" beside it, with
+    nothing reported; at -1.0 it was "nothing to apportion" again. A NaN
+    is refused with them — `pad <= 0` would let it through to `ceil`."""
+    xml = doc(tbl([2000, 800],
+                  "<w:tr>" + cell(frun("A long label for the row here"),
+                                  w=2000)
+                  + cell(frun("1"), w=800) + "</w:tr>"))
+    with pytest.raises(AnchorError, match=r"pad=\S+ - pad scales .* "
+                                          r"must be positive"):
+        fit_columns(xml, read_all(xml)[0], pad=pad)
+
+
+def test_a_SMALL_positive_pad_is_a_squeeze_not_an_error():
+    """Below 1 the model trusts the metric less than Word does — a
+    caller's choice, reported as whatever it divides to."""
+    xml = regression_doc()
+
+    out, rep = fit_columns(xml, read_all(xml)[0], pad=0.01)
+
+    grid = _signed_grid(out)
+    assert sum(grid) == rep.total and min(grid) > 0

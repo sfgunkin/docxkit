@@ -14,6 +14,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
+
 import docxkit
 
 TOOLS = Path(docxkit.__file__).resolve().parents[2] / "tools"
@@ -212,6 +214,187 @@ def test_a_lineless_survivor_of_ANOTHER_operator_is_skipped_AND_NAMED(
     assert "SKIPPED" in said and "L4" in said
     assert "NumberReplacer" in said, "which mutation went unanswered"
     assert "renders no line" in said, "and why it could not be applied"
+
+
+def _session_of(tmp_path: Path, rows: list[tuple[int, str, str]]) -> Path:
+    """A session file of SURVIVED rows given as (row, operator, diff) —
+    the diff whole, hunk header and all, as cosmic-ray stores it."""
+    db = tmp_path / "session.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE mutation_specs (job_id TEXT, "
+                "start_pos_row INT, start_pos_col INT, operator_name TEXT)")
+    con.execute("CREATE TABLE work_results (job_id TEXT, test_outcome TEXT, "
+                "diff TEXT)")
+    for i, (row, operator, diff) in enumerate(rows):
+        con.execute("INSERT INTO mutation_specs VALUES (?, ?, 4, ?)",
+                    (f"job{i}", row, operator))
+        con.execute("INSERT INTO work_results VALUES (?, 'SURVIVED', ?)",
+                    (f"job{i}", diff))
+    con.commit()
+    con.close()
+    return db
+
+
+LITERAL = '''import math
+WIDTHS = dict({
+    238: "a", 278: "b",
+    389: "c", 474: "d",
+})
+'''
+
+#: cosmic-ray's diff for 238 -> 239, the FIRST number of its line: the
+#: token's newline-and-indent prefix is lost and two lines become one.
+FIRST_KEY = ('--- mutation diff ---\n--- a/w.py\n+++ b/w.py\n'
+             '@@ -1,5 +1,4 @@\n import math\n'
+             '-WIDTHS = dict({\n-    238: "a", 278: "b",\n'
+             '+WIDTHS = dict({ 239: "a", 278: "b",\n'
+             '     389: "c", 474: "d",\n })\n')
+#: and 389 -> 390, joined to the line above it
+LINE_HEAD = ('--- mutation diff ---\n--- a/w.py\n+++ b/w.py\n'
+             '@@ -1,5 +1,4 @@\n import math\n WIDTHS = dict({\n'
+             '-    238: "a", 278: "b",\n-    389: "c", 474: "d",\n'
+             '+    238: "a", 278: "b", 390: "c", 474: "d",\n })\n')
+
+
+def _apply(text: str, case) -> str:
+    from kill_check import _nth_replace  # pyright: ignore[reportMissingImports]
+    _label, old, new, _kill, nth = case
+    return _nth_replace(text, old, new, nth)
+
+
+@pytest.mark.parametrize(("row", "diff", "want"), [
+    (3, FIRST_KEY, {239: "a", 278: "b", 389: "c", 474: "d"}),
+    (4, LINE_HEAD, {238: "a", 278: "b", 390: "c", 474: "d"}),
+])
+def test_a_mutation_cosmic_ray_JOINED_across_lines_replays_as_it_ran(
+        tmp_path, row, diff, want):
+    """The case was the mutated row alone, replaced by the JOINED line
+    `became` renders. On the literal's opening that pasted `WIDTHS =
+    dict({` inside the dict, which does not compile and was skipped;
+    anywhere else it pasted the line above into this one — a duplicate
+    key, a different mutation — and reported a kill by whatever test
+    noticed the duplicate. 4 and 14 of `_table_layout`'s bold width
+    tables, 2026-12-18. The block the diff removes is the anchor now,
+    and the replay is the one edit the sweep ran."""
+    src = tmp_path / "w.py"
+    src.write_text(LITERAL, encoding="utf-8")
+    db = _session_of(tmp_path, [(row, "core/NumberReplacer", diff)])
+
+    told: list[str] = []
+    (case,) = cases_for(Path("w.py"), db=db, src=src, say=told.append)
+
+    assert told == []
+    assert case[1].count("\n") == 1, "both lines the diff removed"
+    mutated = _apply(LITERAL, case)
+    space: dict[str, object] = {}
+    exec(compile(mutated, "w.py", "exec"), space)
+    assert space["WIDTHS"] == want
+
+
+def test_a_loop_header_on_TWO_lines_replays_as_the_zero_iteration_loop(
+        tmp_path):
+    """ZeroIterationForLoop rewrites a header written over two lines as
+    one, `for i in []:`. Anchored on the first line alone, the second was
+    left dangling and the case could not compile."""
+    loop = ("def total(xs):\n    out = 0\n    for x in zip(xs,\n"
+            "                 xs):\n        out += 1\n    return out\n")
+    diff = ("--- mutation diff ---\n--- a/t.py\n+++ b/t.py\n"
+            "@@ -1,6 +1,5 @@\n def total(xs):\n     out = 0\n"
+            "-    for x in zip(xs,\n-                 xs):\n"
+            "+    for x in []:\n         out += 1\n     return out\n")
+    src = tmp_path / "t.py"
+    src.write_text(loop, encoding="utf-8")
+    db = _session_of(tmp_path, [(3, "core/ZeroIterationForLoop", diff)])
+
+    (case,) = cases_for(Path("t.py"), db=db, src=src)
+
+    space: dict[str, object] = {}
+    exec(compile(_apply(loop, case), "t.py", "exec"), space)
+    total = space["total"]
+    assert callable(total)
+    assert total([1, 2, 3]) == 0
+
+
+def test_a_JOINED_block_that_is_REPEATED_names_which_occurrence(tmp_path):
+    """The occurrence is counted over the block, as for one line: the
+    literal written twice, and the SECOND one's first key mutated."""
+    twice = LITERAL + LITERAL.removeprefix("import math\n")
+    diff = ('--- mutation diff ---\n--- a/w.py\n+++ b/w.py\n'
+            '@@ -5,4 +5,3 @@\n })\n'
+            '-WIDTHS = dict({\n-    238: "a", 278: "b",\n'
+            '+WIDTHS = dict({ 239: "a", 278: "b",\n'
+            '     389: "c", 474: "d",\n })\n')
+    src = tmp_path / "w.py"
+    src.write_text(twice, encoding="utf-8")
+    db = _session_of(tmp_path, [(7, "core/NumberReplacer", diff)])
+
+    (case,) = cases_for(Path("w.py"), db=db, src=src)
+
+    assert case[4] == 2, "the SECOND literal is the one that was mutated"
+    mutated = _apply(twice, case)
+    assert mutated.index("239") > mutated.index("})"), "after the first"
+
+
+WANT_390 = {238: "a", 278: "b", 390: "c", 474: "d"}
+
+
+def test_a_TRAILING_line_on_both_sides_is_context_and_stays_one_line(
+        tmp_path):
+    """difflib can draw an unchanged line inside the change block: four
+    claimed survivors of `find` and `snapshot` remove a call's last line
+    and the blank line after it, and add both back with the first one
+    changed. That is the one-line edit it always was, replayed as one."""
+    diff = ('--- mutation diff ---\n--- a/w.py\n+++ b/w.py\n@@ -1,5 +1,5 @@\n'
+            ' import math\n WIDTHS = dict({\n     238: "a", 278: "b",\n'
+            '-    389: "c", 474: "d",\n-})\n'
+            '+    390: "c", 474: "d",\n+})\n')
+    src = tmp_path / "w.py"
+    src.write_text(LITERAL, encoding="utf-8")
+    db = _session_of(tmp_path, [(4, "core/NumberReplacer", diff)])
+
+    (case,) = cases_for(Path("w.py"), db=db, src=src)
+
+    assert case[1:3] == ('    389: "c", 474: "d",', '    390: "c", 474: "d",')
+    space: dict[str, object] = {}
+    exec(compile(_apply(LITERAL, case), "w.py", "exec"), space)
+    assert space["WIDTHS"] == WANT_390
+
+
+def test_a_LEADING_line_on_both_sides_replays_as_the_block(tmp_path):
+    """The other way round is NOT trimmed: the one-line path replaces
+    the mutated row with the FIRST added line, which here is the
+    unchanged one above it — a duplicate key standing in for the edit.
+    Kept as a block, it is the edit."""
+    diff = ('--- mutation diff ---\n--- a/w.py\n+++ b/w.py\n@@ -1,5 +1,5 @@\n'
+            ' import math\n WIDTHS = dict({\n'
+            '-    238: "a", 278: "b",\n-    389: "c", 474: "d",\n'
+            '+    238: "a", 278: "b",\n+    390: "c", 474: "d",\n })\n')
+    src = tmp_path / "w.py"
+    src.write_text(LITERAL, encoding="utf-8")
+    db = _session_of(tmp_path, [(4, "core/NumberReplacer", diff)])
+
+    (case,) = cases_for(Path("w.py"), db=db, src=src)
+
+    space: dict[str, object] = {}
+    exec(compile(_apply(LITERAL, case), "w.py", "exec"), space)
+    assert space["WIDTHS"] == WANT_390
+
+
+def test_a_JOINED_block_the_source_no_longer_HAS_is_skipped_AND_named(
+        tmp_path):
+    """Rows come from the hunk header. When the lines there are not the
+    ones the diff removed, the case would be built on the wrong lines,
+    so it is not built — and says so, with the row."""
+    src = tmp_path / "w.py"
+    src.write_text(LITERAL.replace("238", "999"), encoding="utf-8")
+    db = _session_of(tmp_path, [(3, "core/NumberReplacer", FIRST_KEY)])
+
+    told: list[str] = []
+    cases = cases_for(Path("w.py"), db=db, src=src, say=told.append)
+
+    assert cases == []
+    (said,) = told
+    assert "L3" in said and "SKIPPED" in said and "from L2" in said
 
 
 def test_a_session_that_graded_NOTHING_yields_no_cases(tmp_path):

@@ -33,6 +33,7 @@ from ._table_core import (
     rows_of,
 )
 from ._xml import (
+    MATH_ZONE_RE,
     PARA_RE,
     RUN_RE,
     T_PARTS_RE,
@@ -601,6 +602,21 @@ def fit_columns(xml: str, table: Table, *, total: int | None = None,
     (CC_age_gap R2, 2026-10-03). Apply it untracked, to the accepted
     manuscript, after the author's verdict.
     """
+    # Both go into every column's need: `margin` twice over, `pad` as the
+    # factor on the measured text. A negative margin or a pad at or below
+    # 0 made the needs negative, and the division then wrote a negative
+    # `w:gridCol` (ST_TwipsMeasure is unsigned: invalid OOXML, which Word
+    # repairs rather than lays out) or failed in `_round_to`'s words,
+    # "nothing to apportion", which name neither argument. `not pad > 0`
+    # and not `pad <= 0`: a NaN passes the second.
+    if margin is not None and margin < 0:
+        raise AnchorError(
+            f"fit_columns: margin={margin} - a cell margin is a width in "
+            f"dxa and cannot be negative (0 is no padding at all)")
+    if not pad > 0:
+        raise AnchorError(
+            f"fit_columns: pad={pad} - pad scales the measured text "
+            f"width and must be positive (1.05 is the default)")
     table = _fresh(xml, table, "fit_columns")
     body = xml[table.start:table.end]
     if _has_revisions(body):
@@ -950,11 +966,18 @@ class DecimalsReport(NamedTuple):
     which way the original went, and this is where a double rounding can
     disagree with rounding the true estimate. Check those against the
     estimator if the last digit matters.
+
+    `typeset` names the cells left at the decimals they had because the
+    number is an EQUATION (``m:oMath``): it reads as a decimal cell, and
+    the run-aware rewrite has no run to edit. Set those in Word, or
+    retype them as text. Until 2026-12-18 one such cell refused the
+    whole table.
     """
 
     changed: int
     unchanged: int
     midpoints: list[str]
+    typeset: list[str]
 
 
 def _regroup(digits: str, sep: str) -> str:
@@ -1021,6 +1044,7 @@ def set_decimals(xml: str, table: Table, places: int, *,
     wanted = None if columns is None else set(columns)
     changed = unchanged = 0
     midpoints: list[str] = []
+    typeset: list[str] = []
     edits: list[tuple[int, int, str]] = []
     n = len(grid_cols(body))
     for tr, tc, col, _span in _cell_walk(body, n):
@@ -1031,11 +1055,20 @@ def set_decimals(xml: str, table: Table, places: int, *,
         if m is None:
             continue
         new, midpoint = _to_places(m.group("num"), places)
-        if midpoint:
-            midpoints.append(_cell_text(cell).strip())
         if new == m.group("num"):
             unchanged += 1
             continue
+        # `_cell_text` reads an equation's `m:t` with the runs, so a
+        # number typeset as maths matched; `replace_in_para` edits runs
+        # only, and its refusal stopped the WHOLE table, every other
+        # cell unrewritten, over this one (2026-12-18). Skipped and
+        # named instead. Only a cell that needs a change gets here: one
+        # already at `places` is unchanged however it is set.
+        if m.group("num") not in visible_text(MATH_ZONE_RE.sub("", cell)):
+            typeset.append(_cell_text(cell).strip())
+            continue
+        if midpoint:
+            midpoints.append(_cell_text(cell).strip())
         rebuilt = cell
         for para in PARA_RE.finditer(cell):
             if m.group("num") not in visible_text(para.group(0)):
@@ -1052,7 +1085,7 @@ def set_decimals(xml: str, table: Table, places: int, *,
     for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]
     return (xml[:table.start] + body + xml[table.end:],
-            DecimalsReport(changed, unchanged, midpoints))
+            DecimalsReport(changed, unchanged, midpoints, typeset))
 
 
 # ----------------------------------------------------------- regrid -------
@@ -1421,10 +1454,16 @@ def bottom_border(xml: str, table: Table, *, val: str = "double",
     edits: list[tuple[int, int, str]] = []
     for tc in cells_of(last.group(0)):
         cell = tc.group(0)
-        if already.search(cell):
+        # The cell's OWN borders, never its content. A nested table's
+        # cell and a paragraph's `w:pBdr` spell a bottom edge
+        # `<w:bottom .../>` too, and the whole-cell search this replaced
+        # skipped the holder as "already ruled" over either one, or
+        # copied the INNER cell's other edges onto it (2026-12-18).
+        own = own_properties(cell, "tcPr")
+        existing = _EDGE_RE.search(live_properties(own[2])) if own else None
+        if existing and already.search(existing.group(0)):
             continue
         # keep whatever other edges the cell states, replace the bottom
-        existing = _EDGE_RE.search(cell)
         inner = ""
         if existing and not existing.group(0).endswith("/>"):
             inner = re.sub(r"<w:bottom [^>]*/>", "",

@@ -176,6 +176,41 @@ places line-wise today).
 
 **Workaround in use:** the 18 were replayed by hand as one-line cases
 (round scratch `kc_first_keys.py`, `kc_line_heads.py`).
+### S4 — a claim on a mutant cosmic-ray JOINED across lines cannot be verified as the sweep ran it
+<!-- status: open -->
+
+The sibling of the `replay_survivors` entry above, on the claims side.
+A survivor list shows a joined mutant's line as `became` renders it —
+the row and the one above as ONE line — so a claim written from the
+list has `was` the row and `line` the joined text, and
+`verify_equivalents.cases_for` applies it as a one-line replacement of
+the row. It reads no session file, by design, so it has no diff to
+replay. Measured 2026-12-18 with `kill_check._vet` on `_table_layout`
+(round scratch `verify_joined_probe.py`):
+
+- on a literal's FIRST key (`238:` in `_ARIAL_BOLD = _widths({`), the
+  case does not compile ("'{' was never closed") and is SKIPPED: a
+  correct claim cannot be verified at all;
+- on any other line (`389:` -> `390:`) it pastes the line above into
+  the row and verifies THAT. A dict forgives it — the pasted keys come
+  back with the same values, and the dict tested had 390 and not 389 —
+  but a list or a tuple would be checked a different length, a
+  mutation nobody argued.
+
+Loud in the first shape and accidentally right in the common second,
+so S4. No committed claim is affected: across every session file in
+the repo, 26 surviving mutants have a diff that spans lines, 4 are
+claimed (`find` row 409 twice, `snapshot` row 610 twice), and all 4 are
+the other shape — a one-line edit whose diff also redraws the blank
+line after it, which the one-line application gets exactly right.
+
+**Fix:** a claim could carry the joined mutant as a two-line `was`, or
+`mutation_survivors` could render such a survivor as the one-line edit
+it is (the joined text minus the line above), so that a claim keyed on
+it applies by line like any other. Until then, kill such a mutant
+rather than claim it — every one in the round was killable.
+
+**Workaround in use:** none needed; nothing is claimed in that shape.
 ### S3 — on Python 3.15 the "past 256" fixtures cannot tell `is` from `==`
 <!-- status: open -->
 

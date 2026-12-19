@@ -585,10 +585,12 @@ def probe_house_apply(parts: Package) -> Answers:
 
 
 def probe_table_layout(parts: Package) -> Answers:
-    """`booktabs`, `fit_columns`, `clone_row`, `keep_together`, `regrid`
-    and `set_decimals` on every table. The last two since 2026-12-16,
-    when the grid readers became one (`_xml.grid_cols`, `cell_span`) and
-    `reach` found no oracle that ran them."""
+    """`booktabs`, `fit_columns`, `clone_row`, `keep_together`, `regrid`,
+    `set_decimals` and `bottom_border` on every table. `regrid` and
+    `set_decimals` since 2026-12-16, when the grid readers became one
+    (`_xml.grid_cols`, `cell_span`) and `reach` found no oracle that ran
+    them; `bottom_border` since 2026-12-19, when it stopped reading the
+    whole cell for its rule and `reach` said the same."""
     from docxkit import tables  # noqa: PLC0415
     xml = parts[DOCUMENT].decode("utf-8")
     out: Answers = {}
@@ -598,7 +600,8 @@ def probe_table_layout(parts: Package) -> Answers:
         ("clone_row", lambda t: tables.clone_row(xml, t, 0)),
         ("keep_together", lambda t: tables.keep_together(xml, t)[0]),
         ("regrid", lambda t: tables.regrid(xml, t)[0]),
-        ("set_decimals", lambda t: tables.set_decimals(xml, t, 2)[0]))
+        ("set_decimals", lambda t: tables.set_decimals(xml, t, 2)[0]),
+        ("bottom_border", lambda t: tables.bottom_border(xml, t)[0]))
     for t in tables.read_all(xml)[:12]:
         for name, write in writers:
             key = f"table {t.index} {name}"

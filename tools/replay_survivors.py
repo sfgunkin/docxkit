@@ -47,6 +47,7 @@ session"; only the command line did not.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -121,6 +122,24 @@ def cases_for(module: Path, db: Path | None = None,
     text = "\n".join(counts.lines)
     cases: list[Case] = []
     for row, _col, operator, _outcome, diff in counts.real:
+        spanning = _spanning(diff)
+        if spanning is not None:
+            first, removed, added = spanning
+            if counts.lines[first - 1:first - 1 + len(removed)] != removed:
+                _tell(say, f"  -- L{row} {operator.split('.')[-1]}: "
+                           f"SKIPPED, the {len(removed)} lines its diff "
+                           f"removes are not the source's from L{first}")
+                continue
+            # The block as ONE anchor, so the replay is the edit the
+            # sweep ran. `kill_check._places` finds an anchor that spans
+            # lines like any other, and holds an indented one to whole
+            # lines at both ends.
+            old, new = "\n".join(removed), "\n".join(added)
+            offset = sum(len(line) + 1 for line in counts.lines[:first - 1])
+            nth = sum(1 for at in _places(text, old) if at < offset) + 1
+            cases.append((f"L{row} {operator.split('.')[-1]}",
+                          old, new, True, nth))
+            continue
         # cosmic-ray numbers rows from 1, as `mutation_survivors` reads
         # them (`lines[row - 1]`). Adding one here anchored every case on
         # the line AFTER its mutation, and the dry run said so: a
@@ -160,6 +179,68 @@ def cases_for(module: Path, db: Path | None = None,
         cases.append((f"L{row} {operator.split('.')[-1]}",
                       old, new, True, nth))
     return cases
+
+
+_HUNK_RE = re.compile(r"@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+def _spanning(diff: str | None) -> tuple[int, list[str], list[str]] | None:
+    """(first row, removed lines, added lines) of a mutation that rewrote
+    SEVERAL source lines into at least one; None for any other shape.
+
+    cosmic-ray re-renders the token it mutates, and on the first number
+    of a line inside a multi-line literal the token's newline-and-indent
+    prefix is lost: `_ARIAL_BOLD = _widths({` and `    238: "'", …` come
+    back as ONE line, `_ARIAL_BOLD = _widths({ 239: "'", …`. That joined
+    line is what the sweep ran, and what `became` renders. Built as a
+    case on the mutated row alone, it either did not compile (the
+    opening pasted inside the dict: SKIPPED) or pasted the line above
+    into this one, a different mutation, which then "died" to whatever
+    test noticed the duplicate: 4 and 14 of `_table_layout`'s bold width
+    tables on 2026-12-18 (BACKLOG). A loop header spread over two lines
+    under ZeroIterationForLoop is the same shape.
+
+    A mutation that adds NOTHING is not this: the operators that delete
+    their line replay as a deletion of it (`LINELESS_OPERATORS`), and a
+    RemoveDecorator diff also takes the blank lines above the decorator.
+    Rows count from the hunk header, so a diff without one (a test's
+    shorthand) is not read here.
+    """
+    lines = (diff or "").splitlines()
+    found = next(((i, m) for i, ln in enumerate(lines)
+                  if (m := _HUNK_RE.match(ln))), None)
+    if found is None:
+        return None
+    at, hunk = found
+    row = int(hunk.group(1))
+    removed: list[str] = []
+    added: list[str] = []
+    for ln in lines[at + 1:]:
+        if ln.startswith("\\"):               # "\ No newline at end of file"
+            continue
+        body = ln[1:].rstrip("\r")
+        if ln.startswith("-") and not added:
+            removed.append(body)
+        elif ln.startswith("+"):
+            added.append(body)
+        elif removed or added:
+            break                             # past the one change block
+        else:
+            row += 1                          # context above it
+    # A TRAILING line on both sides is context difflib drew inside the
+    # block: four claimed survivors of `find` and `snapshot` remove a
+    # call's last line and the blank line after it, and add both back
+    # with the first changed. That is a one-line edit, and the one-line
+    # path below replays it exactly: its anchor is the mutated row and
+    # its replacement the FIRST added line. A LEADING shared line is not
+    # trimmed, because that path would then replace the row with the
+    # unchanged line; as a block it replays exactly too.
+    while len(removed) > 1 and len(added) > 1 and removed[-1] == added[-1]:
+        removed.pop()
+        added.pop()
+    if len(removed) < 2 or not added:
+        return None
+    return row, removed, added
 
 
 def _tell(say: Callable[[str], None] | None, line: str) -> None:
