@@ -106,6 +106,7 @@ docxkit.citations	marker_bookmark
 docxkit.citations	masked_visible_text
 docxkit.citations	next_bookmark_id
 docxkit.citations	parse_reference
+docxkit.citations	references
 docxkit.citations	remove_outer_field
 docxkit.citations	repair_plan
 docxkit.citations	respan_link
