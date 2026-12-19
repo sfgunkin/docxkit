@@ -48,33 +48,6 @@ already fixed, and the batch was ordered off the stale list.
 
 ## Open
 
-### S3 — `verify_equivalents` hands a claim's `nth` to `kill_check`, which counts it differently
-<!-- status: open -->
-
-A claim's `nth` counts the lines that STRIP to its anchor
-(`verify_equivalents.anchored`); `kill_check._places` counts the line as
-written, indentation and all, and `cases_for` passed the one straight
-through as the other. Twins at different depths break it.
-`_table_layout`'s three `break`s sit at sixteen (`_cell_walk`), twelve
-(`set_decimals`) and sixteen (`_row_structure`) spaces: three to a
-claim, two and one to `kill_check`. Measured 2026-12-18:
-
-- `nth = 3` reached `kill_check` as "occurrence 3 of 2" and was SKIPPED,
-  so the claim could not be verified at all;
-- `nth = 2` as "occurrence 2 of 1", skipped the same way;
-- where the counts happen to fit — depths A, B, A with `nth = 2` — it
-  would have mutated the THIRD line and reported the second's argument
-  verified: a check of a line nobody argued for.
-
-No committed claim was affected: all four `nth` claims on master name
-the same occurrence either way (round scratch `nth_audit.py`). This
-round's would have been the first. Found by the `_table_layout`
-mutation sweep's triage (helper G).
-
-**Fix:** `cases_for` converts: the occurrence is the count of lines
-written EXACTLY as the anchored one, up to it (`_occurrence`). Test:
-`test_a_claim_s_nth_names_the_SAME_line_to_kill_check`, which kills the
-old handoff (`kill_check`, 2026-12-18).
 ### S2 — `bottom_border` reads the WHOLE last-row cell for its rule, not the cell's own `w:tcPr`
 <!-- status: open -->
 
