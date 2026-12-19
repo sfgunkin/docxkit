@@ -16,7 +16,7 @@ sees and a "did it raise?" assertion does not.
 from __future__ import annotations
 
 import pytest
-from conftest import dele, ins, para, run
+from conftest import PAST_THE_INT_CACHE, dele, ins, para, run
 
 from docxkit import text_of
 from docxkit.edit import insert_in_para
@@ -201,20 +201,26 @@ def test_the_position_is_after_EVERY_zero_width_run_that_ends_there():
     assert out.index('<w:footnoteReference w:id="11"/>') < out.index("sharply")
 
 
-LONG = ("The share of workers aged 55 and over rose steadily across the "
-        "region over the decade, and the gradient by education widened "
-        "in every country that reformed its pension rules early, which "
-        "the next table sets out in full for each of the twenty-eight "
-        "countries in the sample. ")
+#: One sentence (273 characters) was past the small-int cache through
+#: 3.14 and is inside it on 3.15, which caches to 1024; repeated to
+#: `PAST_THE_INT_CACHE`, every offset at its end is a fresh int object
+#: on whichever interpreter runs it.
+_SENTENCE = ("The share of workers aged 55 and over rose steadily across "
+             "the region over the decade, and the gradient by education "
+             "widened in every country that reformed its pension rules "
+             "early, which the next table sets out in full for each of "
+             "the twenty-eight countries in the sample. ")
+LONG = _SENTENCE * (PAST_THE_INT_CACHE // len(_SENTENCE) + 1)
 
 
 def test_the_END_of_a_LONG_paragraph_is_still_its_end():
     """`at == cursor` mutated to `at is cursor` passes every short
-    fixture, because CPython interns integers to 256 and no test
-    paragraph was longer than that. Two computed offsets that are equal
-    must compare equal at any length.
+    fixture, because CPython interns integers to 256 (to 1024 since
+    3.15) and no test paragraph was longer than that. Two computed
+    offsets that are equal must compare equal at any length.
     """
-    assert len(LONG) > 256, "the fixture no longer tests what it says"
+    assert len(LONG) >= PAST_THE_INT_CACHE, \
+        "the fixture no longer tests what it says"
     p = para(run(LONG))
 
     out = insert_in_para(p, len(LONG), "Table 4 has it.")
@@ -224,7 +230,7 @@ def test_the_END_of_a_LONG_paragraph_is_still_its_end():
 
 @pytest.mark.parametrize("lead", [
     pytest.param("", id="short"),
-    pytest.param(LONG, id="past_256"),
+    pytest.param(LONG, id="past_the_int_cache"),
 ])
 def test_the_end_of_a_paragraph_is_OUTSIDE_a_trailing_tracked_insertion(lead):
     """The third member of the family the hyperlink and the bookmark are
@@ -242,7 +248,7 @@ def test_the_end_of_a_paragraph_is_OUTSIDE_a_trailing_tracked_insertion(lead):
 
 @pytest.mark.parametrize("lead", [
     pytest.param("", id="short"),
-    pytest.param(LONG, id="past_256"),
+    pytest.param(LONG, id="past_the_int_cache"),
 ])
 def test_the_end_of_a_paragraph_is_BEFORE_a_trailing_tracked_deletion(lead):
     """A deletion shows nothing, so the paragraph's text ends BEFORE it
@@ -274,10 +280,12 @@ def test_an_insert_INSIDE_a_tracked_insertion_joins_it():
 
 def test_the_END_of_a_long_paragraph_that_ENDS_on_an_equation():
     """The paragraph's end is `len(visible_text(...))` and the caller's
-    offset is its own int: equal past 256 and not the same object, where
-    an identity test sent the words to the maths search instead, to be
-    refused as an offset inside an equation the paragraph has ended."""
-    assert len(LONG) > 256, "the fixture no longer tests what it says"
+    offset is its own int: equal past the small-int cache and not the
+    same object, where an identity test sent the words to the maths
+    search instead, to be refused as an offset inside an equation the
+    paragraph has ended."""
+    assert len(LONG) >= PAST_THE_INT_CACHE, \
+        "the fixture no longer tests what it says"
     p = "<w:p>" + run(LONG) + MATH.format("x") + "</w:p>"
 
     out = insert_in_para(p, len(LONG) + 1, " holds")

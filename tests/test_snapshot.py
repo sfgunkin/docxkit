@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from conftest import (
+    PAST_THE_INT_CACHE,
     dele,
     field,
     ins,
@@ -484,14 +485,16 @@ def test_INSERTIONS_count_PARAGRAPHS_and_a_TABLE_is_not_one():
         snap.snapshot(make_parts(body), insertions=(2,))
 
 
-def test_INSERTIONS_past_256_at_ONE_place_are_counted_by_VALUE():
-    """CPython caches the ints up to 256, so an identity test on the
-    counts reads as `<` until the 257th insertion at one place, where the
-    two 257s — one counted by `Counter`, one by the walk — are different
-    objects. Two baseline paragraphs with 257 each: an identity test
-    mislabels ¶2 as one more insertion after ¶1, or refuses the list at
-    its end, when it fits exactly."""
-    n = 257
+def test_INSERTIONS_past_the_int_cache_at_ONE_place_are_counted_by_VALUE():
+    """CPython caches the small ints, so an identity test on the counts
+    reads as `<` until the first insertion count past the cache, where
+    the two counts — one by `Counter`, one by the walk — are different
+    objects. Two baseline paragraphs with that many each: an identity
+    test mislabels ¶2 as one more insertion after ¶1, or refuses the list
+    at its end, when it fits exactly. The cache ends at 256 through 3.14
+    and at 1024 on 3.15, where the 257 this held let both `is not`
+    mutants pass (2026-12-19), so `n` is the bound, measured."""
+    n = PAST_THE_INT_CACHE
     body = "".join(para(run("x")) for _ in range(2 * (n + 1)))
 
     got = snap.snapshot(make_parts(body), insertions=(1,) * n + (2,) * n)
@@ -758,17 +761,20 @@ def test_a_label_Word_FRAGMENTED_across_runs_is_one_label():
     assert r.crossing == ("Sen 1999",)
 
 
-#: Three hundred characters of prose: past 256, where CPython stops
-#: caching ints and an identity test on two offsets stops reading as `==`.
-FILLER = "word " * 60
+#: Prose past the small-int cache, where CPython stops sharing ints and
+#: an identity test on two offsets stops reading as `==`. The cache ends
+#: at 256 through 3.14 and at 1024 on 3.15, where the 300 characters this
+#: held let `is` pass both tests that use it (2026-12-19): sized from the
+#: bound.
+FILLER = "word " * (PAST_THE_INT_CACHE // 5 + 1)
 
 
 def test_CROSSING_names_each_of_TWO_links_whole_far_into_a_paragraph():
     """Two links, the second fragmented across runs, and an anchor that
     crosses only the second: its two runs are one label, named whole, and
     neither the first link nor the prose between the two joins it. Past
-    offset 256, where an identity test on two offsets stops reading as
-    `==`."""
+    the int cache (`FILLER`), where an identity test on two offsets stops
+    reading as `==`."""
     fragmented = ('<w:hyperlink w:anchor="Deaton2013">'
                   + LINK_RUN.format("Deaton ") + LINK_RUN.format("2013")
                   + "</w:hyperlink>")
@@ -890,8 +896,9 @@ def test_CROSSING_agrees_with_replace_in_para_on_EVERY_anchor(shape):
 def test_a_note_MARKER_inside_the_span_is_not_a_FORMAT():
     """A footnote reference is a run of no visible width with properties
     of its own, and it formats no character the anchor holds, so it is
-    skipped. Past offset 256: below it a zero-width run's start and end
-    are one cached int, and an identity test skips it just the same."""
+    skipped. Past the int cache (`FILLER`): inside it a zero-width run's
+    start and end are one cached int, and an identity test skips it just
+    the same."""
     marker = ('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>'
               '<w:footnoteReference w:id="2"/></w:r>')
     parts = make_parts(para(run(FILLER, preserve=True), run("claim"),

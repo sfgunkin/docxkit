@@ -620,7 +620,7 @@ space before the citation, and every text-identity assertion in the
 suite passes straight over it, because an empty run carries no
 characters. Count runs, not text, wherever a rewrite chooses boundaries.
 
-### `is not` is not `!=`, above 256
+### `is not` is not `!=`, past the small-int cache
 
 `structure_diff` compared two counts with `!=`. Python caches integers
 up to 256 and creates the rest, so two counts of 300 are equal and are
@@ -630,7 +630,21 @@ raises on it under `reject_check`. A paper with 300 table rows is an
 ordinary paper. The mutation tool substitutes `is`/`is not` freely and
 most of the time it is genuinely equivalent — the exception is any
 comparison of COUNTS, and the fixture that tells them apart needs the
-count above 256.
+count past the cache.
+
+**The cache's end moves.** It was 256 through 3.14; 3.15 keeps one
+object per int up to 1024, so every fixture sized "just past 256" (257,
+300, 400) went inside it there and stopped telling `is` from `==`,
+while still passing (found 2026-12-18; 71 tests in 32 files resized by
+the next day, each target kill-checked at the old size and then at the
+new one, and two of those tests found to kill nothing at any size).
+Size such a fixture from `conftest.PAST_THE_INT_CACHE`, which is
+measured at import — never from a number written down — and confirm it
+by applying the identity mutant and watching the test fail on the
+interpreter in hand. An argument that a mutant is EQUIVALENT may lean
+on the cache covering at least -5..256; one that needs two equal ints
+past 256 to be distinct is true on one interpreter only (see the note
+at the top of `tools/equivalents.toml`).
 
 ### Two more shapes worth naming
 

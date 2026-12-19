@@ -13,7 +13,7 @@ docstring says which.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, para, row, run, table
+from conftest import PAST_THE_INT_CACHE, make_parts, para, row, run, table
 from lxml import etree
 
 from docxkit import repack
@@ -1196,9 +1196,11 @@ def test_a_HEADING_STYLED_cell_does_not_end_the_reference_list():
 
 def test_back_to_back_OWNERS_the_second_is_not_offered_where_it_is():
     """Two landscape tables share a break: Table 1's closing one is Table
-    2's opening one, which is where Table 2's span starts. Past index 256,
-    so that `ms is j` is not `ms == j` by accident of CPython's cache."""
-    filler = "".join(P(f"filler {k}") for k in range(300))
+    2's opening one, which is where Table 2's span starts. Past the
+    small-int cache, so that `ms is j` is not `ms == j` by accident of it
+    — 256 through 3.14, 1024 on 3.15, which is why the filler is
+    `PAST_THE_INT_CACHE` long, measured rather than written down."""
+    filler = "".join(P(f"filler {k}") for k in range(PAST_THE_INT_CACHE))
     doc = parts(filler + P("Table 1 and Table 2 show it.") + SECT()
                 + P("Table 1. A") + table(row("a")) + SECT(True)
                 + P("Table 2. B") + table(row("b")) + SECT(True)
@@ -1408,14 +1410,16 @@ def test_a_tables_end_is_the_sheet_of_its_LAST_character():
     assert (landing.first, landing.last) == (3, 4)
 
 
-def test_blame_past_sheet_256_compares_sheet_NUMBERS():
-    """`x.first == n + 1`: past 256 two equal ints computed apart are two
-    objects, and identity then blames nobody."""
-    blamed = repack._blame([int("280")],
-                           [repack.Landing("Figure 1", int("281"),
-                                           int("281"), int("280"))])
+def test_blame_past_the_int_cache_compares_sheet_NUMBERS():
+    """`x.first == n + 1`: past the int cache two equal ints computed
+    apart are two objects, and identity then blames nobody. At 280, which
+    3.15 caches, it blamed the right exhibit by accident."""
+    n = PAST_THE_INT_CACHE
+    blamed = repack._blame([int(str(n))],
+                           [repack.Landing("Figure 1", int(str(n + 1)),
+                                           int(str(n + 1)), int(str(n)))])
 
-    assert blamed == {280: 0}
+    assert blamed == {n: 0}
 
 
 def test_a_block_at_index_ZERO_does_not_read_the_last_child_as_its_break():
@@ -1467,10 +1471,10 @@ def test_an_exhibit_INSIDE_the_reference_list_is_a_place_by_its_end_only():
                                         "Appendix prose."]
 
 
-def test_the_paragraph_ALREADY_followed_is_skipped_past_256():
-    """`j == ms - 1`: that trial could only say "no change". Past index
-    256 the two numbers are two objects, and identity offers it first."""
-    filler = "".join(P(f"filler {k}") for k in range(300))
+def test_the_paragraph_ALREADY_followed_is_skipped_past_the_int_cache():
+    """`j == ms - 1`: that trial could only say "no change". Past the int
+    cache the two numbers are two objects, and identity offers it first."""
+    filler = "".join(P(f"filler {k}") for k in range(PAST_THE_INT_CACHE))
     doc = parts(filler + P("Figure 1 shows it.") + P("Just before.")
                 + P("Figure 1. Cap") + IMG + P("After."))
 
@@ -1485,10 +1489,11 @@ def test_a_BLANK_paragraph_between_two_places_is_not_one():
     assert _places(doc, "Figure 1") == ["prose", "more"]
 
 
-def test_a_block_ending_the_document_on_a_break_is_read_past_256():
-    """The break-at-the-end case above, behind 300 paragraphs: `j + 1 <
-    len(kids)` compares two ints past CPython's cache."""
-    filler = "".join(P(f"filler {k}") for k in range(300))
+def test_a_block_ending_the_document_on_a_break_is_read_past_the_int_cache():
+    """The break-at-the-end case above, behind `PAST_THE_INT_CACHE`
+    paragraphs: `j + 1 < len(kids)` compares two ints past CPython's
+    cache."""
+    filler = "".join(P(f"filler {k}") for k in range(PAST_THE_INT_CACHE))
     doc = parts(filler + P("Figure 1 and Table 1 show it.")
                 + P("Figure 1. Cap") + IMG + P("Portrait prose.") + SECT()
                 + P("Table 1. T") + table(row("cell")) + SECT(True))
@@ -1735,13 +1740,13 @@ def test_a_move_answers_the_index_its_caption_LANDED_on(body, target,
     assert at == landed
 
 
-def test_a_move_past_index_256_is_measured_as_THAT_exhibit():
+def test_a_move_past_the_int_cache_is_measured_as_THAT_exhibit():
     """`e.caption_at == caption_at` in `_moved` and `y.caption_at ==
     moved_to` in the trial. The first index is read by one `exhibits`
     call and looked for in another's, the second is computed from where
-    the block went, so past 256 each side is its own object: identity
-    finds no exhibit to move, and then no landing to read."""
-    filler = "".join(P(f"filler {k}") for k in range(300))
+    the block went, so past the int cache each side is its own object:
+    identity finds no exhibit to move, and then no landing to read."""
+    filler = "".join(P(f"filler {k}") for k in range(PAST_THE_INT_CACHE))
     calls = []
 
     def render(_p):
@@ -1755,4 +1760,5 @@ def test_a_move_past_index_256_is_measured_as_THAT_exhibit():
 
     assert rep.problems == []
     assert [(m.name, m.after, m.target, m.drift, m.gain)
-            for m in rep.moves] == [("Figure 1", "z", 303, 1, 1)]
+            for m in rep.moves] == [
+        ("Figure 1", "z", PAST_THE_INT_CACHE + 3, 1, 1)]

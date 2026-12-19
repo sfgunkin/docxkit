@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import IO, Any
 
 import pytest
+from conftest import PAST_THE_INT_CACHE
 
 from docxkit.pages import (
     Sheet,
@@ -877,19 +878,23 @@ def test_a_number_in_the_HEADER_band_is_read(tmp_path):
 
 def test_a_JUMP_is_reported_on_page_numbers_ABOVE_the_int_cache(tmp_path):
     """`now > was + 1` — and `is not` in its place is true of every pair
-    of ints CPython does not cache, so a document whose folios pass 256
-    reports a jump between every consecutive sheet.
+    of ints CPython does not cache, so a document whose folios pass the
+    cache reports a jump between every consecutive sheet. The cache ends
+    at 256 through 3.14 and at 1024 on 3.15, so the folios start at
+    `PAST_THE_INT_CACHE`, measured rather than written down: at 300,
+    3.15 let `is not` pass.
 
-    A thesis reaches page 257. So does a long appendix, which is exactly
-    the part of a document nobody rereads."""
-    rows = [Sheet(number=n, orientation="portrait", printed=p,
+    A thesis reaches page 257, and a long appendix carries a document on
+    from there — exactly the part of it nobody rereads."""
+    p = PAST_THE_INT_CACHE
+    rows = [Sheet(number=n, orientation="portrait", printed=printed,
                   blank=False)
-            for n, p in ((1, 300), (2, 301), (3, 305))]
+            for n, printed in ((1, p), (2, p + 1), (3, p + 5))]
 
     found = problems(rows)
 
     assert len(found) == 1, found
-    assert "JUMP" in found[0] and "301 -> 305" in found[0]
+    assert "JUMP" in found[0] and f"{p + 1} -> {p + 5}" in found[0]
 
 
 # --- what is left in pages.py, and why ----------------------------------
@@ -904,7 +909,8 @@ def test_a_JUMP_is_reported_on_page_numbers_ABOVE_the_int_cache(tmp_path):
 # `elif now > was + 1` -> `!= was + 1`. The branch is only reached when
 # `now > was` (the `if` above catches the restart), so "not exactly one
 # more" and "more than one more" are the same question there. The
-# IDENTITY spelling of it is a real defect and is tested, at 300.
+# IDENTITY spelling of it is a real defect and is tested, past the int
+# cache (`PAST_THE_INT_CACHE`: 300 was enough through 3.14, not on 3.15).
 
 
 def test_a_MISSING_pymupdf_names_the_extra_that_installs_it(monkeypatch):
@@ -1221,22 +1227,25 @@ def test_a_caption_on_an_ODD_sheet_index_is_named_and_followed(
     assert caption_problems(_figure_parts(), rows, texts) == [found]
 
 
-def test_a_caption_on_the_LAST_of_300_sheets_is_not_followed_past_it():
+def test_a_caption_on_the_LAST_of_many_sheets_is_not_followed_past_it():
     """Whether a sheet follows the caption's is a comparison of two ints,
-    and past 256 CPython builds a new object for each, so two equal counts
-    compared by identity differ and the walk reads a sheet after the last.
-    The texts stand in for a render of three hundred sheets, which is all
-    `_placed_captions` reads of one."""
+    and past the int cache — 256 through 3.14, 1024 on 3.15 — CPython
+    builds a new object for each, so two equal counts compared by
+    identity differ and the walk reads a sheet after the last. The texts
+    stand in for a render of `PAST_THE_INT_CACHE` sheets, which is all
+    `_placed_captions` reads of one; three hundred stopped being enough
+    on 3.15."""
     from docxkit.pages import _placed_captions
 
-    texts = [_PROSE[0]] * 299 + [" ".join(_CAPTION_LINES)]
+    n = PAST_THE_INT_CACHE
+    texts = [_PROSE[0]] * (n - 1) + [" ".join(_CAPTION_LINES)]
     parts = _figure_parts()
 
     placed = _placed_captions(
         parts["word/document.xml"].decode("utf-8"),
         parts["word/_rels/document.xml.rels"].decode("utf-8"), texts)
 
-    assert placed == [("Figure 2", 299, 299, True)]
+    assert placed == [("Figure 2", n - 1, n - 1, True)]
 
 
 @pytest.mark.parametrize("past", [0, 1])
@@ -1284,10 +1293,12 @@ def test_a_render_SHORTER_than_expected_is_reported_too():
         "the render has 5 sheet(s), not the 7 expected"]
 
 
-def test_a_render_of_300_sheets_that_MATCHES_the_count_is_not_reported():
-    """Past 256 CPython builds a new object for each int, so a count of
-    300 compared by identity with an expected 300 reads as the wrong
-    length."""
-    rows = [Sheet(n, "portrait", n, False) for n in range(1, 301)]
+def test_a_render_PAST_the_int_cache_that_MATCHES_the_count_is_not_reported():
+    """Past the int cache — 256 through 3.14, 1024 on 3.15, hence
+    `PAST_THE_INT_CACHE` sheets — CPython builds a new object for each
+    int, so a count compared by identity with an equal expected count
+    reads as the wrong length."""
+    n = PAST_THE_INT_CACHE
+    rows = [Sheet(k, "portrait", k, False) for k in range(1, n + 1)]
 
-    assert problems(rows, expect_sheets=300) == []
+    assert problems(rows, expect_sheets=n) == []

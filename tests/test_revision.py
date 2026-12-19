@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 from conftest import (
     NS,
+    PAST_THE_INT_CACHE,
     comment,
     document,
     make_parts,
@@ -6120,10 +6121,14 @@ def test_an_equation_that_KEPT_its_glyph_is_not_reported_for_a_new_twin():
 
 def test_every_lost_note_is_NAMED_past_the_small_int_cache():
     """`len(named) < gone`: with `is not` there, two equal counts that
-    are two objects — which is every int past 256 — add a line saying
-    "0 more, unnamed" to a report that named all of them. A note
-    apparatus of that size is ordinary: LE's runs past two hundred."""
-    texts = [f"note {i}" for i in range(300)]
+    are two objects — every int past the small-int cache — add a line
+    saying "0 more, unnamed" to a report that named all of them. A note
+    apparatus of that size is ordinary: LE's runs past two hundred. The
+    cache ends at 256 through 3.14 and at 1024 on 3.15, where the 300
+    notes this held let `is not` pass (2026-12-19), so the count is the
+    interpreter's bound, measured."""
+    n = PAST_THE_INT_CACHE
+    texts = [f"note {i}" for i in range(n)]
     prev = make_parts(para(run("body")), footnotes=notes(
         "footnotes", *[note(t, nid=i + 2) for i, t in enumerate(texts)]))
     working = make_parts(para(run("body")),
@@ -6131,7 +6136,7 @@ def test_every_lost_note_is_NAMED_past_the_small_int_cache():
 
     out = revision._lost_notes(working, prev)
 
-    assert len(out) == 300
+    assert len(out) == n
     assert not any("unnamed" in str(loss) for loss in out)
 
 

@@ -993,8 +993,9 @@ def test_to_frame_pads_a_row_missing_MORE_than_one_cell():
 #   handed back the whole element for any index. It raises now, so they
 #   are killed by the tests that already walk those calls.
 # * `len(r) is not index` in `column`. Both sides are small ints, and
-#   CPython hands out one object for each below 257; a table with more
-#   than 256 columns is not a table.
+#   CPython hands out one object for each up to 256 (1024 since 3.15:
+#   the bound moves, and only ever up); a table with more than 256
+#   columns is not a table.
 # * `xml.find("<w:tbl>", pos) != -1` written `> -1` and `is not -1`.
 #   `find` answers -1 or an offset, and -1 is one of the integers
 #   CPython caches.

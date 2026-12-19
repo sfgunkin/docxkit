@@ -4005,10 +4005,15 @@ def test_a_BODY_LEVEL_marker_is_placed_by_the_entry_below_it():
 #   paragraph begins with its own `<w:p>` tag — so `pos` is never the
 #   paragraph's first offset nor its last, and every one of those
 #   readings agrees on the paragraphs that exist.
-# * `at.index != owner.index` written `is not`: two paragraph indices,
-#   and CPython hands out one object per integer below 257. A document
-#   with 257 reference entries would part them; none of these papers
-#   has 40.
+# * `at.index != owner.index` written `is not`: equivalent at ANY size,
+#   and not because of the small-int cache. Both are entries of the one
+#   list, and an index is a paragraph position in the whole document,
+#   which a long paper's reference list does take past 256, or 1024.
+#   Equal indices name the same entry, so the same `index` object; two
+#   entries have different indices, and different ints are never one
+#   object. This note used to argue from the cache and an entry count
+#   ("none of these papers has 40"), which was the wrong quantity
+#   (2026-12-19); `tools/equivalents.toml` had the right argument.
 
 
 # `citations.py` itself measured 5.6 % (6/107) the same day, and all six
@@ -4021,7 +4026,7 @@ def test_a_BODY_LEVEL_marker_is_placed_by_the_entry_below_it():
 #   itself, and the pair inside the ORPHAN/REF-WITHOUT-CITE arm is "O"
 #   against "R".
 # * `print("=" * 60)` at 59 and 61 — the width of a rule, which is the
-#   cosmetic third of the three kinds CONTRIBUTING names.
+#   cosmetic third of the three kinds docs/mutation-testing.md names.
 
 
 # --------------------------------- a paper wired under ANOTHER scheme ---

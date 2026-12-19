@@ -23,7 +23,7 @@ from collections.abc import Callable
 from enum import StrEnum
 
 import pytest
-from conftest import para, run
+from conftest import PAST_THE_INT_CACHE, para, run
 
 from docxkit import _xml, edit
 from docxkit.edit import (
@@ -614,14 +614,19 @@ def test_the_helpers_a_paper_needs_are_DECLARED(name):
 # run beside it, and an equation that is not the paragraph's only one.
 
 #: Long enough that every offset after it is a fresh int object: `is`
-#: and `==` agree on 0..256 and nowhere else. It holds none of the
-#: anchors the tests below look for.
-PAST_THE_CACHE = ("Discipline practices vary widely across the region; "
-                  "the gradient by education is steeper in the countries "
-                  "that reformed their family codes earliest, which the "
-                  "next table sets out in full for each of the "
-                  "twenty-eight countries in the sample, alongside the "
-                  "standard errors of every estimate reported. ")
+#: and `==` agree inside CPython's small-int cache and nowhere else —
+#: 0..256 through 3.14, 0..1024 on 3.15, where one copy of this prose
+#: (299 characters) let every identity mutant below pass. So it repeats
+#: until it reaches `PAST_THE_INT_CACHE`, the bound this interpreter
+#: has, measured rather than written down. It holds none of the anchors
+#: the tests below look for.
+_PROSE = ("Discipline practices vary widely across the region; "
+          "the gradient by education is steeper in the countries "
+          "that reformed their family codes earliest, which the "
+          "next table sets out in full for each of the "
+          "twenty-eight countries in the sample, alongside the "
+          "standard errors of every estimate reported. ")
+PAST_THE_CACHE = _PROSE * (PAST_THE_INT_CACHE // len(_PROSE) + 1)
 
 
 def sized(text: str, size: int) -> str:
@@ -670,10 +675,12 @@ def test_a_label_the_replacement_says_LESS_often_than_old_is_ambiguous():
                               "It is cited (Sen 1999).")
 
 
-def test_label_COUNTS_past_256_are_compared_by_value():
-    """301 mentions of the label's text in `old` and in `new` — the counts
-    agree, and `len()` hands back a fresh object for each past 256."""
-    prose = "ab " * 300
+def test_label_COUNTS_past_the_int_cache_are_compared_by_value():
+    """`PAST_THE_INT_CACHE` + 1 mentions of the label's text in `old` and
+    in `new` — the counts agree, and `len()` hands back a fresh object
+    for each past the small-int cache: 256 through 3.14, 1024 on 3.15,
+    where the 301 this held let `is not` pass."""
+    prose = "ab " * PAST_THE_INT_CACHE
     link = link_element("Ab", "ab")
     p = para(run(prose + "("), link, run(")."))
 
@@ -783,7 +790,8 @@ def test_a_match_that_only_TOUCHES_an_empty_field_is_not_refused(old, new,
     pytest.param("", "A cl", "The cl", "The claim here and now.",
                  id="wholly_before_it"),
     pytest.param(PAST_THE_CACHE, "A claim", "The point",
-                 "The point here and now.", id="ending_on_it_past_256"),
+                 "The point here and now.",
+                 id="ending_on_it_past_the_int_cache"),
 ])
 def test_a_match_that_does_not_REACH_an_empty_field_is_not_refused(lead, old,
                                                                    new, want):
@@ -797,10 +805,10 @@ def test_a_match_that_does_not_REACH_an_empty_field_is_not_refused(lead, old,
     assert visible_text(replace_in_para(p, old, new)) == lead + want
 
 
-def test_an_empty_field_PAST_256_characters_is_still_EMPTY():
+def test_an_empty_field_PAST_THE_INT_CACHE_is_still_EMPTY():
     """A run shows nothing when its span starts and ends at one offset —
-    equal, and past 256 not the same object, which read as a field with
-    a result and let the match through."""
+    equal, and past the small-int cache not the same object, which read
+    as a field with a result and let the match through."""
     p = para(run(PAST_THE_CACHE + "A claim"), EMPTY_RESULT_REF,
              run(" here."))
 
@@ -852,12 +860,13 @@ def test_a_field_WHOLE_in_one_run_is_read_at_that_run():
     pytest.param("Sen 1999 and others", "(Sen 1999 and others).",
                  id="after_the_label"),
 ])
-def test_an_EMPTY_piece_past_256_characters_still_gets_its_words(new, want):
+def test_an_EMPTY_piece_past_the_int_cache_still_gets_its_words(new, want):
     """The piece's two ends are one offset reached two ways — `old`'s
     start and the label's, or the label's end in two run walks — and
-    past 256 they are equal and not identical. Asked by identity, the
-    words before the label were silently dropped and the words after it
-    were refused as "between two labels with an equation"."""
+    past the small-int cache they are equal and not identical. Asked by
+    identity, the words before the label were silently dropped and the
+    words after it were refused as "between two labels with an
+    equation"."""
     p = para(run(PAST_THE_CACHE + "("), SEN, run(")."))
 
     out = replace_keeping_links(p, "Sen 1999", new)
@@ -951,10 +960,10 @@ def test_a_marker_inside_a_run_that_does_not_OPEN_the_paragraph():
         replace_keeping_links(p, "Sen 1999", "see Sen 1999")
 
 
-def test_a_marker_where_new_words_go_PAST_256_characters_is_refused():
+def test_a_marker_where_new_words_go_PAST_THE_INT_CACHE_is_refused():
     """The marker's zero width is `start == stop` of ONE run, and its
-    place is an offset computed elsewhere: past 256, identity says
-    neither, and the words went in with no refusal."""
+    place is an offset computed elsewhere: past the small-int cache,
+    identity says neither, and the words went in with no refusal."""
     p = para(run(PAST_THE_CACHE + "("), SEN, FN_REF, run(")."))
 
     with pytest.raises(AnchorError, match="footnote 11"):
@@ -1070,7 +1079,7 @@ def test_an_offset_inside_the_FIRST_of_two_equations_is_refused_promptly():
     assert "inside an equation" in str(got["error"])
 
 
-def test_insert_before_an_equation_PAST_256_characters():
+def test_insert_before_an_equation_PAST_THE_INT_CACHE():
     """A zero-width marker at the offset and an equation after it, both
     past the cache: the marker's start and stop, and the equation's
     offset and the caller's, are equal and not identical."""
@@ -1085,7 +1094,7 @@ def test_insert_before_an_equation_PAST_256_characters():
 
 
 # Two tests of this round's first half were deleted here on 2026-09-18,
-# measured rather than argued: the ordinary offsets past 256 characters
+# measured rather than argued: the ordinary offsets past the int cache
 # (`test_insert_spans.py::test_the_END_of_a_LONG_paragraph_is_still_its_end`
 # and `..._a_run_BOUNDARY_in_a_long_paragraph_is_still_a_boundary` pin
 # both) and the append that must land after the LAST of three runs

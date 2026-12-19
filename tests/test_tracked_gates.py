@@ -1390,8 +1390,8 @@ def test_a_build_verifies_in_word_and_closes_the_compare_UNSAVED(
 #   `if len(out) >= limit` -> `==`, and -> `is`. `out` grows one finding
 #   at a time and the check runs after each, so it meets the limit
 #   exactly and never passes it; `is` adds the small-int cache, and a
-#   caller asking for more than 256 findings has already given up on
-#   reading them.
+#   caller asking for more findings than it holds — 256 through 3.14,
+#   1024 on 3.15 — has already given up on reading them.
 #
 #   `if report.body_revisions != report.revisions` -> `<`. ARGUED WRONG,
 #   and killed on 2026-09-17. The argument was "Word's count walks the
@@ -1404,8 +1404,11 @@ def test_a_build_verifies_in_word_and_closes_the_compare_UNSAVED(
 #   (`test_Word_counting_MORE_than_the_package_is_said_aloud_too`,
 #   `test_the_count_note_reads_Word_AFTER_the_math_pass`). The identity
 #   spelling of the same comparison is tested too, above the small-int
-#   cache, because that one differs on any batch of 257 revisions or
-#   more.
+#   cache, because that one differs on any batch past it — 257
+#   revisions through 3.14, 1025 on 3.15 — so the test in
+#   test_tracked_build.py
+#   (`test_a_body_only_count_is_not_reported_as_the_whole_batch`) is
+#   sized from `conftest.PAST_THE_INT_CACHE`.
 
 
 # --- the parts the gates SIMULATE, and the parts they used to READ -------

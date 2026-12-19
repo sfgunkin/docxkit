@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import NS, make_parts, note, notes, para, run
+from conftest import NS, PAST_THE_INT_CACHE, make_parts, note, notes, para, run
 
 from docxkit import refstyle
 from docxkit._cite_grammar import Reference
@@ -3009,27 +3009,32 @@ def test_a_misfiled_entry_is_told_BOTH_neighbours_it_belongs_between():
                              'it files between "Anders" and "Currie"')
 
 
-def test_a_list_of_MORE_THAN_256_entries_still_finds_its_own_end():
-    """The count comparison CONTRIBUTING names: Python caches integers
-    to 256 and builds the rest, so `j + 1` and `len(order)` are the same
-    object below that and merely equal above it. Under `is not` the
-    guard stops recognising the end of the list and the lookup runs off
-    it — on a bibliography of 300, which is an ordinary literature
-    review.
+def test_a_list_LONGER_than_the_int_cache_still_finds_its_own_end():
+    """The count comparison docs/mutation-testing.md names: Python
+    caches integers up to a bound and builds the rest, so `j + 1` and
+    `len(order)` are the same object below it and merely equal above it.
+    Under `is not` the guard stops recognising the end of the list and
+    the lookup runs off it. The bound moves — 256 through 3.14, where a
+    bibliography of 300, an ordinary literature review, was past it;
+    1024 on 3.15, which caches 300 — so the list is `PAST_THE_INT_CACHE`
+    long, measured rather than written down, and numbered in four digits
+    to stay in order.
 
     Called directly rather than through `audit`: the arithmetic is the
-    subject, and 300 paragraphs of Word XML would be a slow way to ask
-    about it."""
+    subject, and a thousand paragraphs of Word XML would be a slow way to
+    ask about it."""
     from docxkit.refstyle import _order_findings
 
-    entries = [_ref(f"Author{i:03d}", "2001", i + 1) for i in range(300)]
-    entries.append(_ref("Zzz", "2001", 301))
+    n = PAST_THE_INT_CACHE
+    entries = [_ref(f"Author{i:04d}", "2001", i + 1) for i in range(n)]
+    entries.append(_ref("Zzz", "2001", n + 1))
     entries.insert(0, entries.pop())          # the last name, filed first
 
     found = _order_findings(entries)
 
     assert [i.message for i in found] == [
-        '"Zzz" is out of alphabetical order — it files after "Author299"']
+        '"Zzz" is out of alphabetical order — it files after '
+        f'"Author{n - 1:04d}"']
 
 
 @pytest.mark.timeout(20)

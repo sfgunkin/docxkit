@@ -4,10 +4,10 @@
 9.5 % and 10.1 %, and the shapes the suite had not built: an anchor the
 redline ADDS rather than loses, an equation longer than its quote, a
 difference whose clean side sorts first, two strings that part only in
-length, a paper with more than 256 equations, Word counting MORE body
-revisions than the package holds, and the accept-side refusals for a
-lost note and an unaccepted paragraph, which no build in the suite had
-tripped.
+length, a paper with more equations than the small-int cache holds
+(256 through 3.14, 1024 on 3.15), Word counting MORE body revisions
+than the package holds, and the accept-side refusals for a lost note
+and an unaccepted paragraph, which no build in the suite had tripped.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import re
 from collections import Counter
 
 import pytest
-from conftest import ins, make_parts, para, run
+from conftest import PAST_THE_INT_CACHE, ins, make_parts, para, run
 from test_tracked_gates import MARK, _compare_output
 
 from docxkit._report import Report, Severity
@@ -346,10 +346,13 @@ def test_EQUAL_paragraph_lists_never_reach_the_matcher(monkeypatch):
                                     make_parts(body)) == []
 
 
-def test_257_equations_that_all_agree_are_no_finding():
-    """Past 256 two equal counts are two objects, so only equality can say
-    the clean copy and the accepted view hold as many equations."""
-    both = _equations(*["a + b"] * 257)
+def test_equations_past_the_int_cache_that_all_agree_are_no_finding():
+    """Past the small-int cache two equal counts are two objects, so only
+    equality can say the clean copy and the accepted view hold as many
+    equations. The cache ends at 256 through 3.14 and at 1024 on 3.15,
+    where the 257 this held let `is not` pass (2026-12-19), so the count
+    is the bound, measured."""
+    both = _equations(*["a + b"] * PAST_THE_INT_CACHE)
 
     assert accepted_math(both, both) == []
 

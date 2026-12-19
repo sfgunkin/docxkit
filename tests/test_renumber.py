@@ -8,7 +8,7 @@ be REFUSED rather than half-shifted.
 from __future__ import annotations
 
 import pytest
-from conftest import NS, note, notes, para, run
+from conftest import NS, PAST_THE_INT_CACHE, note, notes, para, run
 
 from docxkit._xml import visible_text
 from docxkit.errors import AnchorError
@@ -534,22 +534,25 @@ def test_the_notes_are_rebuilt_from_the_FIRST_element_on():
     assert out.index("second note") < out.index("first note")
 
 
-def test_a_document_with_MORE_THAN_256_notes_in_order_moves_nothing():
+def test_MORE_notes_than_the_int_cache_in_order_move_nothing():
     """`old != new` over footnote ids, written `is not`. CPython hands
-    out one object per integer below 257 and a fresh one above, so the
-    two readings agree on every fixture in this file and part company on
-    the 257th note — which reports itself as MOVED while sitting exactly
-    where it was.
+    out one object per integer up to a bound and a fresh one above, so
+    the two readings agree on every other fixture in this file and part
+    company on the first note past it — which reports itself as MOVED
+    while sitting exactly where it was. The bound is 256 through 3.14 and
+    1024 on 3.15, so the notes run to `PAST_THE_INT_CACHE`, measured
+    rather than written down: at 300, 3.15 let `is not` pass.
 
-    Three hundred notes is a long paper, not an impossible one, and the
-    report is what a round acts on: "44 notes moved" sends a reader
+    Three hundred notes is a long paper; past 1024 is a book. The report
+    is what a round acts on either way: "44 notes moved" sends a reader
     looking for a renumbering that did not happen."""
+    n = PAST_THE_INT_CACHE
     body = "".join(
         f'<w:p><w:r><w:footnoteReference w:id="{i}"/></w:r></w:p>'
-        for i in range(1, 301))
+        for i in range(1, n + 1))
     defs = "".join(
         f'<w:footnote w:id="{i}"><w:p><w:r><w:t>n{i}</w:t></w:r></w:p>'
-        "</w:footnote>" for i in range(1, 301))
+        "</w:footnote>" for i in range(1, n + 1))
 
     assert footnotes(_package(body, defs)) == {}
 
@@ -563,8 +566,9 @@ def test_a_document_with_MORE_THAN_256_notes_in_order_moves_nothing():
 #   which nothing in this package does. (The test above still pins the
 #   ZEROES, which is what the two counting mutants below needed.)
 # * `if remap_fn(n) == n` written `is`, and the two `is not`s in
-#   `_check_permutation`: exhibit numbers and their counts, all below
-#   the 257 CPython caches.
+#   `_check_permutation`: exhibit numbers and their counts, all inside
+#   the int cache. Its bound moves — 256 through 3.14, 1024 on 3.15 —
+#   and the move only made the argument stronger.
 # * `m.group(1).startswith("w:name")` written `m.group(0)`. Group 1 is
 #   the attribute name and the quote after it, and group 0 begins at the
 #   same character.

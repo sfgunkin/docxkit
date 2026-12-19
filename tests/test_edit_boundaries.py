@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import para, run
+from conftest import PAST_THE_INT_CACHE, para, run
 
 from docxkit import text_of
 from docxkit._xml import RUN_RE
@@ -647,19 +647,22 @@ def test_a_bookmark_the_id_reader_cannot_pair_does_not_unguard_the_rest():
 # --- labels, past the fixtures' sizes and styles (2026-09-17) ------------
 
 
-def test_a_label_ending_a_paragraph_of_MORE_than_256_runs_stops_the_walk():
+def test_a_label_ending_a_paragraph_of_MORE_runs_than_the_int_cache():
     """`i < len(runs)` in `styled`, against `is not`. The walk climbs to
     the end of a styled label and asks about the index one past the last
-    run; up to 256 runs those two integers are one cached object and the
-    identity test agrees. Past it — a reference list Word fragmented at
-    every rsid — `is not` says "keep going" and indexes past the end."""
+    run; inside the small-int cache — 256 through 3.14, 1024 on 3.15,
+    where the 302 runs this held let `is not` pass — those two integers
+    are one cached object and the identity test agrees. Past it — a
+    reference list Word fragmented at every rsid — `is not` says "keep
+    going" and indexes past the end."""
+    n = PAST_THE_INT_CACHE
     words = "".join(f"<w:r><w:t xml:space=\"preserve\">w{i} </w:t></w:r>"
-                    for i in range(300))
+                    for i in range(n))
     p = "<w:p>" + words + _styled("Kan") + _styled("bur") + "</w:p>"
 
     out = replace_in_para(p, "Kanbur", "Kanbur (2007)", allow_hyperlink=True)
 
-    assert text_of(out).endswith("w299 Kanbur (2007)")
+    assert text_of(out).endswith(f"w{n - 1} Kanbur (2007)")
 
 
 # `labels_a_link`'s `or` written `and` — a match that starts in an

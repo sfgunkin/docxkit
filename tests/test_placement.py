@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from conftest import PAST_THE_INT_CACHE
 from lxml import etree
 
 from docxkit import placement
@@ -1025,19 +1026,23 @@ def test_properties_are_inserted_FIRST_not_before_the_last_child():
     assert [etree.QName(c).localname for c in para] == ["pPr", "r", "r"]
 
 
-def test_a_body_of_THREE_HUNDRED_children_walks_off_neither_end():
+def test_a_body_LONGER_than_the_int_cache_walks_off_neither_end():
     """Two identity comparisons against `len(kids)`, one per loop in
-    `_blocks`. CPython caches the integers up to 256, so `j is
-    len(kids)` answers the same as `j == len(kids)` for every fixture in
-    this file — and differently for every real manuscript, where the
-    body has hundreds of children. Past 256 the guard stops firing and
-    the walk indexes off the end of the list.
+    `_blocks`. CPython caches the integers up to a bound, so `j is
+    len(kids)` answers the same as `j == len(kids)` for every short
+    fixture in this file — and differently for a manuscript whose body
+    runs past it. The bound moves — 256 through 3.14, 1024 on 3.15, which
+    is why the body is `PAST_THE_INT_CACHE` paragraphs long, measured
+    rather than written down; at three hundred children 3.15 let both
+    pass. Past it the guard stops firing and the walk indexes off the end
+    of the list.
 
     Both loops reach the end of the body under an ordinary shape: a
     caption at the very bottom with its table lost, and a table that IS
     the last thing in the document. The first is a deleted table's
     caption left behind; the second is an appendix."""
-    prose = "".join(P(f"Прозаический абзац {i}.") for i in range(296))
+    prose = "".join(P(f"Прозаический абзац {i}.")
+                    for i in range(PAST_THE_INT_CACHE))
 
     ends_with_caption = parts(P("См. таблицу 1.") + prose
                               + P("Таблица 1. Заголовок"))
@@ -1893,24 +1898,26 @@ def test_a_table_that_did_not_split_is_rendered_ONCE():
     assert rep.placements[0].own_page is False
 
 
-def test_a_whole_table_on_sheet_THREE_HUNDRED_neither_splits_nor_straddles():
+def test_a_whole_table_PAST_the_int_cache_neither_splits_nor_straddles():
     """`last_sheet != caption_sheet` in `split`, and `last != first` in
     the audit. Read as `is not`, each compares two sheet numbers computed
-    apart — and CPython shares int objects only up to 256, so every
-    table past sheet 256 reads as split: `place` gives it a page break
-    and reports "still splits across sheets 300-300", and the audit calls
-    a table that starts and ends on one sheet a straddle. A thesis with
-    its appendix is that long."""
-    sheets = (["См. таблицу 1."] + ["проза"] * 298
+    apart — and CPython shares int objects only up to a bound, 256
+    through 3.14 and 1024 on 3.15, so every table past it reads as split:
+    `place` gives it a page break and reports "still splits across sheets
+    N-N", and the audit calls a table that starts and ends on one sheet a
+    straddle. A thesis with its appendix passes the first bound; the
+    second makes the document rarer, not the defect gone, so the table
+    sits on sheet `PAST_THE_INT_CACHE`, and `max_drift` lets it."""
+    n = PAST_THE_INT_CACHE
+    sheets = (["См. таблицу 1."] + ["проза"] * (n - 2)
               + ["Таблица 1. Заголовок шапка строка"])
     doc = parts(P("См. таблицу 1.") + P("Таблица 1. Заголовок")
                 + TBL("шапка", "строка"))
 
-    _out, rep = placement.place(doc, render=lambda _p: sheets,
-                                max_drift=1000)
+    _out, rep = placement.place(doc, render=lambda _p: sheets, max_drift=n)
 
     pl = rep.placements[0]
-    assert (pl.caption_sheet, pl.last_sheet) == (300, 300)
+    assert (pl.caption_sheet, pl.last_sheet) == (n, n)
     assert pl.split is False and pl.own_page is False
     assert rep.problems == [], rep.problems
     assert rendered(placement.audit(doc, render=lambda _p: sheets)) == []
@@ -1968,13 +1975,14 @@ def test_the_block_IN_FRONT_is_the_element_just_above_the_caption():
     assert not after_prose.shares_a_page
 
 
-def test_exhibit_block_finds_a_caption_past_child_THREE_HUNDRED():
-    """`x.caption_at == i`: two indices counted apart, `exhibit_block`'s
+def test_exhibit_block_finds_a_caption_past_the_int_cache():
+    """`x.caption_at == heads[0]`: two indices counted apart, `exhibit_block`'s
     own and `exhibits`', equal only by value. Read as `is`, they are one
-    object up to 256 and two after it, so every caption past the 256th
-    body child has "no table or image beside it" — the back half of any
-    real paper."""
-    prose = "".join(P(f"Prose {i}.") for i in range(300))
+    object up to the int cache's bound and two after it — 256 through
+    3.14, 1024 on 3.15, hence `PAST_THE_INT_CACHE` paragraphs in front —
+    so every caption past that body child has "no table or image beside
+    it": the back half of any long paper."""
+    prose = "".join(P(f"Prose {i}.") for i in range(PAST_THE_INT_CACHE))
 
     block = placement.exhibit_block(
         parts(prose + P("Figure 5. Curves") + DRAW + P("After.")),
@@ -1999,7 +2007,7 @@ def test_the_LAST_block_is_judged_by_its_LAST_element_not_its_second():
 
 
 def test_exhibit_block_never_answers_with_ANOTHER_captions_span():
-    """`x.caption_at == i`, read as `>=`, takes the first exhibit
+    """`x.caption_at == heads[0]`, read as `>=`, takes the first exhibit
     captioned at or AFTER the paragraph asked about. The two agree
     wherever `exhibits` reads that paragraph as a caption too, and part
     company where it does not: a line break inside the number, "Table
@@ -2227,14 +2235,16 @@ def test_only_the_LAST_note_is_freed_the_notes_above_it_stay_bound():
             keeps("* Высокая")) == (True, True, False)
 
 
-@pytest.mark.parametrize("n", [2, 300])
+@pytest.mark.parametrize("n", [2, PAST_THE_INT_CACHE + 1])
 def test_the_LAST_row_is_freed_in_a_table_of_EVEN_or_huge_length(n):
     """`last = n == len(rows) - 1`, and two readings the three-row test
     above cannot see. `len(rows) ^ 1` is `len(rows) - 1` only when the
     length is ODD: at two rows it is three, and no row is last. `is`
-    holds only while the index is a cached int, so row 300 of an
-    appendix table is never the last. Either way the last row keeps with
-    the paragraph after the table.
+    holds only while the index is a cached int — to 256 through 3.14, to
+    1024 on 3.15 — so the last row of an appendix table longer than that
+    is never the last. The huge table's last INDEX is the first uncached
+    int, which takes `PAST_THE_INT_CACHE + 1` rows. Either way the last
+    row keeps with the paragraph after the table.
 
     The first keep-together test looks for `w:p` as a CHILD of the row,
     where a cell always stands between, which is why it never said so."""
@@ -2267,12 +2277,14 @@ def test_a_move_from_the_MIDDLE_section_into_the_LAST_one_is_refused():
     assert order(out)[1:3] == ["p:Таблица 1. Заголовок", "tbl:шапка"]
 
 
-def test_a_table_after_THREE_HUNDRED_section_breaks_still_moves():
+def test_a_table_after_MORE_section_breaks_than_the_int_cache_still_moves():
     """`here != there`: two section numbers from two calls, equal by
-    value. Read as `is not`, they are one object only below 257, and past
-    that every move is refused as crossing a section boundary it does
-    not cross."""
-    breaks = "".join(P(f"Раздел {i}.", SECT("portrait")) for i in range(300))
+    value. Read as `is not`, they are one object only inside the int
+    cache — below 257 through 3.14, below 1025 on 3.15, hence
+    `PAST_THE_INT_CACHE` breaks — and past it every move is refused as
+    crossing a section boundary it does not cross."""
+    n = PAST_THE_INT_CACHE
+    breaks = "".join(P(f"Раздел {i}.", SECT("portrait")) for i in range(n))
 
     out, rep = placement.place(parts(
         breaks + P("См. таблицу 1.") + P("Разделитель.")
@@ -2280,7 +2292,7 @@ def test_a_table_after_THREE_HUNDRED_section_breaks_still_moves():
 
     assert rep.problems == [], rep.problems
     assert rep.placements[0].moved is True
-    assert order(out)[301] == "p:Таблица 1. Заголовок"
+    assert order(out)[n + 1] == "p:Таблица 1. Заголовок"
 
 
 def test_the_anchor_is_a_mention_of_THIS_number_however_large():
@@ -2288,19 +2300,21 @@ def test_the_anchor_is_a_mention_of_THIS_number_however_large():
     table is taken for this one: «см. таблицу 2» above «см. таблицу 1»
     anchors table 1 under the wrong sentence. Read as `is`, the number
     parsed from the mention and the one parsed from the caption are one
-    object only up to 256, and table 300 is mentioned by nothing in the
-    paper that mentions it."""
+    object only up to the int cache's bound — 256 through 3.14, 1024 on
+    3.15 — and a table numbered past it, `PAST_THE_INT_CACHE` here, is
+    mentioned by nothing in the paper that mentions it."""
     out, rep = placement.place(parts(
         P("См. таблицу 2.") + P("См. таблицу 1.") + P("Разделитель.")
         + P("Таблица 1. Заголовок") + TBL("шапка")))
     assert rep.placements[0].anchor_text == "См. таблицу 1."
     assert order(out)[2] == "p:Таблица 1. Заголовок"
 
+    n = PAST_THE_INT_CACHE
     _out, rep = placement.place(parts(
-        P("См. таблицу 300.") + P("Разделитель.")
-        + P("Таблица 300. Заголовок") + TBL("шапка")))
+        P(f"См. таблицу {n}.") + P("Разделитель.")
+        + P(f"Таблица {n}. Заголовок") + TBL("шапка")))
     assert rep.placements[0].moved is True
-    assert rep.placements[0].anchor_text == "См. таблицу 300."
+    assert rep.placements[0].anchor_text == f"См. таблицу {n}."
 
 
 def test_own_page_puts_a_NEW_trPr_first_in_a_row_of_TWO_cells():

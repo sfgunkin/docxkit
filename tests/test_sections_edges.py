@@ -10,7 +10,7 @@ a style whose attributes sit after its id, a range of three members.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, para, run
+from conftest import PAST_THE_INT_CACHE, make_parts, para, run
 from test_sections import LVL, NUM, NUMBERING, STYLE, H, P
 
 from docxkit import sections
@@ -740,35 +740,46 @@ def test_a_DELETED_digit_is_bounded_by_the_head_the_readings_share():
     assert "See Section 2." in _text(done.parts)
 
 
-def test_numbers_and_counts_past_256_are_COMPARED_by_value():
-    """CPython keeps one object for each small int up to 256; past it a
-    number or a count computed twice is two objects, and only equality can
-    say that 258 follows 257, or that a list of 257 kept every member."""
-    heads = "".join(H(f"{n}. S{n}") for n in (*range(1, 261), 262))
-    many = "Sections " + ", ".join(str(n) for n in range(1, 258)) + " hold."
+def test_numbers_and_counts_past_the_int_cache_are_COMPARED_by_value():
+    """CPython keeps one object for each small int up to a bound — 256
+    through 3.14, 1024 on 3.15, which is why `n` is `PAST_THE_INT_CACHE`,
+    measured rather than written down. Past it a number or a count
+    computed twice is two objects, and only equality can say that n + 1
+    follows n, or that a list of n kept every member. At 257, 3.15 let
+    both `is` readings pass."""
+    n = PAST_THE_INT_CACHE
+    heads = "".join(H(f"{k}. S{k}") for k in (*range(1, n + 4), n + 5))
+    span = f"Sections {n} to {n + 3} hold."
+    many = "Sections " + ", ".join(str(k) for k in range(1, n + 1)) + " hold."
 
-    done = sections.renumber(make_parts(
-        heads + P("Sections 257 to 260 hold.") + P(many)))
+    done = sections.renumber(make_parts(heads + P(span) + P(many)))
 
-    assert "Sections 257 to 260 hold." in _text(done.parts)
+    assert span in _text(done.parts)
     assert many in _text(done.parts)
 
 
-def test_a_shared_head_or_tail_LONGER_than_256_characters_bounds_the_edit():
+def test_a_shared_head_or_tail_LONGER_than_the_int_cache_bounds_the_edit():
     """Section 100 merged into Section 10 at the end of a long list, where
     the new reading is all head, and at its start, where it is all head and
-    tail: the bounds are ints past 256, which identity cannot compare."""
-    heads = "".join(H(f"{n}. S{n}") for n in range(1, 100))
-    rest = ", ".join(str(n) for n in (*range(1, 10), *range(11, 100)))
+    tail: the bounds are ints as long as the list, which identity cannot
+    compare past the int cache. Every number listed needs a heading, so
+    the list grows a digit at a time until it is `PAST_THE_INT_CACHE`
+    characters long: 100 into 10 through 3.14, a list of 381; 1000 into
+    100 on 3.15, which caches 381."""
+    top, rest = 10, ""
+    while len(rest) < PAST_THE_INT_CACHE:
+        top *= 10
+        rest = ", ".join(str(n) for n in range(1, top) if n != top // 10)
+    heads = "".join(H(f"{n}. S{n}") for n in range(1, top))
 
     done = sections.renumber(
-        make_parts(heads + P(f"Sections {rest} and 100 hold.")
-                   + P(f"Sections 100, {rest} hold.")),
-        merged_into={"100": "10"})
+        make_parts(heads + P(f"Sections {rest} and {top} hold.")
+                   + P(f"Sections {top}, {rest} hold.")),
+        merged_into={str(top): str(top // 10)})
 
     text = _text(done.parts)
-    assert f"Sections {rest} and 10 hold." in text
-    assert f"Sections 10, {rest} hold." in text
+    assert f"Sections {rest} and {top // 10} hold." in text
+    assert f"Sections {top // 10}, {rest} hold." in text
 
 
 @pytest.mark.parametrize("mention", [

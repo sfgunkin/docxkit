@@ -15,7 +15,14 @@ of the paragraph it proposed does.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, para, revision_round, run, write
+from conftest import (
+    PAST_THE_INT_CACHE,
+    make_parts,
+    para,
+    revision_round,
+    run,
+    write,
+)
 
 from docxkit import package, revision
 from docxkit.revision import verdict
@@ -720,22 +727,31 @@ def test_the_row_follows_the_LAST_row_of_its_table_not_a_later_table(
         [*theirs[:at], row.rstrip("\n"), *theirs[at:]]
 
 
-def test_a_log_LONGER_than_256_lines_still_finds_the_end_of_its_table(
+def test_a_log_LONGER_than_the_int_cache_still_finds_the_end_of_its_table(
         tmp_path):
-    """Line numbers are ints, and CPython keeps a single object only for
-    the ints up to 256. Every log above is a dozen lines, where two line
-    numbers compared by identity agree with the same two compared by
-    value. Aging_Well's log keeps its batch table below line 3,190
-    (measured 2026-09-14), and there they do not."""
+    """A table with prose AFTER it, past the small-int cache: the row
+    goes under the last row, not to the end of the section. Aging_Well's
+    log keeps its batch table below line 3,190 (measured 2026-09-14).
+
+    Written (6d76de2) for an identity comparison of line numbers,
+    `i != last + 1` read as `is not`, which agreed with the value
+    comparison on every dozen-line log above it. The walk was rewritten
+    in a9070e3 and makes no such comparison here any more: its one
+    identity mutant, `last + 1 is not end`, can differ only where the
+    table ENDS the file, and that is the test below. A kill check on
+    2026-12-19 shows this test lets it pass at either size — kept as the
+    long-log case of the walk it is, and sized from the bound so its
+    premise still holds (256 through 3.14, 1024 on 3.15)."""
     theirs = (["# Log", ""]
-              + [f"- note {i} from an earlier round" for i in range(300)]
+              + [f"- note {i} from an earlier round"
+                 for i in range(PAST_THE_INT_CACHE)]
               + ["", "## Batches", "", HEADER, RULE, R14, "", "Prose."])
     paper, log = _paper_with_log(tmp_path, theirs)
 
     row = revision.log_batch(paper, ROUND, note="R15")
 
     at = theirs.index(R14) + 1
-    assert at > 257
+    assert at >= PAST_THE_INT_CACHE
     assert row is not None
     assert log.read_text(encoding="utf-8").splitlines() == \
         [*theirs[:at], row.rstrip("\n"), *theirs[at:]]
@@ -834,11 +850,15 @@ def test_a_batch_table_that_ENDS_a_long_log_takes_the_row_last(tmp_path):
     """When the table is the last thing in the file, the section's end is
     the file's length and the walk stops on the final row. Two ways to
     miss it: stopping one row short files the new row above the last
-    one, and past 256 lines two equal line numbers compared by identity
-    differ, so the walk reads a line after the last. Aging_Well's
-    `## Batches` is the last heading of a log over 3,000 lines."""
+    one, and past the small-int cache two equal line numbers compared by
+    identity differ, so the walk reads a line after the last. Aging_Well's
+    `## Batches` is the last heading of a log over 3,000 lines. The cache
+    ends at 256 through 3.14 and at 1024 on 3.15, where the 300 lines
+    this held let `is not` pass (2026-12-19): the log is sized from the
+    bound, measured."""
     theirs = (["# Log", ""]
-              + [f"- note {i} from an earlier round" for i in range(300)]
+              + [f"- note {i} from an earlier round"
+                 for i in range(PAST_THE_INT_CACHE)]
               + ["", "## Batches", "", HEADER, RULE, R13, R14])
     paper, log = _paper_with_log(tmp_path, theirs)
 

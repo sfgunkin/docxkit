@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from conftest import NS, para, run
+from conftest import NS, PAST_THE_INT_CACHE, para, run
 
 from docxkit._xml import visible_text
 from docxkit.hygiene import (
@@ -506,21 +506,24 @@ def test_a_document_with_no_glyph_to_restore_reports_NOTHING():
 
 def test_a_note_ALREADY_at_the_pinned_spacing_is_left_alone():
     """`declared != note_before`, over two numbers a caller can set as
-    high as it likes. Below 257 CPython hands out one object per integer
-    and identity agrees with equality; at 300 — fifteen points, which is
-    a spacing a house style can ask for — they part, and a note already
-    correct is rewritten and reported every run.
+    high as it likes. Inside the int cache CPython hands out one object
+    per integer and identity agrees with equality; past it they part, and
+    a note already correct is rewritten and reported every run. The cache
+    ends at 256 through 3.14, where 300 — fifteen points, a spacing a
+    house style can ask for — was past it; 3.15 caches to 1024, so the
+    spacing here is `PAST_THE_INT_CACHE` twips, which nothing caps.
 
     An audit that never comes back clean is the failure the note branch
     was written for in the first place."""
-    note = ('<w:p><w:pPr><w:spacing w:before="300"/></w:pPr>'
+    n = PAST_THE_INT_CACHE
+    note = (f'<w:p><w:pPr><w:spacing w:before="{n}"/></w:pPr>'
             "<w:r><w:t>Note. Already at the house value.</w:t></w:r></w:p>")
     xml = doc(table("Region") + note + para(run("Text resumes here.")))
 
-    out, report = table_spacing(xml, note_before=300)
+    out, report = table_spacing(xml, note_before=n)
 
     assert report.notes == []
-    assert before_of(out, "Note.") == "300"
+    assert before_of(out, "Note.") == str(n)
 
 
 def test_a_heading_that_keeps_its_own_spacing_is_named_to_FORTY():
@@ -719,18 +722,20 @@ def test_the_MIDDLE_of_three_tables_is_bounded_by_the_one_after_it():
         assert before_of(out, text) == "120", text
 
 
-def test_a_document_of_MORE_THAN_256_TABLES_reaches_its_last_one():
-    """`i + 1 < len(spans)` compares ints, and past 256 CPython builds a
-    new object for each: two equal numbers compared by identity differ,
-    and the last table then looks for a table after it that is not
-    there."""
+def test_a_document_of_more_TABLES_than_the_int_cache_reaches_its_last_one():
+    """`i + 1 < len(spans)` compares ints, and past the int cache — 256
+    through 3.14, 1024 on 3.15, hence `PAST_THE_INT_CACHE` tables —
+    CPython builds a new object for each: two equal numbers compared by
+    identity differ, and the last table then looks for a table after it
+    that is not there."""
+    n = PAST_THE_INT_CACHE
     body = "".join(table(f"T{i}") + para(run(f"After {i}."))
-                   for i in range(300))
+                   for i in range(n))
 
     out, report = table_spacing(doc(body))
 
-    assert len(report.spaced) == 300
-    assert before_of(out, "After 299") == "120"
+    assert len(report.spaced) == n
+    assert before_of(out, f"After {n - 1}") == "120"
 
 
 # --- the survivor of 2026-09-15 ---------------------------------------------

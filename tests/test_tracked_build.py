@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from conftest import (
     NS,
+    PAST_THE_INT_CACHE,
     clean_document,
     comment,
     dele,
@@ -370,20 +371,23 @@ def test_a_body_only_count_is_not_reported_as_the_whole_batch(
     assert "Word counts 0 in the body" in note[0], note
     assert "25 revision elements" in note[0], note
 
-    # And once more at THREE HUNDRED, agreeing. CPython hands out one
-    # object per int up to 256, so `is not` in place of `!=` is
+    # And once more past the small-int cache, agreeing. CPython hands
+    # out one object per int inside it, so `is not` in place of `!=` is
     # invisible on every batch this suite has ever built and fires on
     # every real one above the cache — LI7 shipped 315 revisions, and
     # the note would have told its author that -15 of them were in
-    # footnotes it does not have.
+    # footnotes it does not have. The cache ends at 256 through 3.14
+    # and at 1024 on 3.15, where the 300 this held let `is not` pass
+    # (2026-12-19): sized from the bound, measured.
     said.clear()
+    n = PAST_THE_INT_CACHE
     big = _FakeDoc()
-    big.Revisions = type("R", (), {"Count": len([0] * 300)})()
+    big.Revisions = type("R", (), {"Count": len([0] * n)})()
     fake.compare_documents = lambda word, o, r, **kw: big   # type: ignore
     monkeypatch.setattr(tracked, "package_counts",
                         lambda parts: {"insertions": 0, "deletions": 0,
                                        "comments": 0,
-                                       "revisions": len([0] * 300)})
+                                       "revisions": len([0] * n)})
     tracked.build(original, revised, out, verify_in_word=False, force=True,
                   progress=said.append)
     assert not any("in the body" in line for line in said), said
@@ -1692,19 +1696,22 @@ def test_verify_reports_agreement_between_word_and_the_package(
 def test_verify_compares_the_COUNTS_not_the_objects(monkeypatch, tmp_path):
     """`==`, not `is`. Word's count and the package's are computed in
     two different places, and CPython only hands back one object per
-    int up to 256 — so below the cache the two spellings agree on
-    every count, and above it the identity test reads every agreement
-    as a Word repair. A build then refuses a deliverable that is fine,
-    and the paper with three hundred comments is exactly the one nobody
-    wants to rebuild."""
-    path = _redline(tmp_path / "r.docx", comments=300)
+    int inside its small-int cache — so below the cache the two
+    spellings agree on every count, and above it the identity test reads
+    every agreement as a Word repair. A build then refuses a deliverable
+    that is fine, and the paper with three hundred comments is exactly
+    the one nobody wants to rebuild. The cache ends at 256 through 3.14
+    and at 1024 on 3.15, where the 300 this held let `is` pass
+    (2026-12-19), so the count is the bound, measured."""
+    n = PAST_THE_INT_CACHE
+    path = _redline(tmp_path / "r.docx", comments=n)
     monkeypatch.setattr(tracked, "_word",
-                        _WordSaying(comments=len([0] * 300), revisions=1))
+                        _WordSaying(comments=len([0] * n), revisions=1))
 
     got = tracked.verify(path)
 
-    assert got["package"]["comments"] == 300
-    assert got["word"]["comments"] == 300
+    assert got["package"]["comments"] == n
+    assert got["word"]["comments"] == n
     assert got["comments_match"] is True
 
 

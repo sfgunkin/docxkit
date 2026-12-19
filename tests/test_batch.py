@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
-from conftest import cp1252_console, document, para, run
+from conftest import PAST_THE_INT_CACHE, cp1252_console, document, para, run
 
 from docxkit import batch
 
@@ -498,24 +498,29 @@ def test_the_value_objects_cannot_be_MUTATED_between_preflight_and_apply():
             setattr(obj, attr, value)
 
 
-def test_a_document_of_MORE_THAN_256_PARAGRAPHS_passes_its_own_invariants():
+def test_a_document_LONGER_than_the_int_cache_passes_its_own_invariants():
     """The gate compares counts, and CONTRIBUTING already names what
-    that costs: Python caches integers to 256 and builds the rest, so
-    two counts of 300 are equal and are NOT the same object. Under
-    `is not` every invariant reads as moved, every batch against an
-    ordinary manuscript fails with `paragraphs 301 -> 301, expected
-    301`, and nothing that could be edited would ever be written.
+    that costs: Python caches the small integers and builds the rest, so
+    two counts past the cache are equal and are NOT the same object.
+    Under `is not` every invariant reads as moved, every batch against a
+    manuscript that long fails with `paragraphs 301 -> 301, expected
+    301` (3.14; 3.15 the same past 1,024), and nothing that could be
+    edited would ever be written.
 
     301 paragraphs is not a stress case. It is a paper. Every fixture in
     this file has two, which is why the comparison could be anything at
     all — and `report.text()` compares the same counts a second time to
     decide what to print as moved, so both of them need a document long
-    enough to tell equality from identity."""
+    enough to tell equality from identity. The cache ends at 256 through
+    3.14 and at 1024 on 3.15, where the 301 paragraphs this held let
+    both `is not` mutants pass (2026-12-19): the length is the bound,
+    measured."""
     long_body = BODY + "".join(
         para(run(f"Filler paragraph {i}."), pid=f"F{i}")
-        for i in range(299))
+        for i in range(PAST_THE_INT_CACHE))
     parts = parts_of(long_body)
-    assert batch.invariants(xml_of(parts))["paragraphs"] > 256
+    assert (batch.invariants(xml_of(parts))["paragraphs"]
+            >= PAST_THE_INT_CACHE)
 
     report = batch.run("b", [
         batch.Edit("fine", "Table 3 shows", "within 4 points", "within 5"),

@@ -25,7 +25,7 @@ same place.
 from __future__ import annotations
 
 import pytest
-from conftest import para, run
+from conftest import PAST_THE_INT_CACHE, para, run
 
 from docxkit import text_of
 from docxkit.edit import replace_in_para, visible_text
@@ -112,19 +112,23 @@ def test_a_match_FILLING_a_label_is_allowed_at_any_offset():
     to compare equal wherever they fall. CPython interns small integers
     and not large ones, so an identity test in place of an equality test
     passes every short fixture and refuses the same edit in a real
-    paragraph -- which is why the prose here is long enough to push the
-    label past the cache.
+    paragraph -- which is why the prose here repeats until it pushes the
+    label past the cache. Where the cache ends moved (256 through 3.14,
+    1024 on 3.15, where one copy of this prose let `is not` pass), so the
+    length is `PAST_THE_INT_CACHE`, measured, not written down.
     """
-    lead = ("Discipline practices vary widely across the region, and the "
-            "gradient by education is steeper in the countries that "
-            "reformed their family codes earliest, which the next table "
-            "sets out in full for each of the twenty-eight countries in "
-            "the sample, alongside the standard errors. ")
+    prose = ("Discipline practices vary widely across the region, and the "
+             "gradient by education is steeper in the countries that "
+             "reformed their family codes earliest, which the next table "
+             "sets out in full for each of the twenty-eight countries in "
+             "the sample, alongside the standard errors. ")
+    lead = prose * (PAST_THE_INT_CACHE // len(prose) + 1)
     link = ('<w:hyperlink w:anchor="Table4txt">'
             '<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr>'
             "<w:t>Table 4</w:t></w:r></w:hyperlink>")
     p = "<w:p>" + run(lead, preserve=True) + link + "</w:p>"
-    assert len(lead) > 256, "the fixture no longer tests what it says"
+    assert len(lead) >= PAST_THE_INT_CACHE, \
+        "the fixture no longer tests what it says"
 
     out = replace_in_para(p, "Table 4", "Table 5", allow_hyperlink=True)
 
@@ -264,14 +268,19 @@ def test_a_note_reference_with_NO_id_is_named_by_its_kind():
 # cache.
 
 #: Long enough that every offset after it is a fresh int object: `is`
-#: and `==` agree on 0..256 and nowhere else. No "see", " and ", "where"
-#: or "Table" in it, so the anchors after it stay unique.
-_PAST_THE_CACHE = ("Discipline practices vary widely across the region; "
-                   "the gradient by education is steeper in the countries "
-                   "that reformed their family codes earliest, which the "
-                   "next table sets out in full for each of the "
-                   "twenty-eight countries in the sample, alongside the "
-                   "standard errors of every estimate reported. ")
+#: and `==` agree inside CPython's small-int cache and nowhere else —
+#: 0..256 through 3.14, 0..1024 on 3.15, where one copy of this prose
+#: (299 characters) let the identity mutants below pass. So it repeats
+#: until it reaches `PAST_THE_INT_CACHE`, measured, not written down.
+#: No "see", " and ", "where" or "Table" in it, so the anchors after it
+#: stay unique.
+_PROSE = ("Discipline practices vary widely across the region; "
+          "the gradient by education is steeper in the countries "
+          "that reformed their family codes earliest, which the "
+          "next table sets out in full for each of the "
+          "twenty-eight countries in the sample, alongside the "
+          "standard errors of every estimate reported. ")
+_PAST_THE_CACHE = _PROSE * (PAST_THE_INT_CACHE // len(_PROSE) + 1)
 _EQ = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"
 
 
@@ -339,7 +348,7 @@ def test_the_field_refusal_says_where_the_match_MEETS_the_result(
 
 @pytest.mark.parametrize("lead", [
     pytest.param("", id="short"),
-    pytest.param(_PAST_THE_CACHE, id="past_256"),
+    pytest.param(_PAST_THE_CACHE, id="past_the_int_cache"),
 ])
 def test_a_field_result_SPLIT_across_runs_is_ONE_label(lead):
     """Word fragments a field's result as freely as prose. The two runs
@@ -351,10 +360,11 @@ def test_a_field_result_SPLIT_across_runs_is_ONE_label(lead):
 
     Two fields, because merging a run into "the last label" and into
     "the first label" are the same thing while there is only one; and
-    past 256 characters, because a merge that asks whether two offsets
-    are the SAME int object, or a zero-width run whose start and stop
-    are, answers differently there."""
-    assert len(_PAST_THE_CACHE) > 256, "the fixture no longer tests it"
+    past the small-int cache, because a merge that asks whether two
+    offsets are the SAME int object, or a zero-width run whose start and
+    stop are, answers differently there."""
+    assert len(_PAST_THE_CACHE) >= PAST_THE_INT_CACHE, \
+        "the fixture no longer tests it"
     p = para(run(lead + "see ", preserve=True), _REF3,
              run(" and ", preserve=True), _REF4_SPLIT, run(" below."))
 
@@ -404,13 +414,14 @@ def test_the_maths_refusal_NAMES_the_equation_at_any_seam(head, tail):
         replace_in_para(p, "where  is", "here, is")
 
 
-def test_a_seam_past_256_characters_is_compared_by_VALUE():
+def test_a_seam_past_the_int_cache_is_compared_by_VALUE():
     """Past the small-int cache, two equal offsets computed apart are two
     objects. The match crosses a plain seam (no maths: the reader's
     offsets do not jump there) and ENDS on the equation (touching it,
     not crossing it) — and both answers are "not crossed" only when the
     offsets are compared with `>` and `<`, not by identity."""
-    assert len(_PAST_THE_CACHE) > 256, "the fixture no longer tests it"
+    assert len(_PAST_THE_CACHE) >= PAST_THE_INT_CACHE, \
+        "the fixture no longer tests it"
     p = para(run(_PAST_THE_CACHE), run("where ", preserve=True), _EQ,
              run(" is it."))
 

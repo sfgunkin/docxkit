@@ -287,11 +287,12 @@ def test_a_cell_gets_ONE_width_even_when_it_holds_a_nested_table():
 
 
 def test_a_row_WIDER_than_the_grid_stops_at_the_last_column():
-    """`if c >= n: break`, and the mutant is `is`: below 257 the two
-    agree everywhere except past the end, where `c is n` is False and
-    the walk carries on into columns that do not exist. `widths[c:c+k]`
-    is then empty and the cell is written `w:w="0"` — a cell Word draws
-    as a sliver, in a table that was merely malformed before.
+    """`if c >= n: break`, and the mutant is `is`: inside the small-int
+    cache (to 256, to 1024 since 3.15) the two agree everywhere except
+    past the end, where `c is n` is False and the walk carries on into
+    columns that do not exist. `widths[c:c+k]` is then empty and the
+    cell is written `w:w="0"` — a cell Word draws as a sliver, in a
+    table that was merely malformed before.
 
     Rows wider than the grid are not exotic: a hand-built row, or one
     Word wrote for a table whose grid it later trimmed."""

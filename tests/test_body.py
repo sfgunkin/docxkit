@@ -578,7 +578,8 @@ def test_a_span_of_ONE_or_less_writes_no_gridSpan():
 #   properties element, which holds one opening `<w:tcPr>`.
 # * `len(spans) != len(headers)` and `len(r) != columns` as `is not`.
 #   Both sides are column counts, and CPython hands out one object per
-#   integer below 257; a table with 257 columns is not a table.
+#   integer below 257 (below 1,025 since 3.15); a table with 257 columns
+#   is not a table.
 # * `zip(headers, spans, strict=True)` written `strict=False`. The
 #   length check four lines above has already raised for a table where
 #   they differ, so the strictness is a second lock on a door that

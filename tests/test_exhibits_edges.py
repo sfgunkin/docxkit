@@ -9,6 +9,7 @@ decided anything.
 """
 from __future__ import annotations
 
+from conftest import PAST_THE_INT_CACHE
 from test_exhibits import BS, IMG, TBL, P, body, cell, spans
 
 from docxkit import exhibits as ex
@@ -167,9 +168,12 @@ def test_captions_settle_UPWARD_one_pass_at_a_time_to_the_top():
 
 
 def test_a_scan_and_a_walk_that_reach_the_END_of_a_long_body_stop_there():
-    """Past 256 elements an index and a length are different objects, and
-    only comparing them by value tells the walk it has arrived."""
-    prose = P("Prose.") * 300
+    """Past the int cache an index and a length are different objects,
+    and only comparing them by value tells the walk it has arrived. The
+    cache ends at 256 through 3.14 and at 1024 on 3.15, which is why the
+    prose is `PAST_THE_INT_CACHE` paragraphs, measured rather than
+    written down: at 300, 3.15 let both `is not` readings pass."""
+    prose = P("Prose.") * PAST_THE_INT_CACHE
     tail = "<w:p/>" * 3
 
     bodyless = spans(prose + P("Figure 1. Last") + tail)
@@ -249,19 +253,21 @@ def test_a_table_AFTER_the_last_panel_with_no_heading_of_its_own_stays_out():
                                  "tbl:a", "p:Panel B. Mortality", "tbl:b"]}
 
 
-def test_the_257TH_exhibit_is_the_LAST_and_ends_where_its_walk_does():
-    """`n + 1` and `len(spans)` are equal ints computed apart, and past 256
-    they are different objects: only comparing them by value tells the
-    last span there is no next one to stop at. 257 captions with no body
-    between them are the cheapest such document."""
-    layout = "".join(P(f"Table {n}. Cap") for n in range(1, 258))
+def test_the_LAST_exhibit_past_the_int_cache_ends_where_its_walk_does():
+    """`n + 1` and `len(spans)` are equal ints computed apart, and past
+    the int cache they are different objects: only comparing them by
+    value tells the last span there is no next one to stop at.
+    `PAST_THE_INT_CACHE` captions with no body between them are the
+    cheapest such document — 257 through 3.14, 1025 on 3.15."""
+    n = PAST_THE_INT_CACHE
+    layout = "".join(P(f"Table {k}. Cap") for k in range(1, n + 1))
 
     found = ex.exhibits(body(layout + TBL("last")))
 
-    assert len(found) == 257
+    assert len(found) == n
     last = found[-1]
     assert (last.name, last.start, last.stop, last.body_at) == (
-        "Table 257", 256, 258, 257)
+        f"Table {n}", n - 1, n + 1, n)
 
 
 def test_a_BOX_of_two_rows_is_captioned_by_its_FIRST_CELL_alone():

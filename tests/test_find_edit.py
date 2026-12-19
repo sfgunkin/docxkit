@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import document, para, row, run, table
+from conftest import PAST_THE_INT_CACHE, document, para, row, run, table
 
 from docxkit import (
     para_slice,
@@ -69,21 +69,25 @@ def test_table_spans_counts_past_the_small_int_cache():
     """`len(out) != expect` respelled `is not expect`.
 
     Every fixture here counts two or three tables, and CPython hands out
-    one object for every int from -5 to 256 — so identity answers as
-    equality does, and the two spellings cannot be told apart. Past that
-    the count is an object of its own: `is not` is then true of two
-    equal numbers, and a document with exactly as many tables as the
-    caller expects is refused as if it had the wrong number.
+    one object for every int from -5 to 256 — to 1024 since 3.15 — so
+    identity answers as equality does, and the two spellings cannot be
+    told apart. Past that the count is an object of its own: `is not` is
+    then true of two equal numbers, and a document with exactly as many
+    tables as the caller expects is refused as if it had the wrong
+    number.
 
-    257 rather than 300 because the boundary is the point, and the
-    guard is what every `expect=` caller in the package leans on.
+    `PAST_THE_INT_CACHE` tables, the first count this interpreter does
+    not share, because the boundary is the point — the 257 this held is
+    inside 3.15's cache, and `is not` passed it — and the guard is what
+    every `expect=` caller in the package leans on.
     """
-    xml = document(table(row("cell")) * 257)
+    n = PAST_THE_INT_CACHE
+    xml = document(table(row("cell")) * n)
 
-    assert len(table_spans(xml)) == 257
-    assert len(table_spans(xml, expect=257)) == 257
-    with pytest.raises(AnchorError, match="expected 256"):
-        table_spans(xml, expect=256)
+    assert len(table_spans(xml)) == n
+    assert len(table_spans(xml, expect=n)) == n
+    with pytest.raises(AnchorError, match=f"expected {n - 1}"):
+        table_spans(xml, expect=n - 1)
 
 
 def test_the_pattern_builders_answer_with_ONE_compiled_pattern():
@@ -1323,8 +1327,10 @@ def test_a_table_at_offset_ZERO_is_found():
 #
 # * `return hits[0]` written `hits[-1]`, under a guard that has already
 #   raised for anything but one hit.
-# * `len(out) != expect` written `is not`: both are table counts, and
-#   CPython hands out one object per integer below 257.
+# * `len(out) != expect` written `is not` is NOT argued any more: it was
+#   (2026-08-20, "table counts stay inside the int cache"), and a paper
+#   past the cache is ordinary, so it is killed instead, by
+#   `test_table_spans_counts_past_the_small_int_cache` above.
 # * `xml.find("<w:tbl>", pos) != -1` written `> -1` and `is not -1`:
 #   `find` answers -1 or an offset, and -1 is one of the cached ones.
 # * `out.sort(key=lambda el: el[1])` written `el[2]` — start against

@@ -11,6 +11,7 @@ import re
 import xml.etree.ElementTree as ET
 
 import pytest
+from conftest import PAST_THE_INT_CACHE
 
 from docxkit import footnotes
 from docxkit._xml import RPR_ORDER, set_run_property
@@ -1665,16 +1666,18 @@ def test_a_mark_SMALLER_than_the_rest_is_reported_too():
         ("4 (reference mark)", (16,))]
 
 
-def test_marks_past_256_half_points_are_compared_by_VALUE():
+def test_marks_past_the_int_cache_half_points_are_compared_by_VALUE():
     """Each size is an `int` parsed afresh, and CPython shares an int
-    object only up to 256. Three marks at 150pt agree; under `is not`
+    object only up to a bound — 256 through 3.14, 1024 on 3.15, where
+    the 300 half-points this held let `is not` pass, hence
+    `PAST_THE_INT_CACHE`. Three marks of that size agree; under `is not`
     every one but the first is another object and reads as an
     outlier."""
-    big = '<w:sz w:val="300"/>'
+    big = f'<w:sz w:val="{PAST_THE_INT_CACHE}"/>'
     report = footnotes.sizes(part(*(note(n, _mark(big) + run("x", SZ10))
                                     for n in (2, 3, 4))))
 
-    assert report.mark_house == 300
+    assert report.mark_house == PAST_THE_INT_CACHE
     assert report.mark_outliers == []
 
 

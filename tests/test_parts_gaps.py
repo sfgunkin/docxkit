@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import NS, comment, make_parts, para, run
+from conftest import NS, PAST_THE_INT_CACHE, comment, make_parts, para, run
 
 from docxkit.comments import read_all, remove
 from docxkit.errors import AnchorError, PackageError
@@ -4469,13 +4469,14 @@ def test_a_part_in_ANOTHER_ENCODING_listed_FIRST_does_not_end_either_walk():
     assert built["customXml/item1.xml"] == store
 
 
-def test_an_equation_LONGER_than_256_characters_is_still_repaired():
+def test_an_equation_LONGER_than_the_int_cache_is_still_repaired():
     """The lengths are compared as a belt for a mapping that is not one
     character for one, and they are ints: CPython keeps a single object
-    only for those up to 256, so an identity test between two equal
-    lengths of a long display equation says they differ, and the repair
-    is declined."""
-    tail = "b" * 300
+    only for those up to 256 through 3.14 and up to 1024 on 3.15 — where
+    the 300 this held let `is not` pass, hence `PAST_THE_INT_CACHE` — so
+    an identity test between two equal lengths of a long display
+    equation says they differ, and the repair is declined."""
+    tail = "b" * PAST_THE_INT_CACHE
     built = _runs("a", "-" + tail)
 
     restored = restore_math_glyphs(built, _runs("a", "−", tail))

@@ -13,6 +13,7 @@ import re
 import pytest
 from conftest import (
     NS,
+    PAST_THE_INT_CACHE,
     comment,
     cp1252_console,
     document,
@@ -2496,13 +2497,16 @@ def test_the_SAME_edge_on_both_sides_is_no_change(tmp_path):
     assert compare(a, b)["text"] == []
 
 
-def test_a_formatting_change_in_a_paragraph_LONGER_than_256_characters(
+def test_a_formatting_change_in_a_paragraph_LONGER_than_the_int_cache(
         tmp_path):
     """The formatting walk runs only when both sides hold the same number
-    of characters, and that is a comparison of two ints: past 256 CPython
-    builds a new object for each, so two equal lengths compared by
-    identity differ and the change is never looked for."""
-    tail = " and the text runs on" * 15
+    of characters, and that is a comparison of two ints: past the
+    small-int cache — 256 through 3.14, 1024 on 3.15, which is why the
+    tail runs to `PAST_THE_INT_CACHE` — CPython builds a new object for
+    each, so two equal lengths compared by identity differ and the
+    change is never looked for."""
+    filler = " and the text runs on"
+    tail = filler * (PAST_THE_INT_CACHE // len(filler) + 1)
     plain = para(run(f"See the Journal of Things here{tail}."))
     italic = ('<w:p><w:r><w:t xml:space="preserve">See the </w:t></w:r>'
               "<w:r><w:rPr><w:i/></w:rPr><w:t>Journal of Things</w:t></w:r>"
@@ -2548,14 +2552,17 @@ def test_a_GLYPH_change_inside_a_structure_is_still_a_glyph_artifact(
     assert len(report["formula_glyph"]) == 1, report
 
 
-def test_an_id_OPENED_and_closed_300_times_is_balanced():
-    """Starts and ends are counted and the counts compared. Past 256
-    CPython builds a new object for each int, so two equal counts
-    compared by identity differ and a balanced id reads as unbalanced."""
+def test_an_id_OPENED_and_closed_PAST_THE_INT_CACHE_times_is_balanced():
+    """Starts and ends are counted and the counts compared. Past the
+    small-int cache CPython builds a new object for each int, so two
+    equal counts compared by identity differ and a balanced id reads as
+    unbalanced. The cache ran to 256 through 3.14 and runs to 1024 on
+    3.15, where the 300 pairs this held let `is not` pass — so the count
+    is `PAST_THE_INT_CACHE`, measured, not written down."""
     pair = ('<w:bookmarkStart w:id="7" w:name="Table1"/>'
             '<w:bookmarkEnd w:id="7"/>')
 
-    issues = _integrity(f"<w:p>{pair * 300}</w:p>")
+    issues = _integrity(f"<w:p>{pair * PAST_THE_INT_CACHE}</w:p>")
 
     assert not any("imbalance" in i for i in issues), issues
 
@@ -4400,15 +4407,20 @@ def test_a_token_change_that_sorts_BACKWARD_is_still_a_token_change(tmp_path):
 def test_a_LONG_equation_still_names_the_symbol_that_changed(tmp_path):
     """The per-character typography lists are compared to the token
     stream by LENGTH before they are walked, and the length of a real
-    equation is a number CPython does not cache: two lengths of 287 are
-    equal and are not the same object.
+    equation is a number CPython need not cache: two lengths past the
+    small-int cache are equal and are not the same object. The cache
+    ran to 256 through 3.14 and runs to 1024 on 3.15, where the 287
+    characters this held let `is not` pass; each term is at least four
+    characters, so this many reach `PAST_THE_INT_CACHE`.
 
     An identity test there is invisible on every short fixture and turns
     every long one into a single blob — the whole formula reported as
     changed, with its markers joined into a set, which is the report
     per-symbol segmentation exists to replace."""
-    long_run = "".join(f"x_{i}+" for i in range(1, 60))
-    assert len(long_run) > 256, "the point of the fixture is the length"
+    long_run = "".join(f"x_{i}+"
+                       for i in range(1, PAST_THE_INT_CACHE // 4 + 2))
+    assert len(long_run) >= PAST_THE_INT_CACHE, \
+        "the point of the fixture is the length"
 
     a, b = docs(tmp_path,
                 omath(mrun(long_run), mrun("y")),
@@ -4485,9 +4497,10 @@ def test_a_symbol_that_KEPT_its_marker_is_not_reported_as_changed(tmp_path):
 #   literal — written at the one construction site in this module, so
 #   the same object — or `", ".join(kind)` over ["tokens"],
 #   ["structure"] or both, every one of which sorts AFTER "formatting".
-# * `starts[i] != ends[i]` in `integrity` as `is not`: both sides are
-#   bookmark COUNTS, and a document with more than 256 starts of one id
-#   is not a document.
+# * `starts[i] != ends[i]` in `integrity` as `is not` is NOT argued any
+#   more: it was (2026-08-20, "no document has that many starts of one
+#   id"), and it is killed instead, since 2026-09-14, by
+#   `test_an_id_OPENED_and_closed_PAST_THE_INT_CACHE_times_is_balanced`.
 # * `m.group(1) == "begin"` in `integrity` as `<=`, and the difflib tag
 #   comparisons in `word_diff` and `compare_paras` as `is`, `<=`, `>=`.
 #   The value sets are fixed and small — {begin, end}, {equal, delete,

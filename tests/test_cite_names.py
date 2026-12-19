@@ -22,7 +22,7 @@ name IS.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, para, run
+from conftest import PAST_THE_INT_CACHE, make_parts, para, run
 
 from docxkit._cite_build import (
     _NAME_BUDGET,
@@ -299,11 +299,13 @@ def test_a_ONE_word_name_never_widens_even_over_an_echo_of_itself():
     assert extend_to_name(text, c, "UNICEF") is c
 
 
-@pytest.mark.parametrize("pad", [0, 300])
+@pytest.mark.parametrize("pad", [0, PAST_THE_INT_CACHE])
 def test_a_BLOCKED_wide_span_falls_back_to_the_grammars_own(pad):
     """The wide span a known surname gives is taken when clear; when its
     first words are already linked, the narrower one is, if that is clear.
-    Padded past 256 too, where two equal offsets are two int objects."""
+    Padded past the int cache too, where two equal offsets are two int
+    objects: 256 through 3.14, 1024 on 3.15, so the pad is
+    `PAST_THE_INT_CACHE` — at 300, 3.15 let `n.end is wide.end` pass."""
     from docxkit._cite_grammar import citations_clear_of
 
     lead = "x" * pad + "see "
@@ -456,9 +458,9 @@ def test_a_stray_TXT_bookmark_names_this_work_by_surname_AND_year(stray):
     # the longer name is the one it ends with
     pytest.param("kanbur_2007_", "ref_kanbur_2007_", ("", "ref_"),
                  id="whole-tail"),
-    pytest.param("x" * 300 + "kanbur_2007_",
-                 "ref_" + "x" * 300 + "kanbur_2007_", ("", "ref_"),
-                 id="whole-tail-past-256"),
+    pytest.param("x" * PAST_THE_INT_CACHE + "kanbur_2007_",
+                 "ref_" + "x" * PAST_THE_INT_CACHE + "kanbur_2007_",
+                 ("", "ref_"), id="whole-tail-past-the-int-cache"),
 ])
 def test_a_PAIR_RULE_is_the_two_prefixes_over_the_LONGEST_shared_tail(
         entry, twin, rule):
@@ -472,11 +474,12 @@ def test_a_PAIR_RULE_is_the_two_prefixes_over_the_LONGEST_shared_tail(
     further reads index -1, which wraps round to that name's LAST
     character, so the whole-tail cases end both names with the
     character that stands before the shorter one in the longer — and
-    one of them is padded past 256, where the step count and the length
-    are equal ints and two objects. What is left in front of the tail is
-    the rule, which `%` and `^` reproduce only while a prefix is shorter
-    than the tail. Four shared characters with a letter among them is
-    the least that counts as a convention.
+    one of them is padded past the int cache (256 through 3.14, 1024 on
+    3.15, hence `PAST_THE_INT_CACHE`), where the step count and the
+    length are equal ints and two objects. What is left in front of the
+    tail is the rule, which `%` and `^` reproduce only while a prefix is
+    shorter than the tail. Four shared characters with a letter among
+    them is the least that counts as a convention.
     """
     from docxkit._cite_build import _pair_rule
 

@@ -4,7 +4,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import make_parts, note, notes, para, run, write
+from conftest import (
+    PAST_THE_INT_CACHE,
+    make_parts,
+    note,
+    notes,
+    para,
+    run,
+    write,
+)
 
 from docxkit import read_parts
 from docxkit._xml import DOCUMENT, PARA_RE
@@ -618,15 +626,17 @@ def test_a_footnote_the_build_does_NOT_have_keeps_its_own_id(tmp_path):
 def test_a_block_of_MANY_reworded_paragraphs_still_pairs_one_to_one(
         tmp_path):
     """`len(bls) == len(us)`, and the mutant is `is`: CPython hands out
-    one object per int up to 256, so a block of 257 changed paragraphs
-    is the first one where the two spellings disagree — and a section
-    rewritten wholesale is exactly that block.
+    one object per int inside its small-int cache, so a block one longer
+    than the cache is the first one where the two spellings disagree —
+    and a section rewritten wholesale is exactly that block. The cache
+    ends at 256 through 3.14 and at 1024 on 3.15, where the 257 this
+    held let `is` pass (2026-12-19), so `n` is the bound, measured.
 
     Under `is` the equal-length branch is skipped, `>` is False too, and
     the block falls to the insert arm: every paragraph is appended after
     a neighbour instead of replacing its own, so the author's rewrite
     lands as a duplicate of the section rather than a revision of it."""
-    n = 257
+    n = PAST_THE_INT_CACHE
     before = [f"Paragraph {i} as the build has it." for i in range(n)]
     after = [f"Paragraph {i} as the author rewrote it." for i in range(n)]
     # the LAST rewritten paragraph is a near-copy of the FIRST original,
@@ -655,7 +665,9 @@ def test_a_block_of_MANY_reworded_paragraphs_still_pairs_one_to_one(
 #   `elif len(bls) > len(us)` -> `>=`. The equal case is taken by the
 #   branch above, so `>=` is reached only when the counts differ — where
 #   it means what `>` means. The IDENTITY spelling of the comparison
-#   above IS tested, at 257 paragraphs, because that one differs.
+#   above IS tested, past the small-int cache (257 paragraphs through
+#   3.14, 1025 on 3.15: `conftest.PAST_THE_INT_CACHE`), because that one
+#   differs.
 
 
 def test_ENDNOTE_ids_are_remapped_by_definition_text_too(tmp_path):

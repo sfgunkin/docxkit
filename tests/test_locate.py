@@ -11,6 +11,7 @@ in here can be worked out by hand.
 from __future__ import annotations
 
 import pytest
+from conftest import PAST_THE_INT_CACHE
 
 from docxkit.errors import AnchorError
 from docxkit.word import (
@@ -242,11 +243,13 @@ def test_a_search_that_starts_AT_the_end_asks_Word_nothing():
     searches on from the end of the hit, so an anchor that ends the
     document hands it exactly `self.end` — and the two are ints computed
     apart, one from `len()` through `Content.End` and one from the
-    Range the Find rewrote, so past 256 they are two objects and
-    identity says the guard does not apply. Word is then asked to Find
-    inside a range collapsed at the end of the document: a COM round
-    trip per anchor to be told what the guard already knew."""
-    doc = FakeDoc("." * 300 + "alpha")
+    Range the Find rewrote, so past the int cache — 256 through 3.14,
+    1024 on 3.15, hence `PAST_THE_INT_CACHE` characters in front — they
+    are two objects and identity says the guard does not apply. Word is
+    then asked to Find inside a range collapsed at the end of the
+    document: a COM round trip per anchor to be told what the guard
+    already knew."""
+    doc = FakeDoc("." * PAST_THE_INT_CACHE + "alpha")
 
     (loc,) = locate_in(doc, ["alpha"])
 
@@ -312,12 +315,14 @@ def test_printed_page_differs_from_the_file_page():
 
 @pytest.mark.parametrize("page,doc_page,shown", [
     (7, 7, False),      # no front matter: the two agree
-    # and again past 256, where `is` stops agreeing with `==`: small
-    # ints are cached objects and large ones are not. The two are
-    # written differently on purpose — one literal and one built at
-    # run time, which is what a caller has, since both numbers reach
-    # `Location` from separate `int()` calls on Word's answers
-    (300, int("300"), False),
+    # and again past the int cache, where `is` stops agreeing with `==`:
+    # small ints are cached objects and large ones are not, and the
+    # bound moves (256 through 3.14, 1024 on 3.15; at 300, 3.15 let `is`
+    # pass). The two are built apart on purpose — the probed bound and
+    # one parsed at run time, which is what a caller has, since both
+    # numbers reach `Location` from separate `int()` calls on Word's
+    # answers
+    (PAST_THE_INT_CACHE, int(str(PAST_THE_INT_CACHE)), False),
     (2, 3, True),       # one unnumbered page in front — the ordinary case
     (101, 3, True),     # a section that restarts at 101: printed > file
 ])
@@ -651,16 +656,20 @@ def test_an_anchor_that_occurs_ONCE_does_not_report_a_repeat():
     assert loc.repeats is False
 
 
-def test_a_limit_ABOVE_256_still_stops_the_walk():
+def test_a_limit_PAST_the_int_cache_still_stops_the_walk():
     """`number == limit`, read as `is`. Small ints are cached and equal
-    ones are the same object up to 256, so every fixture under that
-    passes either way — and this module's own docstring measures a
+    ones are the same object up to a bound — 256 through 3.14, 1024 on
+    3.15 — so every fixture under it passes either way, and the limit
+    here is `PAST_THE_INT_CACHE`, measured rather than written down; at
+    300, 3.15 let `is` pass. This module's own docstring measures a
     701-revision redline at ~62 seconds, which is the reason a caller
     passes a limit at all."""
-    doc = FakeDoc("." * 4000)
-    doc.Revisions = [FakeRevision(doc, 1, i * 4, "x") for i in range(400)]
+    n = PAST_THE_INT_CACHE
+    doc = FakeDoc("." * 10 * (n + 100))
+    doc.Revisions = [FakeRevision(doc, 1, i * 4, "x")
+                     for i in range(n + 100)]
 
-    assert len(revision_locations(doc, limit=300)) == 300
+    assert len(revision_locations(doc, limit=n)) == n
 
 
 # --- what the run of 2026-08-20 left in `word`, and why -----------------

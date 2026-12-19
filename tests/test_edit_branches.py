@@ -15,7 +15,7 @@ and a replacement that ends in the middle of a run.
 from __future__ import annotations
 
 import pytest
-from conftest import field
+from conftest import PAST_THE_INT_CACHE, field
 
 from docxkit._xml import RUN_RE, internal_links, visible_text
 from docxkit.edit import (
@@ -973,16 +973,19 @@ def test_remove_links_keeps_a_FIELD_link_by_its_anchor_name():
 
 
 @pytest.mark.parametrize("normalize", [False, True])
-def test_rep_counts_MORE_than_256_occurrences(normalize):
+def test_rep_counts_PAST_THE_INT_CACHE_occurrences(normalize):
     """`len(spans) != n` and `count != n`, against `is not`. CPython keeps
-    one object per integer up to 256, so every count a fixture had used
-    compared by identity as well as by value. A build script replacing a
-    token across a whole document passes counts in the hundreds."""
-    xml = "<w:t>" + "ab;" * 300 + "</w:t>"
+    one object per integer up to 256 — up to 1024 since 3.15, where the
+    300 this held let both pass, hence `PAST_THE_INT_CACHE` — so every
+    count a fixture had used compared by identity as well as by value. A
+    build script replacing a token across a whole document passes counts
+    in the hundreds."""
+    n = PAST_THE_INT_CACHE
+    xml = "<w:t>" + "ab;" * n + "</w:t>"
 
-    out = rep(xml, "ab", "cd", n=300, normalize=normalize)
+    out = rep(xml, "ab", "cd", n=n, normalize=normalize)
 
-    assert out == "<w:t>" + "cd;" * 300 + "</w:t>"
+    assert out == "<w:t>" + "cd;" * n + "</w:t>"
 
 
 def test_find_normalized_reports_OVERLAPPING_occurrences():
@@ -1014,13 +1017,20 @@ def test_styles_do_NOT_fold_typography_unless_asked(style):
 
 
 def test_styling_a_whole_LONG_run_leaves_its_tab_where_it_was():
-    """`hi == len(body)`, against `is`. Past 256 characters the two
-    lengths are different objects, and the identity test sends a
-    whole-run span down the SPLITTING path — which rebuilds the run
-    through `set_run_text`, putting all its text into the first `w:t`
-    and so moving the tab from between the two texts to after both.
-    The words read the same and the page does not."""
-    head, tail = "x" * 200, "y" * 100
+    """A whole run styled keeps its tab between its two texts — the words
+    read the same either way and the page does not.
+
+    Written for `hi == len(body)` read as `is`: past the small-int cache
+    the two lengths are different objects, and the identity test sends a
+    whole-run span down the SPLITTING path, which then rebuilt the run
+    through `set_run_text` and moved the tab after both texts. Since the
+    S5 fix that path is `split_run`, which styles a whole run byte for
+    byte as this one does, so the mutant is EQUIVALENT now and claimed
+    in `tools/equivalents.toml`; a kill check on 2026-12-19 confirms it
+    passes this test at any size. Kept for the behaviour, and sized past
+    the cache (256 through 3.14, 1024 on 3.15) so that the splitting path
+    is the one a mutant would reach."""
+    head, tail = "x" * PAST_THE_INT_CACHE, "y" * 100
     p = para(f"<w:r><w:t>{head}</w:t><w:tab/><w:t>{tail}</w:t></w:r>")
 
     out = italicize(p, head + tail)
