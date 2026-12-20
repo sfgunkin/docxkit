@@ -251,89 +251,85 @@ def _link_changes(working: Parts, prev: Parts,
     return lost, relabelled
 
 
+#: The FAMILY of a Word-minted anchor: `_Ref`, `_Toc`, `_Hlk`, and
+#: whatever an add-in reserves the underscore for (`_ENREF_12` is
+#: `_ENREF`). Letters only, so the number that makes the name unique is
+#: not part of it.
+_FAMILY_RE = re.compile(r"_[A-Za-z]*")
+
+
 def _word_changes(working: Parts, prev: Parts,
                   ) -> tuple[list[str], list[tuple[str, str]]]:
-    """Word's own cross-references: the labels of the FIELDS that went,
-    and ``(was, now)`` for each that stands and reads otherwise.
+    """Word's own anchors: the labels of the links that WENT, and
+    ``(was, now)`` for each that stands and reads otherwise.
 
-    A field, not a label. Insert a figure and every cross-reference
-    below it reads one higher: by labels "Figure 1" is gone and
-    "Figure 4" has appeared, in two different sentences, and a rule
-    that asked where each link stood refused the baseline for the
-    commonest thing an author round does to such a paper (recheck of
-    2026-12-20, cases X1, X2, X4). So, story by story, in reading
-    order:
+    **A count rule, and it gives up most of what the review's rev-3
+    asked for.** Two stricter rules were written on 2026-12-20 and both
+    refused innocent hand-backs, found by two independent reads: one
+    asked where each link STOOD and refused every renumbering; the next
+    held that a name gone is a field gone, and refused a sentence moved
+    into a footnote, a caption deleted and re-inserted, a rebuilt table
+    of contents and a Compare beside an `_ENREF_` that kept its name.
+    All of those baselined before the pass. So:
 
-    * **by the name Word gave the anchor.** A field whose ``_Ref…``
-      is still a link's target on the hand-back is that field, whatever
-      it reads and wherever it stands. More fields to one name before
-      than after, and the surplus went.
-    * **the rest, when the names are this round's own** — some name of
-      the previous file still stands somewhere in the hand-back. A name
-      that is gone is then a field that is gone, and it is lost
-      whatever was inserted beside it.
-    * **the rest, when NO name survived** — a Compare re-mints every
-      one of them. Paired in reading order, one for one: the same
-      NUMBER of fields with new labels is a renumbering. Fewer fields
-      than before, and as many are lost as the number dropped by —
-      named, as far as the labels allow, as the ones whose label no
-      longer stands in its place.
+    1. **By NAME, over the whole document**, every story together. An
+       anchor that is still a link's target anywhere on the hand-back
+       is that link, wherever it stands and whatever it reads — a
+       sentence moves between the body and a note with its field.
+    2. **What is left is COUNTED, per family** (:data:`_FAMILY_RE`): a
+       `_Toc` link or an `_ENREF_` one never stands in for a `_Ref`.
+       A family has lost something only when MORE of its links are
+       unmatched on the previous side than on the hand-back, and it
+       has lost the difference.
+    3. **Which ones** — the unmatched pair first by equal label, then
+       the rest in reading order, and the previous-side links left
+       without a partner are the ones named.
 
-    RESIDUE, and it is a missed loss: with no name in common and the
-    same number of fields in the story, one cross-reference eaten and
-    another inserted is byte for byte what one renumbered looks like,
-    and reads as a re-label. That is the round after a Compare, or a
-    paper whose only cross-references were those two. Refusing it
-    would refuse every renumbering such a round makes, which is the
-    greater harm; the re-label line still prints `Figure 4 -> Table 5`
-    for a reader to stop at. A partial re-mint — some names kept, some
-    new for fields that stand — has not been seen and would read as
-    losses.
+    Every pair that reads otherwise is returned for a RE-LABELLED
+    line, by name or not. A link that is simply NEW has no line: the
+    report has no place that says "new".
+
+    RESIDUE — the original rev-3 defect, STILL OPEN. Within one
+    family, one link eaten and another inserted leaves the count where
+    it was, and reads as a re-labelling whenever the eaten link's name
+    is gone: `Figure 4 -> Table 5` is printed and nothing refuses. So
+    does a cross-reference flattened in the body beside one typed into
+    a note. Two files cannot tell that from a caption re-inserted, and
+    what Word does to `_Ref` names on a save, a field update and a
+    Compare has not been measured on real prev / hand-back pairs: no
+    tighter rule should be written before it is.
     """
     from .._xml import _placed_links
 
-    def fields(parts: Parts) -> dict[str, list[tuple[str, str]]]:
-        return {part: [(name, label) for name, label, _start, _end
-                       in sorted(_placed_links(xml), key=lambda x: x[2])
-                       if word_minted(name)]
-                for part, xml in text_parts(parts)}
+    def links(parts: Parts) -> list[tuple[str, str]]:
+        return [(name, label) for _part, xml in text_parts(parts)
+                for name, label, _start, _end
+                in sorted(_placed_links(xml), key=lambda x: x[2])
+                if word_minted(name)]
 
-    before, after = fields(prev), fields(working)
-    standing = {name for found in after.values() for name, _label in found}
-    kept_names = any(name in standing
-                     for found in before.values() for name, _label in found)
+    def family(name: str) -> str:
+        found = _FAMILY_RE.match(name)
+        return found.group(0) if found else ""
+
     lost: list[str] = []
     moved: list[tuple[str, str]] = []
-    for part, was in before.items():
-        now = list(after.get(part, []))
-        rest: list[str] = []
-        for name, label in was:
-            twin = next((i for i, (n, _lab) in enumerate(now) if n == name),
-                        None)
-            if twin is None:
-                rest.append(label)
-            else:
-                moved.append((label, now.pop(twin)[1]))
-        if kept_names:
-            lost += rest
-            continue
-        fresh = [label for _name, label in now]
-        if len(rest) == len(fresh):
-            moved += zip(rest, fresh, strict=True)
-            continue
-        # A different number: the labels that still stand say which
-        # fields are which, and only a DROP in the number is a loss —
-        # as many as it dropped by, however the labels fall.
-        unpaired: list[str] = []
-        for tag, i1, i2, j1, j2 in SequenceMatcher(
-                None, rest, fresh, autojunk=False).get_opcodes():
-            if tag == "equal":
-                continue
-            paired = min(i2 - i1, j2 - j1)
-            moved += zip(rest[i1:i1 + paired], fresh[j1:j1 + paired],
-                         strict=True)
-            unpaired += rest[i1 + paired:i2]
-        lost += unpaired[:max(0, len(rest) - len(fresh))]
+    now = links(working)
+    left: dict[str, list[str]] = {}
+    for name, label in links(prev):
+        twin = next((i for i, (n, _lab) in enumerate(now) if n == name),
+                    None)
+        if twin is None:
+            left.setdefault(family(name), []).append(label)
+        else:
+            moved.append((label, now.pop(twin)[1]))
+    for kind, old in left.items():
+        new = [label for name, label in now if family(name) == kind]
+        for label in list(old):
+            if label in new:
+                new.remove(label)
+                old.remove(label)
+        moved += zip(old, new, strict=False)
+        lost += old[len(new):]
     return lost, [(a, b) for a, b in moved if a != b]
 
 
