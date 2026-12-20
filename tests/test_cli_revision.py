@@ -626,6 +626,50 @@ def test_the_suggested_flag_stops_before_a_CURLY_APOSTROPHE(monkeypatch,
     assert code == 0
 
 
+@pytest.mark.parametrize("note, shown", [
+    ("The pair (a,b) is drawn from the joint distribution of the two.",
+     "footnote:The pair (a"),
+    ("Sources: WDI,ILO and the authors’ own counts for the year.",
+     "footnote:Sources: WDI"),
+])
+def test_the_suggested_flag_stops_before_a_comma_the_CLI_SPLITS_at(
+        monkeypatch, project, capsys, note, shown):
+    """The refusal printed 'footnote:The pair (a,b) is drawn …' and the
+    CLI made two tokens of it at the comma — one rule printing, another
+    reading — so the flag the reader was handed came back "b) is drawn
+    … has NOT lost" (review of 2026-12-20). Cut as it is before a quote
+    character, whichever comes first; one definition of the comma."""
+    from docxkit.errors import HandbackLoss
+
+    _cut_one_note(project, note)
+    code, _ = run_cli(monkeypatch, "revision", "baseline",
+                      "--paper", str(project.root))
+    printed = capsys.readouterr()
+    assert code == HandbackLoss.exit_code
+    assert f"--accept-loss '{shown}'" in printed.out + printed.err
+
+    code, _ = run_cli(monkeypatch, "revision", "baseline", "--accept-loss",
+                      shown, "--paper", str(project.root))
+
+    assert code == 0
+
+
+def test_the_suggested_flag_KEEPS_a_comma_the_CLI_reads_as_prose(
+        monkeypatch, project, capsys):
+    """A comma before a space, or between digits, separates nothing:
+    the sixty characters are printed as they were."""
+    from docxkit.errors import HandbackLoss
+
+    _cut_one_note(project, "Of these, 2,504 are observed outside it.")
+    code, _ = run_cli(monkeypatch, "revision", "baseline",
+                      "--paper", str(project.root))
+    printed = capsys.readouterr()
+
+    assert code == HandbackLoss.exit_code
+    assert ("--accept-loss 'footnote:Of these, 2,504 are observed outside "
+            "it.'") in printed.out + printed.err
+
+
 def test_ingest_flags_a_style_edit_and_the_parts_that_moved(monkeypatch,
                                                             project,
                                                             capsys):
@@ -1898,6 +1942,33 @@ def test_rescues_bare_prune_removes_all(monkeypatch, project, capsys):
     assert code == 0
     assert "keeping 0" in capsys.readouterr().out
     assert revision.rescues(project) == []
+
+
+def test_promote_SAYS_which_rescue_it_could_not_remove(monkeypatch, project,
+                                                       capsys):
+    """Exit 0 — the promote happened — and the copy that stayed is
+    named, so "keeping 5" is not read off a folder that holds seven."""
+    from pathlib import Path
+
+    from docxkit import revision
+    _seed(project, 6)
+    held = revision.rescues(project)[0]
+    real = Path.unlink
+
+    def _unlink(self, *a, **k):
+        if self == held:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    write(project.batch, make_parts(para(run("the batch"))))
+    code, _ = run_cli(monkeypatch, "revision", "promote",
+                      "--paper", str(project.root))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "pruned 1 older rescue(s)" in out
+    assert f"could not remove {held.name}" in out
 
 
 def test_promote_reports_what_it_pruned(monkeypatch, project, capsys):

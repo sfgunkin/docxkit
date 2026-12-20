@@ -29,6 +29,7 @@ from conftest import (
     PAST_THE_INT_CACHE,
     comment,
     document,
+    field,
     make_parts,
     note,
     notes,
@@ -43,6 +44,7 @@ from docxkit import guard, package, revision
 from docxkit.errors import (
     BaselinePending,
     DocumentLocked,
+    DocxKitError,
     HandbackLoss,
     MathResolved,
     ProtocolError,
@@ -2386,9 +2388,262 @@ def test_promote_refuses_when_the_PROMOTE_itself_did_not_land(
         return real(src, dst, *a, **k)
 
     write(project.batch, make_parts(para(run("the batch"))))
+    _rename_refused(monkeypatch, project)
     monkeypatch.setattr(shutil, "copyfile", _bad_onto_live)
-    with pytest.raises(ProtocolError, match="copy did not land"):
+    with pytest.raises(ProtocolError, match="copy did not land") as caught:
         revision.promote(project)
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value), "the way back is not named"
+    assert project.redlines() == [], "a redline records a promote: none was"
+
+
+def _rename_refused(monkeypatch, project) -> None:
+    """OneDrive holds the manuscript: the rename onto it is refused, and
+    `promote` falls back to the copy in place it made before 2026-12-20
+    — the only route on which the bytes that land can still be wrong."""
+    import os
+    real = os.replace
+
+    def _replace(src, dst, *a, **k):
+        if Path(dst) == project.working:
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", _replace)
+
+
+# --- the manuscript is never left PART-WRITTEN (review of 2026-12-20) ---
+#
+# `promote` wrote the manuscript in place. A copy that died part way
+# left a truncated zip under the author's file name and said "the
+# manuscript is as it was"; the re-run said "The author has edited it.
+# Re-baseline from the live file" — advice to make the wreck the truth.
+# Now the batch is staged beside the manuscript, verified, and renamed
+# over it. FAULT-INJECTED, all of it: what a disk really leaves after a
+# failed copy was not measured.
+
+def _beside(project, path) -> bool:
+    """Is this a write into the manuscript's own folder — the staged
+    copy or the manuscript — and not the rescue or the redline?"""
+    return bool(Path(path).parent == project.working.parent)
+
+
+def _dying_copy(monkeypatch, project, *, times: int) -> list[Path]:
+    """`shutil.copyfile` writes 100 bytes and fails, `times` times."""
+    import shutil
+    real = shutil.copyfile
+    died: list[Path] = []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst) and len(died) < times:
+            died.append(Path(dst))
+            Path(dst).write_bytes(b"x" * 100)
+            raise OSError(28, "No space left on device", str(dst))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    return died
+
+
+def test_a_copy_that_DIES_part_way_does_not_touch_the_manuscript(
+        project, monkeypatch):
+    """One failed write. The manuscript holds the file it held or the
+    batch, whole — here the batch, because the copy in place is still
+    tried — and never the hundred bytes."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    before = project.working.read_bytes()
+    died = _dying_copy(monkeypatch, project, times=1)
+
+    with contextlib.suppress(DocxKitError):
+        revision.promote(project)
+
+    assert died, "the fault was never injected"
+    assert project.working.read_bytes() in (before,
+                                            project.batch.read_bytes())
+    assert sorted(p.name for p in project.working.parent.iterdir()
+                  if "promoting" in p.name) == [], "the staged copy stayed"
+
+
+def test_a_PART_WRITTEN_manuscript_is_said_to_be_one(project, monkeypatch):
+    """Both writes fail, the second onto the manuscript itself. The
+    refusal used to say "the manuscript is as it was" over a file of a
+    hundred bytes; it says what happened and names the copy to put
+    back, and no redline records a promote that did not happen."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    _dying_copy(monkeypatch, project, times=2)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    (rescue,) = revision.rescues(project)
+    assert project.working.read_bytes() == b"x" * 100
+    assert "as it was, and" not in said
+    assert "part way" in said and rescue.name in said
+    assert rescue.read_bytes() == project.prev.read_bytes()
+    assert project.redlines() == []
+
+
+def test_a_wrecked_manuscript_is_not_called_the_AUTHORS_edit(project):
+    """The re-run, or a promote after anything else cut the file short.
+    "Re-baseline from the live file" is the stale-batch advice, and
+    here it would make a truncated zip the paper's truth."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    project.working.write_bytes(b"x" * 100)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    assert not isinstance(caught.value, StaleBatch)
+    assert "Re-baseline" not in said and "has edited it" not in said
+    assert project.prev.name in said, "the copy to put back is not named"
+    assert revision.rescues(project) == [], "a wreck was kept as the undo"
+
+
+def test_an_author_edit_is_still_a_STALE_batch(project):
+    """The control for the test above: a manuscript that opens, and is
+    not the baseline, is the author's."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    write(project.working, make_parts(para(run("The author typed this."))))
+
+    with pytest.raises(StaleBatch, match="Re-baseline from the live file"):
+        revision.promote(project)
+
+
+def test_a_manuscript_nothing_could_WRITE_is_as_it_was(project, monkeypatch):
+    """Refused before a byte went: the old message, and still true."""
+    import shutil
+    real = shutil.copyfile
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst):
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    before = project.working.read_bytes()
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+
+    with pytest.raises(DocumentLocked, match="is as it was") as caught:
+        revision.promote(project)
+
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+    assert project.working.read_bytes() == before
+    assert project.redlines() == []
+
+
+def test_a_manuscript_that_cannot_be_READ_BACK_is_not_called_as_it_was(
+        project, monkeypatch):
+    """"As it was" is a claim about bytes. Whatever refused the write
+    refuses the read as well, so nothing here can make it: the refusal
+    is the cautious one, and names the rescue."""
+    import shutil
+    real, real_sha, failed = shutil.copyfile, guard.sha256, []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst):
+            failed.append(dst)
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    def _sha256(path, *a, **k):
+        if failed and Path(path) == project.working:
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_sha(path, *a, **k)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    monkeypatch.setattr(guard, "sha256", _sha256)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    assert not isinstance(caught.value, DocumentLocked)
+    assert "is as it was" not in str(caught.value)
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+
+
+def test_a_REFUSED_rename_falls_back_to_the_copy_in_place(project,
+                                                          monkeypatch):
+    """OneDrive holds the manuscript for a moment and `os.replace` onto
+    it raises PermissionError, where the copy in place has always gone
+    through. A promote that worked before the staging must still work."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    _rename_refused(monkeypatch, project)
+
+    report = revision.promote(project)
+
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    assert report.redline.exists()
+    assert [p.name for p in project.working.parent.iterdir()
+            if "promoting" in p.name] == []
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_a_STAGED_copy_that_is_not_the_batch_is_never_renamed(
+        project, monkeypatch, below):
+    """The staged file is hashed before it replaces anything. Two
+    payloads, one hashing each side of the batch, for the reason
+    `_bytes_hashing` gives."""
+    import os
+    import shutil
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    wrong = (_bytes_hashing(below=guard.sha256(project.batch)) if below
+             else b"\xff" * 64)
+    assert (_sha_of(wrong) < guard.sha256(project.batch)) is below
+    real_copy, real_replace, renamed = shutil.copyfile, os.replace, []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst) and Path(dst) != project.working:
+            return Path(dst).write_bytes(wrong)
+        return real_copy(src, dst, *a, **k)
+
+    def _replace(src, dst, *a, **k):
+        renamed.append(Path(dst))
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    monkeypatch.setattr(os, "replace", _replace)
+
+    revision.promote(project)
+
+    assert project.working not in renamed
+    assert project.working.read_bytes() == project.batch.read_bytes()
+
+
+def _sha_of(blob: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(blob).hexdigest()
+
+
+def test_a_promote_that_LANDED_is_in_the_ledger_whatever_fails_after(
+        project, monkeypatch):
+    """The stamp could not be carried (a read-only stamp file, say).
+    The manuscript IS the batch by then, and a bare PermissionError
+    left it promoted with no ledger line and "internal error", exit
+    70. The event is recorded when it happens, and the refusal says
+    which state the paper is in and names the rescue."""
+    from docxkit.revision import _ledger
+
+    def _carry(_src, _dst):
+        raise PermissionError(13, "Access is denied")
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(guard, "carry", _carry)
+
+    with pytest.raises(ProtocolError, match="HAS been promoted") as caught:
+        revision.promote(project)
+
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    (event,) = [json.loads(line) for line in _ledger.ledger_path(
+        project).read_text(encoding="utf-8").splitlines()]
+    assert event["event"] == _ledger.PROMOTED
 
 
 def _bytes_hashing(*, below: str) -> bytes:
@@ -2453,6 +2708,7 @@ def test_promote_refuses_ITS_OWN_copy_that_hashes_BELOW_the_batch(
             return Path(dst).write_bytes(landed)
         return real(src, dst, *a, **k)
 
+    _rename_refused(monkeypatch, project)
     monkeypatch.setattr(shutil, "copyfile", _bad_onto_live)
 
     with pytest.raises(ProtocolError, match="copy did not land"):
@@ -2607,6 +2863,26 @@ def test_redlines_is_empty_not_an_error_without_the_folder(project):
     assert revision.redlines(project) == []
 
 
+@pytest.mark.parametrize("name", ["Paper [v2]", "Draft [3] final"])
+def test_a_manuscript_named_with_GLOB_characters_keeps_its_redlines(
+        tmp_path, name):
+    """The manuscript keeps the author's own name, and the stem went
+    into a glob as it stood: `Paper [v2]_redline_*` reads `[v2]` as one
+    character of two, so the redline `promote` had just kept was listed
+    nowhere. `withdraw` then said nothing had been promoted, and
+    `verdict` logged "no batch to compare against" for a batch it had
+    put on the paper (review of 2026-12-20)."""
+    from conftest import revision_round
+
+    held = revision_round(tmp_path, name=name)
+    report = revision.promote(held.paper)
+
+    assert held.paper.redlines() == [report.redline]
+    assert revision.redlines(held.paper) == [report.redline]
+    held.hand_back(*held.proposed)
+    assert revision.verdict(held.paper).outcome == "accepted in full"
+
+
 def test_redlines_live_in_their_own_folder_under_build(project):
     write(project.batch, make_parts(para(run("the batch"))))
     report = revision.promote(project)
@@ -2758,6 +3034,86 @@ def test_a_negative_keep_does_not_delete_the_newest(project):
     made = _seed_rescues(project, 3)
     assert revision.prune_rescues(project, keep=-2) == made
     assert revision.rescues(project) == []
+
+
+# --- a rescue that will not go (review of 2026-12-20) ---
+#
+# `copy2` carries the READ-ONLY bit, and `promote` clears it on the
+# manuscript before it writes: so a read-only manuscript left a
+# read-only rescue, and the first promote that had to prune it raised
+# PermissionError out of its own `return` — the manuscript replaced, the
+# ledger written, and the CLI saying "internal error", exit 70, for a
+# promote that had happened. Every promote after it went the same way.
+
+def _keeping_one(project):
+    project.config.write_text(
+        project.config.read_text(encoding="utf-8").replace(
+            "rescue_keep = 5", "rescue_keep = 1"), encoding="utf-8")
+    return revision.load_paper(project.root)
+
+
+def test_the_rescue_of_a_READ_ONLY_manuscript_can_be_pruned(project):
+    """The real attribute, no stand-in: three rounds keeping one rescue,
+    the manuscript read-only before each promote."""
+    import os
+    import stat
+
+    paper = _keeping_one(project)
+    reports = []
+    for word in ("first", "second", "third"):
+        write(paper.batch, make_parts(para(run(word))))
+        os.chmod(paper.working, stat.S_IREAD)
+        reports.append(revision.promote(paper))
+        revision.baseline(paper)
+
+    assert reports[1].pruned == (reports[0].rescue,)
+    assert reports[2].pruned == (reports[1].rescue,)
+    assert revision.rescues(paper) == [reports[2].rescue]
+    assert os.access(reports[2].rescue, os.W_OK), (
+        "the copy this promote left is read-only: the next cannot prune it")
+
+
+def test_prune_removes_a_rescue_that_is_READ_ONLY(project):
+    """One a version before the fix left behind, or OneDrive marked."""
+    import os
+    import stat
+
+    made = _seed_rescues(project, 3)
+    for path in made:
+        os.chmod(path, stat.S_IREAD)
+
+    assert revision.prune_rescues(project, keep=0) == made
+    assert revision.rescues(project) == []
+
+
+def test_a_rescue_that_will_NOT_go_does_not_fail_the_promote(
+        project, monkeypatch):
+    """Something holds an old copy. Thinning the folder is housekeeping,
+    and it runs after the manuscript has been replaced and the ledger
+    written: a promote that raised from it reported failure for work it
+    had done. The copy stays, is not reported gone, and is named."""
+    from docxkit.revision import _ledger
+
+    paper = _keeping_one(project)
+    (held,) = _seed_rescues(paper, 1)
+    real = Path.unlink
+
+    def _unlink(self, *a, **k):
+        if self == held:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    write(paper.batch, make_parts(para(run("the batch"))))
+
+    report = revision.promote(paper)
+
+    assert report.pruned == ()
+    assert report.unpruned == (held,)
+    assert held.exists()
+    assert _ledger.PROMOTED in _ledger.ledger_path(paper).read_text(
+        encoding="utf-8")
+    assert revision.prune_rescues(paper) == [], "reported gone, and is not"
 
 
 def test_promote_prunes_to_the_configured_depth(project):
@@ -4363,6 +4719,78 @@ def test_two_notes_gone_and_one_of_them_UNNAMEABLE_says_so(project):
         "1 more, unnamed — 3 footnotes before, 1 now"]
 
 
+# --- a note that went while another CAME (review of 2026-12-20) ---------
+#
+# The gate decided on `len(was) - len(now)`: LI7's shape — Word eats a
+# note with the paragraph it collapses — in a sitting where the author
+# also typed a new footnote counted zero, and `baseline` made the loss
+# permanent. The comment gate had the same net count until 2026-10-24.
+
+_EATEN = "The first note, on where the survey data come from."
+_KEPT = "The second note, on how the index is normalised."
+_TYPED = "Robustness to the 2019 wave is reported in the appendix."
+
+
+def test_a_note_EATEN_while_another_was_ADDED_is_still_a_loss(project):
+    write(project.prev, _notes_doc(_EATEN, _KEPT))
+    write(project.working, _notes_doc(_KEPT, _TYPED))
+
+    lost = revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev))
+
+    assert [(loss.kind, loss.what) for loss in lost] == [("footnote", _EATEN)]
+    with pytest.raises(HandbackLoss, match="first note"):
+        revision.baseline(project)
+
+
+def test_the_note_that_WENT_is_the_one_named_not_the_reworded_one(project):
+    """Three before and three now: one reworded where it stood, the
+    next one eaten, one typed after the last. Two old notes and one new
+    stand before `_KEPT`, and the new one is the reworded note by its
+    words — so the eaten one is the loss, though the reworded note's
+    old wording sorts first."""
+    write(project.prev, _notes_doc(_EATEN,
+                                   "An early note, on the sample of 2018.",
+                                   _KEPT))
+    write(project.working, _notes_doc(
+        "An early note, on the sample of 2019.", _KEPT, _TYPED))
+
+    lost = revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev))
+
+    assert [loss.what for loss in lost] == [_EATEN]
+
+
+def test_a_note_REWRITTEN_where_it_stood_is_not_a_loss(project):
+    """The note is prose an author edits, and a heavy edit between the
+    same two neighbours is still that note: its place is its reference.
+    LI7's blocked baseline (2026-08-15) is the reason the gate may not
+    read a rewording as a loss."""
+    write(project.prev, _notes_doc(
+        _KEPT, "Standard errors are clustered by region throughout.",
+        "A closing note."))
+    write(project.working, _notes_doc(
+        _KEPT, "Standard errors are clustered at the district level, "
+               "not by region, in every table of this section.",
+        "A closing note."))
+
+    assert revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev)) == []
+
+
+def test_a_reworded_note_that_MOVED_is_paired_by_its_words(project):
+    """The reference moved to another paragraph and a word changed:
+    another place, nearly the same words, the same note."""
+    moved = "Standard errors are clustered by region throughout."
+    write(project.prev, _notes_doc(moved, _KEPT, "A closing note."))
+    write(project.working, _notes_doc(
+        _KEPT, "A closing note.",
+        "Standard errors are clustered by district throughout."))
+
+    assert revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev)) == []
+
+
 # --- a RE-LABELLED link is not a lost one (BACKLOG S3, 2026-08-19) ------
 #
 # `_links` keys a link by the (anchor, label) pair, which is right for
@@ -4483,6 +4911,113 @@ def test_baseline_does_not_refuse_a_re_labelled_link(project):
              run(" reports."))))
 
     assert revision.baseline(project).prev == project.prev
+
+
+# --- Word's OWN anchor is no anchor to pair on (review of 2026-12-20) ---
+#
+# `_links` keys every `_Ref…` cross-reference under one stand-in,
+# because Compare re-mints the names. The re-label rule pairs a gone
+# label with a gained one "for the same anchor" — and for these, that
+# is every cross-reference in the paper: Figure 4's link, eaten, paired
+# with a cross-reference to Table 5 the author inserted that sitting,
+# and the loss was printed as a re-label, which never refuses.
+
+def _xref(name: str, label: str) -> str:
+    return field(f"REF {name} \\h", label)
+
+
+def _xref_changes(before: str, after: str):
+    prev, work = make_parts(before), make_parts(after)
+    return (revision.losses(work, prev),
+            revision.relabelled_links(work, prev))
+
+
+def test_a_cross_reference_EATEN_is_not_re_labelled_by_one_INSERTED():
+    lost, relabelled = _xref_changes(
+        para(run("See "), _xref("_Ref111", "Figure 4"),
+             run(" for the detail of it."))
+        + para(run("Other prose stands here.")),
+        para(run("See Figure 4 for the detail of it."))
+        + para(run("Other prose stands here, as "),
+               _xref("_Ref222", "Table 5"), run(" goes to show.")))
+
+    assert [str(x) for x in lost] == [
+        "link \"<Word's own anchor> (Figure 4)\""]
+    assert relabelled == []
+
+
+def test_a_cross_reference_RENUMBERED_where_it_stands_is_a_re_label():
+    """A table inserted above, the fields updated: "Table 2" reads
+    "Table 3" between the same words. The NAME is another one, as after
+    a Compare, so the place is what says it is the same link."""
+    lost, (change,) = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("The estimates in "), _xref("_Ref999", "Table 3"),
+             run(" are the baseline ones.")))
+
+    assert lost == []
+    assert (change.was, change.now) == ("Table 2", "Table 3")
+
+
+@pytest.mark.parametrize("before, after", [
+    ("The estimates in {} are the baseline ones.",
+     "The estimates in {} were the first set."),
+    ("The estimates in {} are the baseline ones.",
+     "Our own numbers in {} are the baseline ones."),
+])
+def test_ONE_side_of_the_place_is_enough(before, after):
+    """The author rewrote the words after the link, or before it."""
+    head, tail = before.split("{}")
+    new_head, new_tail = after.split("{}")
+    lost, relabelled = _xref_changes(
+        para(run(head), _xref("_Ref111", "Table 2"), run(tail)),
+        para(run(new_head), _xref("_Ref999", "Table 3"), run(new_tail)))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_the_SAME_Word_anchor_is_the_same_link_whatever_stands_round_it():
+    """No Compare between the two files, so the name is the one Word
+    gave it: a sentence rewritten on both sides of a renumbered
+    cross-reference has not lost it."""
+    lost, relabelled = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("As "), _xref("_Ref111", "Table 3"), run(" shows.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_a_link_ELEMENT_to_Words_anchor_is_placed_like_a_field():
+    """Word turns the field into a `w:hyperlink` on the author's save;
+    both forms are one link, read in one place."""
+    lost, relabelled = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("The estimates in "), _linked("_Ref999", "Table 3"),
+             run(" are the baseline ones.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_a_NAMED_anchor_is_still_judged_by_the_anchor_alone():
+    """A citation re-labelled in a sentence the author rewrote: the
+    bookmark is the paper's own and still linked, which is the whole of
+    the 2026-08-19 rule. The place is asked only where the anchor is
+    Word's stand-in and says nothing."""
+    lost, relabelled = _xref_changes(
+        para(run("As "), _linked("UnitedNations2026", "UN 2026"),
+             run(" reports.")),
+        para(run("The figures of the "),
+             _linked("UnitedNations2026", "United Nations (2026)"),
+             run(" say the same.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
 
 
 def test_notes_ADDED_while_others_are_reworded_are_not_losses(project):
@@ -5205,9 +5740,6 @@ def test_two_EQUAL_glyph_streams_report_nothing():
 # * `before == after` in `glyph_runs`, written `is`: it saves a difflib
 #   pass over two long strings and cannot change the answer, because
 #   equal strings produce no changed opcodes.
-# * `token == candidate` in `_names`, written `is`: the two `startswith`
-#   tests beside it answer True for equal strings, so the equality is
-#   redundant however it is spelled.
 # * `self.word_opened is not False` written `!=`. The field is a bool or
 #   None, and the two readings part company only on values (0, 0.0) that
 #   nothing puts there.
@@ -5567,6 +6099,53 @@ def test_an_equation_the_author_UNDOWNGRADED_is_not_a_loss():
     """The other direction: a hyphen that became a minus sign is the
     author fixing the house style, not Word breaking it."""
     prev, work = _math_pair("-0.398", "\u22120.398")
+
+    assert revision.losses(work, prev) == []
+
+
+_EQ_RUNS = "<w:p><m:oMath>{}</m:oMath></w:p>"
+
+
+def _math_runs(*texts: str) -> str:
+    """One equation whose runs hold `texts`, in order."""
+    return _EQ_RUNS.format("".join(f"<m:r><m:t>{t}</m:t></m:r>"
+                                   for t in texts))
+
+
+@pytest.mark.parametrize("runs", [("a-", "b"), ("a", "-", "b")])
+def test_a_flattened_glyph_is_a_LOSS_when_Word_RESPLIT_the_runs(runs):
+    """The round-trip that flattens the glyph redraws the run boundaries
+    round it, which is why `restore_math_glyphs` asks the EQUATION when
+    the runs miss. The gate asked the runs only: the repair found the
+    equation and the gate that stands in front of it said nothing, so
+    `baseline` recorded the hyphen as the truth (review of 2026-12-20)."""
+    from docxkit.hygiene import restore_math_glyphs
+
+    prev = make_parts(_math_runs("a\u2212b") + para(run("prose")))
+    work = make_parts(_math_runs(*runs) + para(run("prose")))
+
+    assert [str(x) for x in revision.losses(work, prev)] == [
+        "glyph 'a\u2212b -> a-b'"]
+    # and it is the loss the repair clears, so the two agree
+    assert restore_math_glyphs(work, prev)
+    assert revision.losses(work, prev) == []
+
+
+def test_an_equation_named_by_its_RUN_is_not_named_again_whole():
+    """One flattening is one loss: the equation pass speaks only for an
+    equation no run of which was already reported."""
+    prev = make_parts(_math_runs("x", "\u22121") + para(run("prose")))
+    work = make_parts(_math_runs("x", "-1") + para(run("prose")))
+
+    assert [str(x) for x in revision.losses(work, prev)] == [
+        "glyph '\u22121 -> -1'"]
+
+
+def test_an_equation_the_author_REWROTE_across_runs_is_not_a_loss():
+    """Joined, the two equations must be one text with its glyphs
+    flattened; `a−b` rewritten as `a-c` is the author's."""
+    prev = make_parts(_math_runs("a\u2212b") + para(run("prose")))
+    work = make_parts(_math_runs("a-", "c") + para(run("prose")))
 
     assert revision.losses(work, prev) == []
 
@@ -6275,6 +6854,116 @@ def test_a_loss_can_be_OKD_by_its_OWN_WORDS_alone():
 
     assert revision._names("Ref2 (a citation label)", loss)
     assert revision._names("link:Ref2 (a citation label)", loss)
+
+
+# --- what a token must NOT name (review of 2026-12-20) ---
+#
+# "A prefix is enough" was written for a note named by its first words.
+# Matched against the KEY it also meant `--accept-loss link`, and
+# `--accept-loss l`, named every lost link in the paper; and matched
+# against an anchor, that `Smith2020` named the lost `Smith2020a`.
+
+_SMITH = revision.Loss("link", "Smith2020 (Smith, 2020)")
+_SMITH_A = revision.Loss("link", "Smith2020a (Smith, 2020a)")
+
+
+@pytest.mark.parametrize("token", [
+    "link", "link:", "l", "li", "lin", "link: ", ""])
+def test_the_KIND_alone_names_no_loss(token):
+    """Nor any part of it. The help says "anchor, note text, or
+    kind:what": a kind with nothing after it is none of the three."""
+    assert not revision._names(token, _SMITH)
+    assert not revision._names(token, revision.Loss("bookmark", "link_1"))
+
+
+@pytest.mark.parametrize("token", ["foot", "footnote", "footnote:", "f"])
+def test_part_of_the_kind_names_no_NOTE_either(token):
+    assert not revision._names(
+        token, revision.Loss("footnote", "A pupil is counted once."))
+
+
+@pytest.mark.parametrize("token", [
+    "Smith2020", "link:Smith2020", "Smith2020 (Smith, 2020)",
+    "Smith2020 (Sm", "link:Smith2020 (Smith, 2020)",
+    "Smith2020 (Smith, 2020) and what the reader copied after it"])
+def test_an_anchor_named_WHOLE_names_its_link(token):
+    assert revision._names(token, _SMITH)
+    assert not revision._names(token, _SMITH_A), (
+        "and not the link to the anchor one letter longer")
+
+
+@pytest.mark.parametrize("token", [
+    "Smith", "Smith202", "S", "link:Smith", "link:S"])
+def test_PART_of_an_anchor_names_no_link(token):
+    assert not revision._names(token, _SMITH)
+    assert not revision._names(token, _SMITH_A)
+
+
+def test_a_BOOKMARK_is_named_by_its_whole_name_and_nothing_else():
+    """Either way round: `Lari2023` is not `Lari2023a`, whichever of
+    the two went."""
+    short, longer = (revision.Loss("bookmark", "Lari2023"),
+                     revision.Loss("bookmark", "Lari2023a"))
+
+    for token in ("Lari2023", "bookmark:Lari2023"):
+        assert revision._names(token, short)
+        assert not revision._names(token, longer)
+    for token in ("Lari2023a", "bookmark:Lari2023a"):
+        assert revision._names(token, longer)
+        assert not revision._names(token, short)
+    assert not revision._names("Lari", short)
+
+
+def test_Words_OWN_anchor_is_named_whole_like_any_other():
+    loss = revision.Loss("link", "<Word's own anchor> (Figure 4)")
+
+    assert revision._names("<Word's own anchor> (Figure 4)", loss)
+    assert revision._names("link:<Word's own anchor>", loss)
+    assert not revision._names("link:<Word", loss)
+
+
+@pytest.mark.parametrize("token", [
+    "A pupil", "footnote:A pupil", "A pupil is counted once.",
+    "footnote:A pupil is counted once.", "A pup",
+    "A pupil is counted once. And the words after the description"])
+def test_a_NOTE_is_still_named_by_any_prefix_of_its_text(token):
+    """Unchanged, and documented: the refusal prints a cut description
+    and the reader copies what they were shown, mid-word or not."""
+    assert revision._names(
+        token, revision.Loss("footnote", "A pupil is counted once."))
+
+
+def test_one_token_does_not_pass_the_OTHER_lost_link(project):
+    """End to end, through `baseline`: two links gone, one named."""
+    write(project.prev, make_parts(
+        para(run("As "), _linked("Smith2020", "Smith, 2020"), run(" and "),
+             _linked("Smith2020a", "Smith, 2020a"), run(" report."))))
+    write(project.working, make_parts(
+        para(run("As Smith, 2020 and Smith, 2020a report."))))
+
+    with pytest.raises(HandbackLoss) as caught:
+        revision.baseline(project, accept_loss=("Smith2020",))
+
+    assert "lost 1 thing(s)" in str(caught.value)
+    assert "Smith2020a (" in str(caught.value)
+    assert "an anchor is named whole" in str(caught.value)
+    for kind in ("link", "l"):
+        with pytest.raises(HandbackLoss, match="has NOT lost"):
+            revision.baseline(project, accept_loss=(kind,))
+
+
+def test_the_flag_printed_for_a_LONG_anchor_names_it_whole():
+    """The printed value is cut at sixty characters, and a token has to
+    cover the anchor: so the cut never falls inside one."""
+    from docxkit.revision._losses import _flag_value
+
+    anchor = "ref_" + "VeryLongCorporateAuthorName" * 3
+    loss = revision.Loss("link", f"{anchor} (Very Long, 2020)")
+
+    shown = _flag_value(loss, [loss]).strip("'")
+
+    assert revision._names(shown, loss)
+    assert shown.startswith(f"link:{anchor}")
 
 
 def test_a_row_level_DELETION_marker_does_not_swallow_the_link_after_it():

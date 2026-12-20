@@ -647,6 +647,9 @@ EXACT_READS: dict[tuple[str, str], str] = {
     ("crossrefs.py", '_safe_wrap: replace(<w:hyperlink '
                      'w:anchor="docxkit-pending-mention">)'): (
         "docxkit-built: the same placeholder link, given its real anchor"),
+    ("revision/_losses.py", "_link_changes: ==(<Word's own anchor>)"): (
+        "not markup: `_xml.WORD_ANCHOR`, the key `_links` files every "
+        "Word-minted anchor under, compared with itself"),
 }
 
 

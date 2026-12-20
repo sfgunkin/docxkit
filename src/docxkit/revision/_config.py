@@ -5,6 +5,7 @@ is part of :mod:`docxkit.revision`; import from there.
 """
 from __future__ import annotations
 
+import glob
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -180,11 +181,17 @@ class Paper:
         by its mtime, which is an ordering and nothing more: what a
         PROMOTE wrote is asked with :func:`_common._stamp_of`, by
         `withdraw`, as `prune_rescues` asks it before deleting.
+
+        The stem is ESCAPED: it is the author's own file name, and
+        ``Paper [v2]`` in a glob is "Paper " and one character of two,
+        which matched none of that paper's redlines (review of
+        2026-12-20).
         """
         if not self.redline_dir.is_dir():
             return []
         return sorted(self.redline_dir.glob(
-            f"{self.working.stem}_redline_*{self.working.suffix}"),
+            f"{glob.escape(self.working.stem)}_redline_*"
+            f"{glob.escape(self.working.suffix)}"),
             key=lambda path: _written_at(path, "redline"))
 
     @property

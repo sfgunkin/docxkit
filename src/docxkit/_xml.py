@@ -691,7 +691,15 @@ def link_elements(xml: str) -> list[tuple[str, str]]:
     (field + element), two after (element + element). An element whose
     close is missing is not one a reader can click, and is skipped.
     """
-    out: list[tuple[str, str]] = []
+    return [(anchor, xml[inside:end - len("</w:hyperlink>")])
+            for anchor, _start, inside, end in _link_element_spans(xml)]
+
+
+def _link_element_spans(xml: str) -> list[tuple[str, int, int, int]]:
+    """``(anchor, start, content start, end)`` of every internal link
+    ELEMENT — :func:`link_elements`' walk, for a caller that needs
+    WHERE the link stands as well as what it wraps."""
+    out: list[tuple[str, int, int, int]] = []
     for m in _HYPERLINK_TAG_RE.finditer(xml):
         anchor = _ANCHOR_ATTR_RE.search(m.group(1))
         if m.group(2) == "/" or anchor is None:
@@ -700,8 +708,7 @@ def link_elements(xml: str) -> list[tuple[str, str]]:
             end = matching_close(xml, m.end(), "hyperlink")
         except ValueError:
             continue
-        out.append((anchor.group(1),
-                    xml[m.end():end - len("</w:hyperlink>")]))
+        out.append((anchor.group(1), m.start(), m.end(), end))
     return out
 #: A link element's OPENING, by anchor, with the same ghost guard: for a
 #: caller that wants where a link to X STARTS rather than what it wraps.
@@ -1492,9 +1499,24 @@ def internal_links(xml: str) -> list[tuple[str, str]]:
             f"internal_links takes ONE part's XML as a str, not "
             f"{type(xml).__name__} — pass parts[DOCUMENT].decode('utf-8'), "
             f"and loop over text_parts(parts) if you want the notes too")
-    out: list[tuple[str, str]] = [
-        (html.unescape(anchor), visible_text(content))
-        for anchor, content in link_elements(xml)]
+    return [(anchor, label) for anchor, label, _start, _end
+            in _placed_links(xml)]
+
+
+def _placed_links(xml: str) -> list[tuple[str, str, int, int]]:
+    """:func:`internal_links`, each with WHERE it stands: ``(anchor,
+    label, start, end)``, the offsets of the whole element or field.
+
+    The one reading of what a link is, for the caller that has to ask
+    what stands round it as well (`revision._losses`, telling a
+    cross-reference renumbered where it stands from one that went while
+    another came). Elements first and then fields, as `internal_links`
+    has always listed them — not document order.
+    """
+    out: list[tuple[str, str, int, int]] = [
+        (html.unescape(anchor),
+         visible_text(xml[inside:end - len("</w:hyperlink>")]), start, end)
+        for anchor, start, inside, end in _link_element_spans(xml)]
     for f in fields(xml):
         if f.end < 0:
             # A field an edit cut the `begin` or the `end` off is not
@@ -1514,7 +1536,8 @@ def internal_links(xml: str) -> list[tuple[str, str]]:
         anchor = hm.group(1) if hm else ref_anchor(f.instr)
         if anchor is None:
             continue        # PAGEREF, external link, TOC, no \h…
-        out.append((anchor, visible_text(f.result) if f.result else ""))
+        out.append((anchor, visible_text(f.result) if f.result else "",
+                    f.start, f.end))
     return out
 
 

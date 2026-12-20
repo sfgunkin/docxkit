@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -37,7 +38,13 @@ from .._xml import (
     visible_text,
     word_minted,
 )
-from ..hygiene import _MATH_T_RE, _comment_counts, _downgraded
+from ..hygiene import (
+    _MATH_T_RE,
+    _OMATH_RE,
+    _comment_counts,
+    _downgraded,
+    _joined,
+)
 
 # The reject side's one text judge reads these, and it sits below the
 # protocol (`tracked.reject_text`) since 2026-12-15; read back from
@@ -186,8 +193,20 @@ def _link_changes(working: Parts, prev: Parts,
     back once still reports the link that went: each gone label consumes
     one gained label for the same anchor, and what is left over is a
     loss.
+
+    **Word's own anchor is not "the same anchor".** Every ``_Ref…``
+    cross-reference is keyed under one stand-in (:data:`WORD_ANCHOR`),
+    since Compare re-mints the names — so for those the rule above
+    paired any gone label with any gained one: Figure 4's
+    cross-reference, eaten, with one to Table 5 the author inserted the
+    same sitting, printed as a re-label and never refused (review of
+    2026-12-20). There the pair has to be shown ONE link
+    (:func:`_same_link`): the name Word gave it, where no Compare came
+    between, or the words that stand round it. A paper's own anchor is
+    judged as before, by the anchor.
     """
     was, now = _links(prev), _links(working)
+    placed: tuple[list[_Placed], list[_Placed]] | None = None
     gained = Counter(now - was)
     still_linked = {anchor for anchor, _label in now}
     # Do the link's WORDS survive in the hand-back? That is what separates
@@ -215,6 +234,11 @@ def _link_changes(working: Parts, prev: Parts,
     for anchor, label in sorted((was - now).elements()):
         fresh = sorted(lab for (a, lab), n in gained.items()
                        if a == anchor and n > 0)
+        if anchor == WORD_ANCHOR and fresh:
+            if placed is None:
+                placed = (_word_links(prev), _word_links(working))
+            fresh = [lab for lab in fresh
+                     if _same_link(label, lab, *placed)]
         if anchor in still_linked and fresh:
             gained[(anchor, fresh[0])] -= 1
             relabelled.append(Relabelled(anchor, label, fresh[0]))
@@ -226,6 +250,77 @@ def _link_changes(working: Parts, prev: Parts,
             lost.append(Loss("link", f"{anchor} ({label[:40]})",
                              words=kept))
     return lost, relabelled
+
+
+class _Placed(NamedTuple):
+    """A link to one of Word's own anchors, and where it stands."""
+
+    name: str        # the anchor as Word minted it: `_Ref211944524`
+    label: str
+    before: str      # the words in front of it, folded by `_norm`
+    after: str       # and the words behind it
+
+
+#: Folded characters read either side of a link, and how many of them a
+#: side must hold to speak alone. A side cut short — the part begins or
+#: ends there, or the author rewrote that side — says less than a
+#: sentence would, and "See " stands before half the cross-references in
+#: a paper.
+_PLACE, _PLACE_ALONE = 20, 8
+
+
+def _word_links(parts: Parts) -> list[_Placed]:
+    """Every link to a Word-minted anchor, with the words round it.
+
+    Read through `_xml._placed_links`, so a link here is what `_links`
+    counts. The words are the part's `w:t` and `m:t` text either side
+    of the whole element or field, across paragraph ends: a
+    cross-reference that opens a paragraph still has the last words of
+    the one above in front of it.
+    """
+    from .._xml import T_RE, _placed_links
+
+    out: list[_Placed] = []
+    for _name, xml in text_parts(parts):
+        links = [x for x in _placed_links(xml) if word_minted(x[0])]
+        if not links:
+            continue
+        shown = [(t.start(), html.unescape(t.group(1)))
+                 for t in T_RE.finditer(xml)]
+        starts = [at for at, _text in shown]
+        for name, label, start, end in links:
+            i, j = bisect_left(starts, start), bisect_left(starts, end)
+            # forty pieces is far more than `_PLACE` characters wherever
+            # Word has not cut the text one letter to a run
+            before = _norm("".join(t for _at, t in shown[max(0, i - 40):i]))
+            after = _norm("".join(t for _at, t in shown[j:j + 40]))
+            out.append(_Placed(name, label, before[-_PLACE:],
+                               after[:_PLACE]))
+    return out
+
+
+def _same_link(was: str, now: str, before: Sequence[_Placed],
+               after: Sequence[_Placed]) -> bool:
+    """Is some link labelled `was` in `before` the one labelled `now`
+    in `after`?
+
+    By Word's own name for the anchor, which an author's save keeps and
+    a Compare does not; or by its place — the same words in front or
+    behind, :data:`_PLACE_ALONE` of them at least, or both sides the
+    same however short. A cross-reference renumbered in a sentence the
+    author rewrote on BOTH sides, after a Compare, is not shown by
+    either and reads as lost: named with ``--accept-loss``, which is the
+    safe way round for a gate.
+    """
+    def one_place(a: _Placed, b: _Placed) -> bool:
+        front, back = a.before == b.before, a.after == b.after
+        return ((front and back)
+                or (front and len(a.before) >= _PLACE_ALONE)
+                or (back and len(a.after) >= _PLACE_ALONE))
+
+    return any(a.name == b.name or one_place(a, b)
+               for a in before if a.label == was
+               for b in after if b.label == now)
 
 
 def _plain(parts: Parts) -> str:
@@ -396,27 +491,50 @@ def _downgraded_math(working: Parts,
     run has appeared that is exactly it with the glyphs flattened. An
     author who genuinely rewrote an equation is not reported, because
     the two texts would not correspond that way.
+
+    **And the way it matches is by run, then by EQUATION.** The same
+    save that flattens the glyph may redraw the run boundaries round it,
+    which is why the repair has a second pass
+    (:func:`docxkit.hygiene._restore_by_equation`). This gate had the
+    first alone: `a`, U+2212, `b` in one run, handed back as the runs
+    `a-` and `b`, matched no run, so
+    nothing was reported, `baseline` recorded the hyphen, and the repair
+    that would have found it was never asked for (review of 2026-12-20).
+    An equation is named whole only when no run of it was named already,
+    so one flattening stays one loss.
     """
-    def runs(parts: Parts) -> Counter[str]:
+    def texts(parts: Parts, pattern: re.Pattern[str],
+              read: Callable[[re.Match[str]], str]) -> Counter[str]:
         found: Counter[str] = Counter()
         for name, blob in parts.items():
             if name.endswith(".xml"):
-                found.update(m.group(2) for m in
-                             _MATH_T_RE.finditer(blob.decode("utf-8",
-                                                             "replace")))
+                found.update(read(m) for m in pattern.finditer(
+                    blob.decode("utf-8", "replace")))
         return found
 
-    was, now = runs(prev), runs(working)
-    # The run that APPEARED, by its downgraded form: Word flattens a dash
-    # to a hyphen in one position and to U+2212 in another (see
-    # `MATH_DOWNGRADES`), so the gained run is not always the lost one
-    # downgraded — it is a run that downgrades to the same thing.
-    gained: dict[str, str] = {}
-    for text in sorted(now - was):
-        gained.setdefault(_downgraded(text), text)
-    return [Loss("glyph", f"{text} -> {gained[_downgraded(text)]}")
-            for text, _n in sorted((was - now).items())
-            if _downgraded(text) != text and _downgraded(text) in gained]
+    def flattened(was: Counter[str], now: Counter[str],
+                  ) -> list[tuple[str, str]]:
+        # The text that APPEARED, by its downgraded form: Word flattens
+        # a dash to a hyphen in one position and to U+2212 in another
+        # (see `MATH_DOWNGRADES`), so the gained text is not always the
+        # lost one downgraded — it is one that downgrades to the same
+        # thing.
+        gained: dict[str, str] = {}
+        for text in sorted(now - was):
+            gained.setdefault(_downgraded(text), text)
+        return [(text, gained[_downgraded(text)])
+                for text, _n in sorted((was - now).items())
+                if _downgraded(text) != text and _downgraded(text) in gained]
+
+    by_run = flattened(texts(prev, _MATH_T_RE, lambda m: m.group(2)),
+                       texts(working, _MATH_T_RE, lambda m: m.group(2)))
+    by_equation = flattened(
+        texts(prev, _OMATH_RE, lambda m: _joined(m.group(0))),
+        texts(working, _OMATH_RE, lambda m: _joined(m.group(0))))
+    named = [text for text, _now in by_run]
+    return [Loss("glyph", f"{text} -> {now}") for text, now in by_run] + [
+        Loss("glyph", f"{text} -> {now}") for text, now in by_equation
+        if not any(run in text for run in named)]
 
 
 def _notes(parts: Parts, part: str, kind: str) -> list[Footnote]:
@@ -443,27 +561,41 @@ def _lost_notes(working: Parts,
 
     So the decision is made on the REFERENCE: a note whose marker is
     still in the body has not been lost, however much its wording
-    changed. Counting rather than matching ids, because Word renumbers
-    ids on save — that is the whole reason the ids cannot be trusted
-    here (see :func:`docxkit.renumber.footnotes`).
+    changed. Never by id, because Word renumbers ids on save — that is
+    the whole reason the ids cannot be trusted here (see
+    :func:`docxkit.renumber.footnotes`).
 
-    The text is still used, but only to SAY which note went: a
-    description for the reader, never the test.
+    **And not by the count alone**, which is what stood in for the
+    reference until 2026-12-20: ``len(was) - len(now)``. A note Word ate
+    in a sitting where the author also typed one counted zero, and
+    `baseline` made it permanent — the net count the comment gate was
+    cured of on 2026-10-24. So each old note is looked for
+    (:func:`_orphaned`): by its words, then by its PLACE among the notes
+    that came back word for word, then by most of its words anywhere.
+    One with no counterpart is the loss, however many notes there are
+    now. With nothing added that is the count, as before.
+
+    The text is still used to SAY which note went, and a note whose
+    wording another note still carries ("Ibid.") is counted and not
+    named.
     """
     out: list[Loss] = []
     for kind, part in (("footnote", FOOTNOTES), ("endnote", ENDNOTES)):
         was = _notes(prev, part, kind)
         now = _notes(working, part, kind)
-        gone = len(was) - len(now)
+        orphans = _orphaned([f.text for f in was], [f.text for f in now])
+        gone = len(orphans)
         if gone <= 0:
             continue
-        # which ones, best effort: the notes whose text no longer
-        # appears anywhere. A reworded note matches nothing either, so
-        # take only as many as the COUNT says are really missing, and
-        # say plainly when we cannot name them.
+        # which ones: the orphans first, then — best effort — the other
+        # notes whose text no longer appears anywhere. A note whose text
+        # IS still there cannot be told from its twin, so say plainly
+        # when we cannot name them.
         texts = Counter(f.text for f in now)
-        missing = [f.text for f in was if not texts[f.text]]
-        named = sorted(missing)[:gone]
+        first = sorted(text for text in orphans if not texts[text])
+        rest = Counter(f.text for f in was if not texts[f.text])
+        rest.subtract(first)
+        named = (first + sorted((+rest).elements()))[:gone]
         out += [Loss(kind, text) for text in named]
         if len(named) < gone:
             out.append(Loss(kind,
@@ -471,6 +603,61 @@ def _lost_notes(working: Parts,
                             f"{len(was)} {kind}s before, {len(now)} now",
                             count=gone - len(named)))
     return out
+
+
+#: The share of its words a note must keep to be the same note in
+#: ANOTHER place. Word tokens, so punctuation and a changed number do
+#: not count against it: two unrelated notes of these papers share a
+#: fifth of their words at most ("the", "of", "is"), and a note with one
+#: word changed keeps nine tenths. In its own place no share is asked.
+_SAME_NOTE = 0.6
+
+
+def _orphaned(was: Sequence[str], now: Sequence[str]) -> list[str]:
+    """The notes of `was` no note of `now` stands for, by their text.
+
+    A note that came back word for word is itself, wherever it stands.
+    Of the rest, an old and a new note are one note when they stand in
+    the same PLACE — after the same number of word-for-word notes, which
+    is where the reference is, since Word writes the notes in reference
+    order — or keep :data:`_SAME_NOTE` of their words. Paired off best
+    match first, one for one.
+
+    The residue, and it is the old defect in its last corner: a note
+    eaten and another typed between the same two unchanged notes read
+    as one note reworded.
+    """
+    def unmatched(texts: Sequence[str],
+                  others: Sequence[str]) -> list[tuple[int, str]]:
+        spare, kept = Counter(others), 0
+        out: list[tuple[int, str]] = []
+        for text in texts:
+            if spare[text] > 0:
+                spare[text] -= 1
+                kept += 1
+            else:
+                out.append((kept, text))
+        return out
+
+    old, new = unmatched(was, now), unmatched(now, was)
+    if not old or not new:
+        return [text for _place, text in old]
+    words = [re.findall(r"\w+", text.lower()) for _place, text in old + new]
+    pairs: list[tuple[float, bool, int, int]] = []
+    for i, (place, _text) in enumerate(old):
+        for j, (there, _other) in enumerate(new):
+            share = SequenceMatcher(None, words[i], words[len(old) + j],
+                                    autojunk=False).ratio()
+            if place == there or share >= _SAME_NOTE:
+                pairs.append((share, place == there, i, j))
+    met: set[int] = set()
+    taken: set[int] = set()
+    for _share, _here, i, j in sorted(pairs, key=lambda p: (-p[0], not p[1],
+                                                            p[2], p[3])):
+        if i not in met and j not in taken:
+            met.add(i)
+            taken.add(j)
+    return [text for i, (_place, text) in enumerate(old) if i not in met]
 
 
 #: The kinds a batch can propose deleting, so the only ones
@@ -930,6 +1117,13 @@ def _unmet(accepted: tuple[str, ...], found: list[Loss]) -> list[str]:
 #: curly single quotes as quotes too.
 _QUOTE_CHARS = "'\u2018\u2019\u201a\u201b"
 
+#: A comma that SEPARATES the items of one ``--accept-loss`` value: not
+#: one followed by a space, which is prose ("Of these, 771 …"), and not
+#: one between digits ("2,504"). THE definition, read by the CLI that
+#: splits the value (`cli._loss_tokens`, where it lived until
+#: 2026-12-20) and by :func:`_flag_value`, which prints one.
+_LIST_COMMA_RE = re.compile(r"(?<!\d),(?!\s)|,(?![\s\d])")
+
 
 def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     """The ``--accept-loss`` value to print for `loss`, quoted for a shell.
@@ -939,9 +1133,22 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     string at the curly apostrophe (Month_of_birth R41). The shortened
     prefix is used only while it names `loss` alone among `among`;
     otherwise the full key is printed as before, and the reader quotes it.
+
+    And before the first comma the CLI would SPLIT the value at
+    (review of 2026-12-20): "footnote:The pair (a,b) is drawn …" was
+    printed whole, read back as two tokens, and the second refused as
+    a loss that never happened. Where the prefix before such a comma
+    does not name the loss alone, the full key is printed all the same;
+    the command line cannot carry it and ``baseline(accept_loss=…)``
+    can.
+
+    Sixty characters, or as many as it takes to hold the whole of a
+    link's anchor: :func:`_names` takes no part of one.
     """
-    key = loss.key[:60]
+    key = loss.key[:max(60, len(loss.kind) + 1 + len(_whole(loss)))]
     cut = next((i for i, c in enumerate(key) if c in _QUOTE_CHARS), len(key))
+    if (comma := _LIST_COMMA_RE.search(key)) is not None:
+        cut = min(cut, comma.start())
     if cut == len(key):
         return f"'{key}'"
     short = key[:cut].rstrip()
@@ -952,13 +1159,39 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
 
 
 def _names(token: str, loss: Loss) -> bool:
-    """Does `token` identify `loss`? Prefixes count, either way round."""
+    """Does `token` identify `loss`? Prefixes count, either way round.
+
+    Prefixes of what the loss IS — ``what``, with or without its
+    ``kind:`` in front — because the refusal prints a cut description
+    and a reader copies what they were shown. Not prefixes of the KIND,
+    and not part of a NAME (review of 2026-12-20). The match used to
+    run against the whole key, so ``--accept-loss link``, and ``l``,
+    named every lost link in the paper and the baseline went through;
+    and ``Smith2020`` named the lost link to ``Smith2020a`` beside its
+    own. A link is named by its anchor entire, with as much of the
+    label after it as the reader likes; a bookmark by its name and
+    nothing else. Text — a note, a comment, a glyph — has no such
+    boundary, and any prefix of it names it, as documented.
+    """
     token = token.strip()
-    for candidate in (loss.key, loss.what, f"{loss.kind}:{loss.what}"):
-        if token == candidate or candidate.startswith(token) \
-                or token.startswith(candidate):
+    head = f"{loss.kind}:"
+    whole = _whole(loss)
+    for said in {token, token.removeprefix(head).strip()}:
+        if not said or len(said) < len(whole):
+            continue
+        if loss.what.startswith(said):
+            return True
+        if said.startswith(loss.what) and loss.kind != "bookmark":
             return True
     return False
+
+
+def _whole(loss: Loss) -> str:
+    """The part of `loss.what` a token has to cover entire: a link's
+    anchor, a bookmark's name. Empty for a loss described by its text."""
+    if loss.kind == "link":
+        return loss.what.split(" (", 1)[0]
+    return loss.what if loss.kind == "bookmark" else ""
 
 
 def restored_bookmarks(baseline: Parts, clean: Parts,

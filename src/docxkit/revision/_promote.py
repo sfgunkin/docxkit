@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from .. import guard as _guard
 from .. import package
-from ..errors import DocumentLocked, ProtocolError, StaleBatch
+from ..errors import DocumentLocked, DocxKitError, ProtocolError, StaleBatch
 from . import _ledger, _timing
 from ._common import (
     _RESCUE_GLOB,
@@ -45,6 +46,9 @@ class PromoteReport:
     #: was removed. See `guard.carry` for what a stale one cost.
     stamp: Path | None = None
     pruned: tuple[Path, ...] = ()
+    #: Older rescues that were due to go and would not (something holds
+    #: them). A note for the reader and nothing more: see `_thin`.
+    unpruned: tuple[Path, ...] = ()
 
 
 def redline_path(paper: Paper, when: datetime | None = None) -> Path:
@@ -159,15 +163,41 @@ def prune_rescues(paper: Paper, keep: int | None = None, *,
     five of them is a folder with five undos in it, and thinning the
     stamped ones to make room would be this function deciding which of
     the author's copies matter.
+
+    What is returned is what WENT. A copy that would not go stays, is
+    not listed, and the next prune tries it again: see :func:`_thin`.
+    """
+    return _thin(paper, keep, protect=protect)[0]
+
+
+def _thin(paper: Paper, keep: int | None = None, *,
+          protect: Path | None = None) -> tuple[list[Path], list[Path]]:
+    """:func:`prune_rescues`, and the copies it could NOT remove.
+
+    A read-only copy is made writable first: `copy2` carried the bit
+    from a read-only manuscript into the rescue, and Windows refuses to
+    delete such a file. And a copy that still will not go is not an
+    error. This runs from `promote`'s last line, after the manuscript
+    has been replaced and the ledger written, so raising here reported
+    failure — "internal error", exit 70 — for a promote that had
+    happened, and again on every promote after it (review of
+    2026-12-20). An undo copy too many is the cheapest thing in this
+    module to be wrong about.
     """
     limit = paper.rescue_keep if keep is None else keep
     limit = max(0, limit)
     ours = [p for p in rescues(paper) if _stamp_of(p, "rescue") is not None]
     surplus = len(rescues(paper)) - limit
     doomed = [p for p in ours[:max(0, surplus)] if p != protect]
+    gone: list[Path] = []
     for path in doomed:
-        path.unlink()
-    return doomed
+        package._clear_readonly(path)
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        gone.append(path)
+    return gone, [p for p in doomed if p not in gone]
 
 
 @_timing.timed("promote")
@@ -238,6 +268,17 @@ def promote(paper: Paper, batch: str | Path | None = None,
             f"now would be overwritten the moment Word saves.")
 
     live_hash, base_hash = _guard.sha256(live), _guard.sha256(base)
+    if live_hash != base_hash and not zipfile.is_zipfile(live):
+        # Not the author's edit: a file Word saved opens. "Re-baseline
+        # from the live file", the advice below, would make a truncated
+        # zip the paper's truth (review of 2026-12-20).
+        raise ProtocolError(
+            f"{live.name} does not open as a Word file: a write to it "
+            f"stopped part way — an interrupted promote, save or sync. "
+            f"That is damage, not an edit, and it must not be baselined. "
+            f"{base.name} holds the manuscript as it was last baselined "
+            f"(and {paper.rescue_dir.name}/ the copies taken since): copy "
+            f"it over {live.name}, then promote again.")
     if live_hash != base_hash:
         raise StaleBatch(
             f"{live.name} no longer matches the baseline this batch was "
@@ -290,6 +331,9 @@ def promote(paper: Paper, batch: str | Path | None = None,
         raise ProtocolError(
             f"the rescue copy did not land: {rescue} — refusing to "
             f"overwrite {live.name} with nothing to undo it")
+    # `copy2` brought the manuscript's READ-ONLY bit along, and the copy
+    # is one this tool has to delete later (see `_thin`).
+    package._clear_readonly(rescue)
 
     # Keep the redline BEFORE the batch stops being a separate file.
     # `promote` is the last moment the markup exists anywhere: the
@@ -323,15 +367,47 @@ def promote(paper: Paper, batch: str | Path | None = None,
     # redline back out, so the record says what happened.
     package._clear_readonly(live)
     try:
-        shutil.copyfile(batch, live)
+        _land(batch, live)
     except OSError as exc:
-        redline.unlink(missing_ok=True)    # no promote happened to record
-        raise DocumentLocked(
-            f"{live.name} could not be written ({exc.strerror}). Close "
-            f"whatever holds it and promote again — the manuscript is as "
-            f"it was, and {rescue.name} holds a copy of it.") from exc
+        _take_back(redline)                # no promote happened to record
+        if _holds(live, live_hash):
+            raise DocumentLocked(
+                f"{live.name} could not be written ({exc.strerror}). Close "
+                f"whatever holds it and promote again — the manuscript is "
+                f"as it was, and {rescue.name} holds a copy of it.") from exc
+        raise ProtocolError(
+            f"{live.name} could not be written ({exc.strerror}), and it no "
+            f"longer reads back as the file it was: a write that stopped "
+            f"part way leaves neither that file nor the batch. "
+            f"{rescue.name} in "
+            f"{paper.rescue_dir.name}/ holds it as it was — copy that "
+            f"over {live.name}, then promote again. Do not baseline it "
+            f"as it stands.") from exc
     if _guard.sha256(live) != _guard.sha256(batch):
-        raise ProtocolError(f"the copy did not land: {live}")
+        _take_back(redline)
+        raise ProtocolError(
+            f"the copy did not land: {live} holds neither the batch nor, "
+            f"it may be, the file it held. {rescue.name} in "
+            f"{paper.rescue_dir.name}/ holds it as it was — copy that "
+            f"over {live.name}, then promote again.")
+
+    # The round's record, written and not yet read — see `_ledger`. The
+    # question it exists for is this event: a batch REJECTED in full and
+    # one that was never promoted leave the manuscript identical, so
+    # `verdict` had to infer from the redline copy that this line makes
+    # explicit. Written after the copy has landed and been verified,
+    # because a ledger entry for a promote that did not happen is the
+    # failure mode of recording one at all — and BEFORE anything else
+    # can fail, because a promote that happened and is not here is the
+    # other one (it stood after the stamp until the review of
+    # 2026-12-20, and a stamp that could not be written left the
+    # manuscript promoted with no line).
+    _ledger.record(paper, _ledger.PROMOTED,
+                   batch=batch.name,
+                   batch_sha256=_guard.sha256(batch),
+                   replaced_sha256=live_hash,
+                   onto=live.name, base_sha256=base_hash,
+                   redline=redline.name, rescue=rescue.name)
 
     # The stamp goes with the bytes. The manuscript now IS the batch, and
     # the batch's stamp describes it exactly; the one it was carrying —
@@ -340,29 +416,74 @@ def promote(paper: Paper, batch: str | Path | None = None,
     # `guard.check`, and a stale one makes it refuse every round
     # (Health_Capacity_to_Work, 2026-09-04). `carry` also re-verifies the
     # hash against the stamp, a second reading of the check above.
-    stamp = _guard.carry(batch, live)
-
-    # The round's record, written and not yet read — see `_ledger`. The
-    # question it exists for is this event: a batch REJECTED in full and
-    # one that was never promoted leave the manuscript identical, so
-    # `verdict` had to infer from the redline copy that this line makes
-    # explicit. Written after the copy has landed and been verified,
-    # because a ledger entry for a promote that did not happen is the
-    # failure mode of recording one at all.
-    _ledger.record(paper, _ledger.PROMOTED,
-                   batch=batch.name,
-                   batch_sha256=_guard.sha256(batch),
-                   replaced_sha256=live_hash,
-                   onto=live.name, base_sha256=base_hash,
-                   redline=redline.name, rescue=rescue.name)
+    try:
+        stamp = _guard.carry(batch, live)
+    except (OSError, DocxKitError) as exc:
+        raise ProtocolError(
+            f"{live.name} HAS been promoted — it is {batch.name} byte for "
+            f"byte, the ledger says so, and {rescue.name} holds the file "
+            f"it replaced — but the batch's stamp could not be put beside "
+            f"it ({type(exc).__name__}: {exc}). Until it is, "
+            f"`guard.check` reads {live.name} by whatever stamp was there "
+            f"before: free {_guard.stamp_path(live).name} and copy "
+            f"{_guard.stamp_path(batch).name} over it. Do not promote "
+            f"again.") from exc
 
     # only after the promote has landed: a prune that ran first could
     # delete the one copy this promote was about to need. Redlines are
     # not pruned at all — see `Paper.redline_dir`.
+    gone, stuck = _thin(paper, protect=rescue)
     return PromoteReport(promoted=batch, onto=live, rescue=rescue,
                          redline=redline, stamp=stamp,
-                         pruned=tuple(prune_rescues(paper,
-                                                    protect=rescue)))
+                         pruned=tuple(gone), unpruned=tuple(stuck))
+
+
+def _land(batch: Path, live: Path) -> None:
+    """Make `live` hold `batch`'s bytes, all of them or none.
+
+    Staged beside the manuscript, flushed, hashed, and renamed over it:
+    `os.replace` within one folder is atomic, so a copy that dies part
+    way dies on the staged file. Written in place, as it was until the
+    review of 2026-12-20, the same failure left a truncated zip under
+    the author's file name.
+
+    **The copy in place is still the fallback**, for whatever goes
+    wrong with the staging. OneDrive holds a synced manuscript open for
+    moments at a time, and a rename ONTO a held file is refused where a
+    write INTO it goes through — so a promote that worked must not start
+    failing because the safer route is closed. An OSError from here is
+    therefore the in-place copy's own, and the caller has to ask what
+    it left (:func:`_holds`).
+    """
+    staged = live.with_name(live.name + ".promoting")
+    try:
+        shutil.copyfile(batch, staged)
+        with open(staged, "rb+") as fh:
+            os.fsync(fh.fileno())
+        if _guard.sha256(staged) == _guard.sha256(batch):
+            os.replace(staged, live)
+            return
+    except OSError:
+        pass
+    finally:
+        package._discard(staged)
+    shutil.copyfile(batch, live)
+
+
+def _holds(path: Path, digest: str) -> bool:
+    """Does `path` still hold the bytes hashing to `digest`? A file that
+    cannot be read is not known to, which is the answer to give."""
+    try:
+        return _guard.sha256(path) == digest
+    except OSError:
+        return False
+
+
+def _take_back(kept: Path) -> None:
+    """Remove the redline of a promote that did not happen. `verdict`
+    reads a kept redline as "this batch reached the manuscript"."""
+    package._clear_readonly(kept)          # `copy2` carries the bit
+    kept.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------- withdraw

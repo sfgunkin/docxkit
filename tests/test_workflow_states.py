@@ -575,21 +575,31 @@ def test_PROMOTE_onto_a_READ_ONLY_manuscript_lands(held_round):
 def test_PROMOTE_whose_copy_is_REFUSED_keeps_no_redline(held_round,
                                                         monkeypatch):
     """A copy that fails takes the kept redline back out, so nothing
-    records a promote that did not happen."""
+    records a promote that did not happen. Something HOLDS the
+    manuscript: the rename over it is refused as the write into it is
+    (`promote` tries the one and then the other since 2026-12-20)."""
+    import os
     import shutil
 
     from docxkit.errors import DocumentLocked
 
     paper = held_round.paper
     before = paper.working.read_bytes()
-    target, real = paper.working.resolve(), shutil.copyfile
+    target = paper.working.resolve()
+    real, real_replace = shutil.copyfile, os.replace
 
     def copyfile(src, dst, *args, **kwargs):
         if Path(dst).resolve() == target:
             raise PermissionError(13, "Permission denied", str(dst))
         return real(src, dst, *args, **kwargs)
 
+    def replace(src, dst, *args, **kwargs):
+        if Path(dst).resolve() == target:
+            raise PermissionError(13, "Permission denied", str(dst))
+        return real_replace(src, dst, *args, **kwargs)
+
     monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(os, "replace", replace)
 
     with pytest.raises(DocumentLocked, match="as it was"):
         revision.promote(paper)
