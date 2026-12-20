@@ -324,21 +324,42 @@ def test_skip_leaves_a_table_alone_and_only_selects_one():
 def test_a_mention_in_the_paragraph_that_ENDS_a_section_is_inside_it():
     """`index <= end` — a paragraph's `pPr/sectPr` describes the section
     that ends AT it, so that paragraph is the last one INSIDE it, not
-    the first of the next. Read as `<`, the mention that closes a
-    section is read as belonging to the following one and the move is
-    refused as crossing a boundary — with a message naming a boundary
-    the table is on the same side of."""
+    the first of the next. A table moved to it lands AFTER it, which is
+    in the next section: so a table that stands in the next section
+    already crosses nothing, and moves. Read as `<`, the mention is put
+    one section on and the landing two, and the move is refused."""
     landscape = ('<w:pPr><w:sectPr><w:pgSz w:orient="landscape"/>'
                  "</w:sectPr></w:pPr>")
     out, rep = placement.place(parts(
-        P("Таблица 1. Заголовок") + TBL("шапка")
-        + P("Как показано в таблице 1, всё сходится.", landscape)
-        + P("Проза второй секции.")))
+        P("Как показано в таблице 1, всё сходится.", landscape)
+        + P("Проза второй секции.")
+        + P("Таблица 1. Заголовок") + TBL("шапка")))
 
     assert rep.problems == [], rep.problems
     assert rep.placements[0].moved
     assert order(out)[:2] == ["p:Как показано в таблице 1, вс",
                               "p:Таблица 1. Заголовок"]
+
+
+def test_a_table_is_not_moved_PAST_the_section_break_its_mention_carries():
+    """The section test compared where the block and the mention ARE,
+    and both are in the first section; the block lands after the
+    mention, and a paragraph that carries a `sectPr` is the last of its
+    section. The table went into the next one — a portrait table into
+    the landscape section — with `problems` empty (review, 2026-12-20)."""
+    landscape = ('<w:pPr><w:sectPr><w:pgSz w:orient="landscape"/>'
+                 "</w:sectPr></w:pPr>")
+    doc = parts(
+        P("Таблица 1. Заголовок") + TBL("шапка")
+        + P("Как показано в таблице 1, всё сходится.", landscape)
+        + P("Проза второй секции."))
+    out, rep = placement.place(doc, fit=False, space=False)
+
+    assert not rep.placements[0].moved
+    assert order(out) == order(doc)
+    (problem,) = rep.problems
+    assert "ends a section" in problem
+    assert "left where it is" in problem
 
 
 def test_the_last_row_is_looked_for_AFTER_the_caption_not_before():

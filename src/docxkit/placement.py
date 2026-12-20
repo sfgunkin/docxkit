@@ -1392,13 +1392,25 @@ def place(parts: Parts, *,
             at = _landing(anchor, number, blocks, anchor_of)
             here = _section_of(ends, kids.index(block[0]))
             there = _section_of(ends, kids.index(at))
+            # The block lands AFTER `at`, and a paragraph that carries a
+            # `sectPr` is the last of its section: what is put after it
+            # is in the next one. Comparing where the two ARE let a
+            # portrait table through into the landscape section its
+            # mention closes, with nothing reported (review, 2026-12-20).
+            lands = there + 1 if _ends_section(at) else there
             owns = any(list(e.iter(W + "sectPr")) for e in block)
             if owns:
                 report.problems.append(
                     f"table {number}: its block carries a section break "
                     f"— left where it is, because moving it would strand "
                     f"the section")
-            elif here != there:
+            elif here == there != lands:
+                report.problems.append(
+                    f"table {number}: the paragraph that mentions it ends "
+                    f"a section, so the table would land in the next one "
+                    f"— left where it is, because the move would cross a "
+                    f"section boundary")
+            elif here != lands:
                 report.problems.append(
                     f"table {number}: its mention is in another section "
                     f"— left where it is, because the move would cross a "
