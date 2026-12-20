@@ -1496,6 +1496,17 @@ def _rows_replaced(xml: str, table: Table, rows: list[str]) -> str:
     return xml[:table.start] + body + xml[table.end:]
 
 
+def _tracked_row(tr: str) -> bool:
+    """Is the ROW itself a tracked insertion or deletion?
+
+    Word records that as ``w:ins`` or ``w:del`` in the row's own
+    ``w:trPr``; a view then shows one row fewer than the document has.
+    """
+    own = own_properties(tr, "trPr")
+    return own is not None and any(
+        own_child(own[2], mark) is not None for mark in ("ins", "del"))
+
+
 def _merges_vertically(tr: str) -> bool:
     """Does one of the row's OWN cells state a live ``w:vMerge``?
 
@@ -1671,8 +1682,10 @@ def clone_row(xml: str, table: Table, index: int, *, count: int = 1) -> str:
     count=4)`` is the block above spelled without counting the rows.
 
     Offsets move, so re-read the table before the next call — the
-    freshness guard says so if you forget. A table with tracked changes
-    is refused, as :func:`set_row` refuses one.
+    freshness guard says so if you forget. Two tracked changes are
+    refused: a tracked-inserted or -deleted ROW anywhere in the table,
+    and any revision inside the row being copied. A revision elsewhere
+    in the table is no obstacle.
     """
     table = _fresh(xml, table, "clone_row")
     if count < 1:
@@ -1683,9 +1696,26 @@ def clone_row(xml: str, table: Table, index: int, *, count: int = 1) -> str:
     # row copied was not the row asked for, and the copy of a deleted
     # row changes nothing a reader of the final text sees (review of
     # 2026-12-20). The copy would also repeat the revision's `w:id`.
-    _refuse_revisions(body, table, "clone_row in")
+    # Those two arguments are the whole refusal. A formatting record or
+    # a retyped word in a row that is NOT copied makes no index drift
+    # and repeats no id, and refusing the table for one stopped an
+    # ordinary append to any table somebody had resized a cell of
+    # (recheck of 2026-12-20).
     trs = [tr.group(0) for tr in rows_of(body)]
+    tracked = next((i for i, row in enumerate(trs) if _tracked_row(row)),
+                   None)
+    if tracked is not None:
+        raise AnchorError(
+            f"table {table.index} contains tracked changes to its rows - "
+            f"row {tracked} is a tracked insertion or deletion, so a row "
+            f"number read from one view names another row of the document. "
+            f"clone_row in the clean build and rebuild the redline from it")
     index = _row_at(table, len(trs), index, "clone")
+    if _has_revisions(trs[index]):
+        raise AnchorError(
+            f"table {table.index}: row {index} holds tracked changes, and "
+            f"a copy of it would repeat each revision's w:id - clone_row "
+            f"in the clean build and rebuild the redline from it")
     rows = list(trs)
     rows[index] = trs[index] + _as_copy(trs[index]) * count
     return _rows_replaced(xml, table, rows)

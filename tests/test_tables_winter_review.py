@@ -179,6 +179,49 @@ def test_clone_row_REFUSES_a_table_with_tracked_changes():
         tables.clone_row(xml, table, 1)
 
 
+WHO = 'w:author="A" w:date="2026-01-01T00:00:00Z"'
+RESIZED = ('<w:tcW w:w="5" w:type="dxa"/>'
+           f'<w:tcPrChange w:id="1" {WHO}><w:tcPr/></w:tcPrChange>')
+TYPED = f'<w:ins w:id="2" {WHO}>{r("Poland")}</w:ins>'
+
+
+def test_clone_row_refuses_an_INSERTED_row_anywhere_too():
+    """Read as `original`, an inserted row is the hidden one."""
+    xml = doc(tbl(tr(tc("Country"), tc("AFI")),
+                  tr(tc("Albania"), tc("0.1"),
+                     trpr=f'<w:ins w:id="1" {WHO}/>'),
+                  tr(tc("Bosnia"), tc("0.2")), grid=2))
+
+    with pytest.raises(AnchorError, match="row 1 is a tracked"):
+        tables.clone_row(xml, only(xml), -1)
+
+
+@pytest.mark.parametrize("cell", [tc("b", RESIZED), tc(p(TYPED))])
+def test_clone_row_takes_a_table_whose_redline_is_in_ANOTHER_row(cell):
+    """The refusal argues from two things: a tracked row makes the index
+    drift, and a copied revision repeats its `w:id`. A cell resized or
+    retyped in a row that is not copied is neither, and refusing the
+    whole table for it stopped an ordinary append (recheck of
+    2026-12-20)."""
+    xml = doc(tbl(tr(tc("Region"), tc("Country")), tr(cell, tc("Poland")),
+                  tr(tc("a"), tc("Albania")), grid=2))
+
+    out = tables.clone_row(xml, only(xml), -1)
+
+    assert [row[1] for row in only(out).rows] == [
+        "Country", "Poland", "Albania", "Albania"]
+    assert out.count("w:id=") == xml.count("w:id=") == 1
+
+
+@pytest.mark.parametrize("cell", [tc("b", RESIZED), tc(p(TYPED))])
+def test_clone_row_refuses_to_copy_a_row_that_HOLDS_a_revision(cell):
+    xml = doc(tbl(tr(tc("Region"), tc("Country")), tr(cell, tc("Poland")),
+                  tr(tc("a"), tc("Albania")), grid=2))
+
+    with pytest.raises(AnchorError, match="row 1 holds tracked changes"):
+        tables.clone_row(xml, only(xml), 1)
+
+
 # --- tables-4: the printed shape is more than what follows the number -------
 
 SHAPES = doc(tbl(
