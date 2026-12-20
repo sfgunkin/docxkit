@@ -450,13 +450,47 @@ def test_a_surname_that_STARTS_with_Eq_is_not_an_equation():
     ("Eq2020", True),            # equation 2020 before a surname "Eq"
     ("Equ2020", False),          # three letters and a year: a key
     ("Equinor2020", False), ("Equinor2020txt", False),
-    ("Equifax2019a_2", False),
+    ("Equifax2019a_2", False), ("Equatorial2021", False),
     ("Smith2019", False), ("_Eq1", False),
+    # "Eq" and then a NEW word, a number or a separator: an equation
+    # named for what it is, however much the rest looks like a key
+    ("EqSolow1956", True), ("EqA2020", True), ("Eqn2020", True),
+    ("Eqn12", True), ("Eq.A2020", True), ("Eq_Solow1956", True),
+    ("Eq", True),
 ])
 def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
     from docxkit._cite_audit import _equation_mark
 
     assert _equation_mark(name) is equation
+
+
+def test_an_equation_NAMED_FOR_A_PAPER_is_still_an_equation():
+    """`EqSolow1956` on a displayed equation, linked from the text. Read
+    as a citation key — "Eq" + letters + a year — it was a reference
+    marker with no entry: STALE BOOKMARK, and `repair_plan` proposed
+    deleting the bookmark a live cross-reference lands on (re-check,
+    2026-12-20)."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, repair_plan
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Output follows "), _link("EqSolow1956", "equation (1)"),
+               run(", as in "), _mark("Smith2020txt", 3,
+                                      _link("Smith2020", "Smith (2020)")),
+               run("."))
+        + para(_mark("EqSolow1956", 40, run("Y = K^a (AL)^(1-a)")),
+               run("   (1)"))
+        + para(run("References"))
+        + para(_mark("Smith2020", 5),
+               _link("Smith2020txt", "Smith, J. (2020)"), run(". T. J.")))
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["eq_bookmarks"], stats["ref_bookmarks"]) == (1, 1)
+    assert "EqSolow1956" not in repair_plan(parts)
 
 
 def _parsed(*texts: str) -> list[Reference]:

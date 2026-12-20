@@ -276,14 +276,22 @@ def _equation_mark(name: str) -> bool:
     pair as equations — MISSING REF for the mention and CITE WITHOUT
     REF for the entry, on a pair that was whole (review, 2026-12-20).
 
-    So: the prefix, and NOT the shape of a citation key. `Eq2020` is
-    still an equation's — two letters and a number is what an equation
-    mark looks like, and no entry is filed under "Eq".
+    So: the prefix, and after it anything but a WORD going on. "Eq" then
+    a capital, a digit, a dot, an underscore or "n" and a digit starts
+    something new — `EqSolow1956`, `Eq2020`, `Eq.A2020`, `Eqn2020` are
+    equations named for what they are, and reading the first as a key
+    with no entry made it a STALE BOOKMARK whose deletion the repair
+    plan proposed, under a live link (re-check, 2026-12-20). Only a
+    lower-case letter continues a surname, "Equinor", and that name is
+    a citation's when it has the shape of a key and an equation's
+    (`Equation7`) when it has not.
     """
     if not name.startswith("Eq"):
         return False
-    key = _KEY_SHAPE_RE.match(name)
-    return key is None or len(key.group(1)) < 3
+    rest = name[2:]
+    if not rest[:1].islower() or (rest[0] == "n" and rest[1:2].isdigit()):
+        return True
+    return _KEY_SHAPE_RE.match(name) is None
 
 
 def _marker_keys(r: Reference) -> set[str]:
