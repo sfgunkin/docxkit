@@ -300,3 +300,24 @@ def test_punctuation_beside_the_maths_in_its_cell_is_still_absorbed():
     assert n == 1
     middle = element_spans(out, "tc")[1]
     assert visible_text(out[middle[0]:middle[1]]) == "y=a+bx,"
+
+
+# ------------------- numbered, and already in display mode (review 12-20) --
+
+def test_a_display_ALREADY_in_an_oMathPara_is_numbered_like_a_bare_one():
+    """`…</m:oMath><w:r>,</w:r></m:oMathPara>`: the punctuation was
+    written back after the first `</m:oMath>`, which in display mode is
+    INSIDE the `m:oMathPara` — a `w:r` where the schema has none — and
+    `display` then returned the paragraph as already done."""
+    bare = make_parts(eq(", (3)") + PORTRAIT)[DOCUMENT].decode()
+    wrapped = make_parts(
+        para(f"<m:oMathPara>{M}</m:oMathPara>", run(", (3)", preserve=True))
+        + PORTRAIT)[DOCUMENT].decode()
+
+    out, n = equations.number_displays(wrapped)
+
+    assert n == 1
+    assert out == equations.number_displays(bare)[0]
+    zone = re.search(r"<m:oMathPara>.*?</m:oMathPara>", out, re.DOTALL)
+    assert zone is not None and "<w:r>" not in zone.group(0)
+    assert equations.inline_display(out) == []

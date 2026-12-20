@@ -1269,13 +1269,18 @@ def inline_display(xml: str, *,
     its equation, with that equation in a bare ``m:oMath``, renders as a
     left-aligned run of text where the paper means a centred display.
 
+    So does one whose ``m:oMathPara`` shares the paragraph with a run —
+    the comma or the number left beside it — once Word has saved it:
+    that is the demotion :func:`display` is written around, and a
+    display in that state was listed by nothing (review, 2026-12-20).
+
     Table cells are excluded with :func:`display_equations`, and for the
     same reason: `display` is the repair this reports, and it refuses a
     notation cell holding three ``m:oMath`` — so a finding there names
     a fix that cannot be applied.
     """
     return [m for m in display_equations(xml, in_tables=in_tables)
-            if not in_display_mode(m.group(0))]
+            if not in_display_mode(m.group(0)) or _beside(m.group(0))]
 
 
 _OMATHPARAPR_RE = re.compile(r"<m:oMathParaPr\b[^>]*?(/?)>")
@@ -1361,7 +1366,7 @@ def _ranges_round(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
     for at, kind, half, tag in marks:
         ident = _RANGE_ID_RE.search(tag)
         if ident is None:
-            continue
+            continue                    # no id: it pairs with nothing
         other = next((pos for pos, k, h, t in marks
                       if k == kind and h != half
                       and (found := _RANGE_ID_RE.search(t)) is not None
@@ -1409,6 +1414,72 @@ def _carried(para_xml: str) -> list[str]:
     return list(dict.fromkeys(names + _ranges_round(para_xml, runs)))
 
 
+def _refuse_carried(para_xml: str) -> None:
+    carried = _carried(para_xml)
+    if carried:
+        raise AnchorError(
+            f"the paragraph carries {', '.join(carried)} beside the "
+            f"equation. Setting the equation in display mode cuts every "
+            f"run beside it, and that would go with them: move it out of "
+            f"the paragraph first.")
+
+
+def _alone(para_xml: str, absorb: bool, refuse_carried: bool) -> str:
+    """A paragraph already in display mode, with the runs beside its
+    ``m:oMathPara`` dealt with as :func:`display` deals with those
+    beside a bare ``m:oMath``: dropped, refused, or absorbed.
+
+    Returned as done, such a paragraph kept the run that makes Word
+    demote it — the one state the rule in `display`'s docstring is
+    about, and the one no function here touched (review, 2026-12-20).
+
+    Absorbed text goes into the display's ONE equation. With several
+    lines in the ``m:oMathPara``, which of them a comma closes is not
+    this function's to guess, and it refuses.
+    """
+    zones = list(MATH_ZONE_RE.finditer(para_xml))
+    if len(zones) != 1:
+        raise AnchorError(
+            f"display needs the m:oMathPara to be the paragraph's only "
+            f"maths when runs stand beside it, found {len(zones)} pieces")
+    zone = zones[0]
+    if refuse_carried:
+        _refuse_carried(para_xml)
+    prose = visible_text(MATH_ZONE_RE.sub("", para_xml)).strip()
+    runs = _beside(para_xml)
+    # the two refusals `_display` makes for a bare m:oMath, word for word
+    if prose and not absorb:
+        raise AnchorError(
+            f"a run beside the equation ({prose!r}) makes Word demote "
+            f"the display back to inline on the next save. Move it "
+            f"inside the maths with absorb=True, or take it out of "
+            f"the paragraph.")
+    if prose and any(visible_text(r.group(0)).strip()
+                     for r in runs if r.start() < zone.start()):
+        raise AnchorError(
+            f"{prose!r} sits BEFORE the equation; absorbing it would "
+            f"move it after the maths, and no text diff would show it")
+    inner = zone.group(0)
+    if prose:
+        lines = inner.count("</m:oMath>")
+        if lines != 1:
+            raise AnchorError(
+                f"the display holds {lines} m:oMath, and which of them "
+                f"{prose!r} belongs to is not for this to guess: move it "
+                f"into the maths by hand")
+        inner = inner.replace(
+            "</m:oMath>", f"<m:r><m:t>{escape(prose)}</m:t></m:r></m:oMath>")
+    out, at = [], 0
+    for r in runs:
+        out.append(para_xml[at:r.start()])
+        at = r.end()
+    out.append(para_xml[at:])
+    stripped = "".join(out)
+    remade = MATH_ZONE_RE.search(stripped)
+    assert remade is not None               # it was there a moment ago
+    return stripped[:remade.start()] + inner + stripped[remade.end():]
+
+
 def display(para_xml: str, *, jc: str | None = "center",
             absorb: bool = False) -> str:
     """Put a paragraph's equation into display mode, centred.
@@ -1416,8 +1487,10 @@ def display(para_xml: str, *, jc: str | None = "center",
     Idempotent: run over a whole document twice, the second pass changes
     nothing.
 
-    A paragraph ALREADY in display mode has its alignment set to `jc`
-    and is otherwise left alone. Returning it untouched was the obvious
+    A paragraph ALREADY in display mode has its alignment set to `jc`,
+    the runs beside its ``m:oMathPara`` dealt with by the rule below
+    (:func:`_alone`), and is otherwise left alone. Returning it
+    untouched was the obvious
     reading of "idempotent" and it made the function unable to state the
     house rule it exists for: display AND centred are two properties,
     and an equation Word promoted on its own save has the first without
@@ -1454,6 +1527,8 @@ def _display(para_xml: str, jc: str | None, absorb: bool, *,
     if jc is not None and jc not in _JC_VALUES:
         raise AnchorError(f"m:jc takes one of {_JC_VALUES}, not {jc!r}")
     if in_display_mode(para_xml):
+        if _beside(para_xml):
+            para_xml = _alone(para_xml, absorb, refuse_carried)
         return para_xml if jc is None else _set_math_jc(para_xml, jc)
     maths = list(OMATH_RE.finditer(para_xml))
     if len(maths) != 1:
@@ -1462,13 +1537,8 @@ def _display(para_xml: str, jc: str | None, absorb: bool, *,
             f"found {len(maths)}")
     math = maths[0]
 
-    carried = _carried(para_xml) if refuse_carried else []
-    if carried:
-        raise AnchorError(
-            f"the paragraph carries {', '.join(carried)} beside the "
-            f"equation. Setting the equation in display mode cuts every "
-            f"run beside it, and that would go with them: move it out of "
-            f"the paragraph first.")
+    if refuse_carried:
+        _refuse_carried(para_xml)
     prose = visible_text(OMATH_RE.sub("", para_xml)).strip()
     runs = [r for r in RUN_RE.finditer(para_xml)
             if r.end() <= math.start() or r.start() >= math.end()]
@@ -1771,7 +1841,7 @@ def _maths_and(para: str, text: str) -> str:
     Dropped rather than edited: the number and the comma after the maths
     are usually one run, and rewriting it in place leaves the number.
     """
-    math = OMATH_RE.search(para)
+    math = MATH_ZONE_RE.search(para)
     if math is None:
         raise AnchorError("the paragraph holds no m:oMath")
     kept: list[str] = []
@@ -1788,7 +1858,9 @@ def _maths_and(para: str, text: str) -> str:
     kept.append(para[at:])
     out = "".join(kept)
     if text:
-        again = OMATH_RE.search(out)
+        # after the maths WHOLE: in display mode the first `</m:oMath>`
+        # is inside the `m:oMathPara`, which holds no `w:r`
+        again = MATH_ZONE_RE.search(out)
         assert again is not None
         run = (f'<w:r>{rpr}<w:t xml:space="preserve">{escape(text)}</w:t>'
                "</w:r>")

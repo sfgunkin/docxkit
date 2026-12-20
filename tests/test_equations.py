@@ -1335,3 +1335,59 @@ def test_the_three_SPACE_characters_are_the_ones_the_module_uses():
 #   over `C:\Program Files` reached only when Office is installed
 #   somewhere the candidate list does not name — which no test can
 #   arrange, and which the message beneath it is written for.
+
+
+# ------- a display that already IS one, with a run beside it (12-20) ------
+#
+# "An oMathPara must be the only content of its paragraph", and the three
+# functions that keep that rule all looked the other way once the maths
+# was in an `m:oMathPara`: the audit did not list it, `display` returned
+# it as done, and `number_displays` wrote a `w:r` INSIDE the oMathPara.
+
+def displayed(*lines: str) -> str:
+    return "<m:oMathPara>" + "".join(lines or (omath(mr("x")),)) + (
+        "</m:oMathPara>")
+
+
+def test_the_audit_lists_a_display_with_a_RUN_beside_its_oMathPara():
+    crowded = para(displayed(), run(","))
+    alone = para(displayed())
+
+    found = inline_display(document(crowded + alone))
+
+    assert [m.group(0) for m in found] == [crowded]
+
+
+def test_display_drops_an_EMPTY_run_beside_an_oMathPara_too():
+    out = display(para(displayed(), run("  ")))
+
+    assert "<w:r>" not in out and in_display_mode(out)
+    assert '<m:oMathPara><m:oMathParaPr><m:jc m:val="center"/>' in out
+    assert inline_display(document(out)) == []
+
+
+def test_display_REFUSES_text_beside_an_oMathPara_as_beside_a_bare_one():
+    with pytest.raises(AnchorError, match="demote"):
+        display(para(displayed(), run(",")))
+    with pytest.raises(AnchorError, match="BEFORE"):
+        display(para(run("where "), displayed()), absorb=True)
+
+
+def test_absorb_puts_the_text_INSIDE_the_one_equation_of_the_display():
+    """The same answer as for a bare `m:oMath`, to the byte."""
+    bare = display(para(omath(mr("x")), run(",")), absorb=True)
+    out = display(para(displayed(), run(",")), absorb=True)
+
+    assert out == bare
+    assert out.endswith(f"{mr('x')}{mr(',')}</m:oMath></m:oMathPara></w:p>")
+
+
+def test_absorb_REFUSES_a_display_of_several_equations():
+    """Two lines in one `m:oMathPara`: which of them the comma closes
+    is not this function's to guess."""
+    two = displayed(omath(mr("x")), omath(mr("y")))
+
+    with pytest.raises(AnchorError, match="2 m:oMath"):
+        display(para(two, run(",")), absorb=True)
+    # with nothing beside it, it is aligned and left alone, as before
+    assert display(para(two)).count("<m:oMath ") == 2
