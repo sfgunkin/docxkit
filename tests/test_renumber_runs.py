@@ -182,6 +182,25 @@ def test_shift_parts_checks_the_BODY_before_it_writes_any_part():
     assert parts == before
 
 
+def test_a_caption_set_with_a_TAB_is_counted_and_guards_the_shift():
+    """`numbers_in_order` read `[2]` for captions 1 and 2, the first set
+    `Table 1.<tab>Means`: audit called the numbering broken and the
+    mention of 1 undefined, and the collision check could not see the
+    caption a shift was about to run into."""
+    from docxkit.errors import AnchorError
+    from docxkit.renumber import numbers_in_order
+
+    tabbed = ("<w:p><w:r><w:t>Table 1.</w:t><w:tab/>"
+              "<w:t>Means</w:t></w:r></w:p>")
+    xml = doc(tabbed + para(run("Table 2. Medians"))
+              + para(run("See Table 1 and then Table 2.")))
+
+    assert numbers_in_order(xml, "Table") == [1, 2]
+    assert audit(xml, "Table") == []
+    with pytest.raises(AnchorError, match="would collide"):
+        shift(xml, "Table", frm=2, by=-1)
+
+
 def test_audit_reads_a_mention_that_ends_at_a_tab():
     xml = doc(para(run("Table 1. Means"))
               + "<w:p><w:r><w:t>as in Table 7</w:t><w:tab/>"

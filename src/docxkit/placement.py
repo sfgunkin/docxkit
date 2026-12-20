@@ -58,6 +58,7 @@ from .exhibits import (
     is_body,
     is_end_marker,
     is_marker,
+    text_of,
 )
 
 # THE caption definition, from one layer down: `crossrefs` classifies by
@@ -465,10 +466,20 @@ def _ends_section(el: etree._Element) -> bool:
 
 def _exhibit_at(body: etree._Element, kids: list[etree._Element],
                 caption: str, note: re.Pattern[str]) -> Exhibit:
-    """The ONE exhibit whose caption paragraph contains `caption`."""
+    """The ONE exhibit whose caption paragraph contains `caption`.
+
+    Read through `exhibits.text_of`, the reading the engine below
+    classifies by: a caption set `Table 2.<tab>Every group` is
+    `Table 2.Every group` to this module's `_text`, which `caption_re`
+    refuses, so the block was refused for an exhibit `exhibits` finds
+    (review, 2026-12-20). Whitespace is compared collapsed, so the
+    caller may write the tab as the space the page shows.
+    """
+    want = " ".join(caption.split())
     heads = [i for i, el in enumerate(kids)
-             if el.tag == W + "p" and caption in _text(el)
-             and _caption_re().match(_text(el).strip())]
+             if el.tag == W + "p"
+             and want in " ".join(text_of(el).split())
+             and _caption_re().match(text_of(el).strip())]
     if not heads:
         raise PackageError(
             f"no caption paragraph containing {caption!r} — a caption "

@@ -3417,3 +3417,34 @@ def test_a_caption_at_the_very_TOP_of_the_first_sheet_is_found():
 
     (straddle,) = rendered(placement.audit(doc, render=render))
     assert straddle.detail == "it starts on sheet 1 and ends on sheet 2"
+
+
+# ------------------------------------------- review of 2026-12-20 ---------
+
+TABBED = ("<w:p><w:r><w:t>Table 2.</w:t><w:tab/>"
+          "<w:t>Every group</w:t></w:r></w:p>")
+
+
+def test_exhibit_block_finds_a_caption_set_with_a_TAB():
+    """`_exhibit_at` read the caption through this module's `_text`,
+    where a tab is nothing: `Table 2.Every group` is no caption to
+    `caption_re`, so the block was refused — "no caption paragraph
+    containing 'Table 2.'" — for an exhibit `exhibits.exhibits`, the
+    engine it then asks, finds. One reading now: `exhibits.text_of`."""
+    doc = parts(P("Prose about Table 2.") + TABBED + TBL("a") + P("After."))
+
+    block = placement.exhibit_block(doc, "Table 2.")
+
+    assert [etree.QName(e).localname for e in block.elements] == ["p", "tbl"]
+    # and the caller may write the caption as the page shows it
+    assert placement.exhibit_block(doc, "Table 2. Every group").elements
+
+
+def test_landscape_turns_an_exhibit_whose_caption_holds_a_TAB():
+    sect = ('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>')
+    doc = parts(P("Prose about Table 2.") + TABBED + TBL("a")
+                + P("After.") + sect)
+
+    made = placement.landscape(doc, "Table 2.")
+
+    assert made.sections == 3

@@ -3737,3 +3737,57 @@ def test_the_house_colour_reads_FIELD_links_too():
     xml = doc(para(field), para(field), para(field + _ex_link(2, "")))
 
     assert crossrefs.house_link_colour(xml, {"Table1", "Table2"}) == _BLACK
+
+
+# ------------------ a caption whose separator is followed by a TAB --------
+
+_TABBED = ("<w:p><w:r><w:t>Table 1.</w:t><w:tab/>"
+           "<w:t>Means by group</w:t></w:r></w:p>")
+
+
+def test_a_caption_set_with_a_TAB_after_its_separator_is_a_caption():
+    """`Table 1.<tab>Means` is `Table 1.Means` to `visible_text`, where
+    a tab is nothing, and `caption_re` wants a space or the end after
+    the separator — so the paragraph was no caption at all. `exhibits`
+    has read the tab as whitespace since its `text_of`; this reader had
+    not, and the two disagreed about which captions a paper has
+    (review, 2026-12-20)."""
+    xml = doc(_TABBED, para(run("Table 2. Medians")),
+              para(run("See Table 1 and then Table 2.")))
+
+    caps = crossrefs.find_captions(xml)
+
+    assert [(c.label, c.number) for c in caps] == [("Table", "1"),
+                                                   ("Table", "2")]
+    # the text stays the reading every offset is written against
+    assert caps[0].text == "Table 1.Means by group"
+    assert xml[caps[0].start:caps[0].end] == _TABBED
+
+
+def test_a_LINE_BREAK_after_the_separator_is_whitespace_too():
+    xml = doc("<w:p><w:r><w:t>Figure 3:</w:t><w:br/>"
+              "<w:t>Trends</w:t></w:r></w:p>")
+
+    assert [c.name for c in crossrefs.find_captions(xml)] == ["Figure3"]
+
+
+def test_a_tab_does_not_make_a_caption_of_PROSE():
+    """Only the separator's neighbour changed: a paragraph that merely
+    holds a tab, or whose label is followed by words, is still prose."""
+    xml = doc("<w:p><w:r><w:t>Table 1 shows</w:t><w:tab/>"
+              "<w:t>the means.</w:t></w:r></w:p>",
+              "<w:p><w:r><w:t>Tablets</w:t><w:tab/><w:t>1.</w:t></w:r></w:p>")
+
+    assert crossrefs.find_captions(xml) == []
+
+
+def test_link_reaches_a_tabbed_caption_and_keeps_its_tab():
+    xml = doc(para(run("As Table 1 shows, means differ.")), _TABBED)
+
+    out, _report = crossrefs.link(xml)
+
+    assert 'w:name="Table1"' in out, out
+    assert '<w:t xml:space="preserve">.</w:t><w:tab/>' in out, out
+    state = crossrefs.audit(out)
+    assert state["linked"] == ["Table1"], state
+    assert not any(v for k, v in state.items() if k != "linked"), state

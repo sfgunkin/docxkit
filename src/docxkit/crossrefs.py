@@ -64,6 +64,7 @@ from ._xml import (
     hoist_links_out_of_tracked,
     live_properties,
     own_properties,
+    printed_text,
     run_open_before,
     visible_text,
 )
@@ -253,6 +254,12 @@ def find_captions(xml: str, *,
     return list(_find_captions(xml, labels))
 
 
+#: The run children a caption's separator may be followed by instead of
+#: a space, and what `_find_captions` reads them as.
+_AS_WHITESPACE = {"tab": "\t", "br": "\n", "cr": "\n"}
+_BREAKING_CHILD_RE = re.compile(r"<w:(?:tab|br|cr)\b")
+
+
 @lru_cache(maxsize=8)
 def _find_captions(xml: str,
                    labels: tuple[str, ...]) -> tuple[Caption, ...]:
@@ -260,7 +267,19 @@ def _find_captions(xml: str,
     out = []
     for p in PARA_RE.finditer(xml):
         text = visible_text(p.group(0)).strip()
-        if (m := pattern.match(text)) is not None:
+        m = pattern.match(text)
+        if m is None and _BREAKING_CHILD_RE.search(p.group(0)):
+            # `Table 1.<tab>Means`: a tab or a line break after the
+            # separator is the whitespace `caption_re` asks for, and
+            # `visible_text` reads it as nothing. `exhibits.text_of` has
+            # read it since that module was written; this reader had
+            # not, so the two disagreed about which captions a paper
+            # has, and `renumber` counted without this one (review,
+            # 2026-12-20). Only the MATCH is read this way — `text`
+            # stays the reading every offset is written against.
+            m = pattern.match(
+                printed_text(p.group(0), printing=_AS_WHITESPACE).strip())
+        if m is not None:
             out.append(Caption(label=m.group(1), number=m.group(2),
                                text=text, start=p.start(), end=p.end()))
     return tuple(out)
