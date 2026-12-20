@@ -14,7 +14,7 @@ not notice — and that text is what a paper's build log shows.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, note, notes, para, run
+from conftest import field, make_parts, note, notes, para, run
 
 from docxkit._xml import BOOKMARK_NAME_RE, internal_links
 from docxkit.citations import IGNORED_LEADS, link_all, link_rest
@@ -961,3 +961,49 @@ def test_a_short_form_the_words_before_it_do_NOT_settle_is_still_reported():
     assert report.linked == []
     assert len(report.unmatched) == 2, report.format()
     assert all("matches 2 entries" in u for u in report.unmatched)
+
+
+_ZOTERO = 'ADDIN ZOTERO_ITEM CSL_CITATION {"x":1}'
+
+
+@pytest.mark.parametrize("later", [
+    run(" shows, and again (Kanbur 2007) plainly."),
+    run(" shows.") + "</w:p><w:p>" + run("And again (Kanbur 2007) plainly."),
+], ids=["same-paragraph", "next-paragraph"])
+def test_a_mention_inside_a_FIELD_claims_nothing(later):
+    """A reference manager's field is not a link and not a place to
+    write one — its next update replaces what is there. Claiming the
+    work for the mention inside it left the plain repeat beside it
+    unwired, "already inside a link", and took the entry's back-link
+    away for want of a twin (re-check, 2026-12-20). The first PLAIN
+    mention gets the pair."""
+    parts = make_parts(
+        para(run("As ") + field(_ZOTERO, "(Kanbur 2007)") + later)
+        + para(run("References")) + para(run("Kanbur, R. (2007). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Kanbur2007 @ ¶" + str(
+        2 if "</w:p>" in later else 1)], report.format()
+    assert report.skipped == []
+    shown = " ".join(_shown(parts))
+    assert "As (Kanbur 2007) shows" in shown
+    assert ("again ({Kanbur2007txt}[[Kanbur2007: Kanbur 2007]]) plainly"
+            in shown), shown
+    assert "{Kanbur2007}[[Kanbur2007txt: Kanbur, R. (2007)]]" in shown
+
+
+def test_a_work_cited_ONLY_inside_a_field_is_skipped_and_says_FIELD():
+    """…and where there is no plain mention to give the pair to, the
+    report names the reason an author can act on. "Inside a link" sent
+    them looking for a link that is not there."""
+    parts = make_parts(
+        para(run("As ") + field(_ZOTERO, "(Kanbur 2007)") + run(" shows."))
+        + para(run("References")) + para(run("Kanbur, R. (2007). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == []
+    (said,) = [s for s in report.skipped if "Kanbur 2007" in s]
+    assert "is inside a field" in said
+    assert "inside a link" not in said
