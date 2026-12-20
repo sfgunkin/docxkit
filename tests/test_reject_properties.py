@@ -10,7 +10,8 @@ both ladders ask.
 """
 from __future__ import annotations
 
-from conftest import make_parts, para, run, write
+import pytest
+from conftest import PAST_THE_INT_CACHE, make_parts, notes, para, run, write
 
 from docxkit._tracked_gates import (
     extent_changes,
@@ -66,6 +67,56 @@ def test_an_UNTRACKED_paragraph_property_change_is_refused_on_reject():
     assert said.startswith("paragraph properties: 1 paragraph(s) differ")
     assert "'Source: two.'" in said and "indent left 720" in said
     assert "Notes: one." not in said
+
+
+_WAS_INDENTED = "['indent left 720', 'indent right 720']"
+
+
+def test_each_paragraph_is_quoted_with_its_PART_and_BOTH_sides():
+    """What a reader acts on: which paragraph, in which part when it is
+    not the body, what it had and what it has. A side that states
+    nothing reads "(none)", on whichever side it is — one paragraph
+    here lost its indent and one gained it."""
+    def doc(first: str, second: str, note: str) -> dict[str, bytes]:
+        footnotes = notes("footnotes", '<w:footnote w:id="3">'
+                          + _p("A note here.", note, "9") + "</w:footnote>")
+        body = (_p("Notes: one.", first, "1") + _p("Body text.", second, "2")
+                + para(run('<w:footnoteReference w:id="3"/>')))
+        return make_parts(body + SECT, footnotes=footnotes,
+                          extra={"word/styles.xml": STYLES})
+
+    said = paragraph_property_changes(doc(INDENT, "", INDENT),
+                                      doc("", INDENT, ""))
+
+    assert said == [
+        "paragraph properties: 3 paragraph(s) differ — "
+        f"'Notes: one.': {_WAS_INDENTED} -> (none); "
+        f"'Body text.': (none) -> {_WAS_INDENTED}; "
+        f"'A note here.' (footnotes): {_WAS_INDENTED} -> (none)"]
+
+
+@pytest.mark.parametrize(("changed", "tail"), [
+    (4, ""),
+    (5, " and 1 more"),
+    (9, " and 5 more"),
+], ids=["four-quoted", "one-more", "five-more"])
+def test_the_first_FOUR_paragraphs_are_quoted_and_the_rest_counted(
+        changed, tail):
+    """AFI r13 changed 34. Nine, not seven, for the long case: at seven
+    `- 4`, `% 4` and `^ 4` are all three; at nine they are five, one and
+    thirteen."""
+    texts = [f"Source line {n}." for n in range(1, 10)]
+    base = _parts("".join(_p(t, INDENT, str(n))
+                          for n, t in enumerate(texts, 1)))
+    view = _parts("".join(_p(t, "" if n <= changed else INDENT, str(n))
+                          for n, t in enumerate(texts, 1)))
+
+    (said,) = paragraph_property_changes(base, view)
+
+    quoted = "; ".join(f"{t!r}: {_WAS_INDENTED} -> (none)"
+                       for t in texts[:4])
+    assert said == (f"paragraph properties: {changed} paragraph(s) differ "
+                    f"— {quoted}{tail}")
 
 
 def test_the_reject_sides_ONE_judge_says_it():
@@ -164,6 +215,70 @@ def test_a_drawing_the_reject_leaves_RESIZED_is_refused():
         "drawing extents: 1 drawing(s) resized — drawing 2 300x400 -> "
         "600x800"]
     assert extent_changes(base, _parts(_drawing("100", "200"))) == []
+
+
+_SIZES = [("100", "200"), ("300", "400"), ("500", "600"), ("700", "800"),
+          ("900", "950"), ("110", "120"), ("130", "140"), ("150", "160"),
+          ("170", "180")]
+
+
+def _drawings(sizes: list[tuple[str, str]]) -> dict[str, bytes]:
+    return _parts("".join(_drawing(cx, cy) for cx, cy in sizes))
+
+
+def test_each_resized_drawing_is_named_by_ITS_number_GROWN_or_shrunk():
+    """Five drawings; the second grew and the third shrank. Both are a
+    resize — a size is compared for being different, not for being
+    larger — and each is named by its own number: `i + 1` is also
+    `i << 1` at the second drawing and `i | 1` at the third."""
+    view = [*_SIZES[:5]]
+    view[1], view[2] = ("600", "800"), ("250", "300")
+
+    assert extent_changes(_drawings(_SIZES[:5]), _drawings(view)) == [
+        "drawing extents: 2 drawing(s) resized — drawing 2 300x400 -> "
+        "600x800, drawing 3 500x600 -> 250x300"]
+
+
+@pytest.mark.parametrize(("resized", "tail"), [
+    (4, ""),
+    (5, " and 1 more"),
+    (9, " and 5 more"),
+], ids=["four-named", "one-more", "five-more"])
+def test_the_first_FOUR_resized_drawings_are_named_and_the_rest_counted(
+        resized, tail):
+    """Nine, not seven, for the long case: at seven `- 4`, `% 4` and
+    `^ 4` are all three; at nine they are five, one and thirteen."""
+    view = [("999", cy) for _, cy in _SIZES[:resized]] + _SIZES[resized:]
+
+    (said,) = extent_changes(_drawings(_SIZES), _drawings(view))
+
+    listed = ", ".join(f"drawing {i} {cx}x{cy} -> 999x{cy}"
+                       for i, (cx, cy) in enumerate(_SIZES[:4], 1))
+    assert said == (f"drawing extents: {resized} drawing(s) resized — "
+                    f"{listed}{tail}")
+
+
+def test_a_drawing_MORE_or_FEWER_is_left_to_the_counts_either_way():
+    """By position, so a view whose drawings do not line up is not
+    compared at all — whichever side holds more, and whatever their
+    sizes."""
+    three = _drawings([("999", "999")] * 3)
+    five = _drawings(_SIZES[:5])
+
+    assert extent_changes(three, five) == []
+    assert extent_changes(five, three) == []
+
+
+def test_two_documents_of_the_SAME_many_drawings_are_compared():
+    """Past the small-int cache two equal counts are two objects: the
+    same number of drawings must still read as the same number."""
+    many = PAST_THE_INT_CACHE
+    base = _drawings([("100", "200")] * many)
+    view = _drawings([("100", "200")] * (many - 1) + [("300", "200")])
+
+    assert extent_changes(base, view) == [
+        f"drawing extents: 1 drawing(s) resized — drawing {many} "
+        "100x200 -> 300x200"]
 
 
 def test_revision_validate_FAILS_the_r13_shape(tmp_path):
