@@ -2425,13 +2425,14 @@ def _rename_refused(monkeypatch, project) -> None:
 def _beside(project, path) -> bool:
     """Is this a write into the manuscript's own folder — the staged
     copy or the manuscript — and not the rescue or the redline?"""
-    return Path(path).parent == project.working.parent
+    return bool(Path(path).parent == project.working.parent)
 
 
 def _dying_copy(monkeypatch, project, *, times: int) -> list[Path]:
     """`shutil.copyfile` writes 100 bytes and fails, `times` times."""
     import shutil
-    real, died = shutil.copyfile, []
+    real = shutil.copyfile
+    died: list[Path] = []
 
     def _copyfile(src, dst, *a, **k):
         if _beside(project, dst) and len(died) < times:
