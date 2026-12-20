@@ -965,6 +965,20 @@ def probe_smarten(parts: Package) -> Answers:
     return out
 
 
+def probe_table_spacing(xml: str) -> Answers:
+    """`hygiene.table_spacing` on the body: what it spaced, pinned and
+    skipped, and the body afterwards. Added 2026-12-20: the split of
+    `hygiene.py` was the first change `oracle_reach` saw to it, and
+    nothing reached it."""
+    from docxkit import hygiene  # noqa: PLC0415
+    try:
+        out, report = hygiene.table_spacing(xml)
+    except Exception as exc:
+        return {"table_spacing": _refusal(exc)}
+    return {"table_spacing": report.format()[:200],
+            "document sha": _sha(out)}
+
+
 #: Captions and mentions that capture an appendix LETTER. `placement`
 #: keyed its blocks by `int` and raised on "A1" until 2026-12-14 (BACKLOG
 #: S3), so the probe asks it about the shape that crashed.
@@ -1136,6 +1150,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "layer_tables": probe_layer_tables,
     "refstyle_layout": probe_refstyle_layout,
     "smarten": probe_smarten,
+    "table_spacing": _on_document(probe_table_spacing),
     "placement": probe_placement,
     "structure": probe_structure,
 }
