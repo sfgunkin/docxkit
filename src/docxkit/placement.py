@@ -325,6 +325,31 @@ def _closes_inside(kids: list[etree._Element], start: int, at: int) -> bool:
                for e in kids[start:at] for node in e.iter(opener))
 
 
+def _closes_beyond(el: etree._Element, span: list[etree._Element],
+                   body: etree._Element) -> bool:
+    """Is `el` a start marker whose end lies OUTSIDE `span`?
+
+    `_closes_inside`, read from the other end. The walk in front of a
+    caption took every start marker without asking where it closes, so
+    a range opened just above a table and closed two paragraphs below
+    it travelled with the table past its own end — `bookmarkEnd …
+    bookmarkStart`, and nothing reported (review, 2026-12-20). Such a
+    marker stays where it is, as the end of an outside range does.
+
+    One that nothing closes anywhere cannot be inverted, and travels as
+    it did: what Word hoists in front of a caption is the caption's
+    until its end is found somewhere else.
+    """
+    ident = el.get(W + "id") if is_marker(el) else None
+    if ident is None or not str(el.tag).endswith("Start"):
+        return False
+    closer = str(el.tag)[:-len("Start")] + "End"
+    if any(node.get(W + "id") == ident
+           for e in span for node in e.iter(closer)):
+        return False
+    return any(node.get(W + "id") == ident for node in body.iter(closer))
+
+
 def _breaks_the_page(el: etree._Element) -> bool:
     """Does this paragraph start a new page or column — a `w:br` of that
     type in it, or `w:pageBreakBefore` switched on? A plain `w:br` is a
@@ -427,6 +452,14 @@ def _blocks(body: etree._Element, caption: re.Pattern[str],
                     break
             block.append(under)
             k += 1
+        # ...and a START marker in front of the caption is the block's on
+        # the same terms as an end marker under it: when its other half
+        # is inside. Decided here, once the walk under the table has said
+        # how far "inside" reaches.
+        beyond = [e for e in kids[head:i]
+                  if _closes_beyond(e, kids[head:k], body)]
+        if beyond:
+            block = [e for e in block if not any(e is b for b in beyond)]
         out[_label(m.group(1))] = block
     return out
 

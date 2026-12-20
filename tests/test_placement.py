@@ -812,17 +812,21 @@ def spacing_of(out: dict[str, bytes], starts: str) -> dict[str, str | None]:
 def test_a_hoisted_bookmark_at_the_TOP_of_the_body_stops_the_walk():
     """`head > 0`. The walk back over hoisted bookmarks has to stop at
     the start of the body; `>= 0` reads `kids[-1]` there, which is the
-    LAST child — and Word closes a bookmark at the end of a document
-    often enough that the walk then runs backwards from it."""
+    LAST child — and a marker stands at the end of a document often
+    enough that the walk then runs backwards from it.
+
+    The bookmark closes in its caption: one that closed beyond the
+    block would not be the block's (`_closes_beyond`), and it is the
+    walk this test is about."""
     out, rep = placement.place(parts(
         '<w:bookmarkStart w:id="7" w:name="Таблица1"/>'
-        + P("Таблица 1. Заголовок") + TBL("шапка")
+        + P('Таблица 1. Заголовок<w:bookmarkEnd w:id="7"/>') + TBL("шапка")
         + P("Как показано в таблице 1, всё сходится.")
-        + '<w:bookmarkEnd w:id="7"/>'))
+        + '<w:proofErr w:type="spellEnd"/>'))
 
     assert rep.placements[0].moved
     kinds = [el.tag.split("}")[-1] for el in body_of(out)]
-    assert kinds == ["p", "bookmarkStart", "p", "tbl", "bookmarkEnd"], kinds
+    assert kinds == ["p", "bookmarkStart", "p", "tbl", "proofErr"], kinds
 
 
 def test_a_star_note_travels_with_its_table():
@@ -3590,3 +3594,50 @@ def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
     assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
                           "tbl:a", "p:", "p:", "p:", "p:Other prose.",
                           "p:More prose."]
+
+
+def test_a_bookmark_that_OPENS_above_a_table_and_closes_beyond_it_stays():
+    """The walk under a table takes an end marker only when what it
+    closes opened inside the block; the walk above took every start
+    marker without asking where it closes. A range opened just above
+    the caption and closed two paragraphs below the table travelled
+    with the table, past its own end: `bookmarkEnd … bookmarkStart`,
+    and nothing reported (review, 2026-12-20)."""
+    out, rep = placement.place(parts(
+        P("Intro.")
+        + '<w:bookmarkStart w:id="3" w:name="range"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P("Para under.") + P("Last of the range.")
+        + '<w:bookmarkEnd w:id="3"/>'
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    assert rep.placements[0].moved
+    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
+    assert kinds == ["p", "bookmarkStart", "p", "p", "bookmarkEnd",
+                     "p", "p", "tbl"], kinds
+
+
+def test_a_COMMENT_range_opened_above_a_table_stays_with_its_end_too():
+    out, _ = placement.place(parts(
+        P("Intro.")
+        + '<w:commentRangeStart w:id="5"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P('Para under.<w:commentRangeEnd w:id="5"/>')
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    xml = out["word/document.xml"].decode()
+    assert xml.index("commentRangeStart") < xml.index("commentRangeEnd")
+    assert xml.index("commentRangeEnd") < xml.index("Table 1. Means")
+
+
+def test_a_start_marker_with_NO_end_anywhere_travels_as_it_did():
+    """Nothing closes it, so nothing can be inverted, and what Word
+    hoisted in front of a caption is the caption's until shown not."""
+    out, _ = placement.place(parts(
+        P("Intro.")
+        + '<w:bookmarkStart w:id="3" w:name="open"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
+    assert kinds == ["p", "p", "bookmarkStart", "p", "tbl"], kinds
