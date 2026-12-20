@@ -1475,9 +1475,10 @@ def place(parts: Parts, *,
     found: dict[Label, etree._Element | None] = {}
 
     def anchor_of(n: Label) -> etree._Element | None:
-        if n not in found:
-            found[n] = _anchor(body, n, owned, mention)
-        return found[n]
+        if n in found:
+            return found[n]
+        anchor = found[n] = _anchor(body, n, owned, mention)
+        return anchor
 
     for number in sorted(wanted, key=_label_order):
         block = blocks[number]
