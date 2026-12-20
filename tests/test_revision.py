@@ -5571,6 +5571,53 @@ def test_an_equation_the_author_UNDOWNGRADED_is_not_a_loss():
     assert revision.losses(work, prev) == []
 
 
+_EQ_RUNS = "<w:p><m:oMath>{}</m:oMath></w:p>"
+
+
+def _math_runs(*texts: str) -> str:
+    """One equation whose runs hold `texts`, in order."""
+    return _EQ_RUNS.format("".join(f"<m:r><m:t>{t}</m:t></m:r>"
+                                   for t in texts))
+
+
+@pytest.mark.parametrize("runs", [("a-", "b"), ("a", "-", "b")])
+def test_a_flattened_glyph_is_a_LOSS_when_Word_RESPLIT_the_runs(runs):
+    """The round-trip that flattens the glyph redraws the run boundaries
+    round it, which is why `restore_math_glyphs` asks the EQUATION when
+    the runs miss. The gate asked the runs only: the repair found the
+    equation and the gate that stands in front of it said nothing, so
+    `baseline` recorded the hyphen as the truth (review of 2026-12-20)."""
+    from docxkit.hygiene import restore_math_glyphs
+
+    prev = make_parts(_math_runs("a\u2212b") + para(run("prose")))
+    work = make_parts(_math_runs(*runs) + para(run("prose")))
+
+    assert [str(x) for x in revision.losses(work, prev)] == [
+        "glyph 'a\u2212b -> a-b'"]
+    # and it is the loss the repair clears, so the two agree
+    assert restore_math_glyphs(work, prev)
+    assert revision.losses(work, prev) == []
+
+
+def test_an_equation_named_by_its_RUN_is_not_named_again_whole():
+    """One flattening is one loss: the equation pass speaks only for an
+    equation no run of which was already reported."""
+    prev = make_parts(_math_runs("x", "\u22121") + para(run("prose")))
+    work = make_parts(_math_runs("x", "-1") + para(run("prose")))
+
+    assert [str(x) for x in revision.losses(work, prev)] == [
+        "glyph '\u22121 -> -1'"]
+
+
+def test_an_equation_the_author_REWROTE_across_runs_is_not_a_loss():
+    """Joined, the two equations must be one text with its glyphs
+    flattened; `a−b` rewritten as `a-c` is the author's."""
+    prev = make_parts(_math_runs("a\u2212b") + para(run("prose")))
+    work = make_parts(_math_runs("a-", "c") + para(run("prose")))
+
+    assert revision.losses(work, prev) == []
+
+
 def test_baseline_REFUSES_a_hand_back_whose_equations_were_flattened(
         tmp_path):
     """It is the step that makes the loss permanent."""

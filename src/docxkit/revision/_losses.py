@@ -37,7 +37,13 @@ from .._xml import (
     visible_text,
     word_minted,
 )
-from ..hygiene import _MATH_T_RE, _comment_counts, _downgraded
+from ..hygiene import (
+    _MATH_T_RE,
+    _OMATH_RE,
+    _comment_counts,
+    _downgraded,
+    _joined,
+)
 
 # The reject side's one text judge reads these, and it sits below the
 # protocol (`tracked.reject_text`) since 2026-12-15; read back from
@@ -396,27 +402,50 @@ def _downgraded_math(working: Parts,
     run has appeared that is exactly it with the glyphs flattened. An
     author who genuinely rewrote an equation is not reported, because
     the two texts would not correspond that way.
+
+    **And the way it matches is by run, then by EQUATION.** The same
+    save that flattens the glyph may redraw the run boundaries round it,
+    which is why the repair has a second pass
+    (:func:`docxkit.hygiene._restore_by_equation`). This gate had the
+    first alone: `a`, U+2212, `b` in one run, handed back as the runs
+    `a-` and `b`, matched no run, so
+    nothing was reported, `baseline` recorded the hyphen, and the repair
+    that would have found it was never asked for (review of 2026-12-20).
+    An equation is named whole only when no run of it was named already,
+    so one flattening stays one loss.
     """
-    def runs(parts: Parts) -> Counter[str]:
+    def texts(parts: Parts, pattern: re.Pattern[str],
+              read: Callable[[re.Match[str]], str]) -> Counter[str]:
         found: Counter[str] = Counter()
         for name, blob in parts.items():
             if name.endswith(".xml"):
-                found.update(m.group(2) for m in
-                             _MATH_T_RE.finditer(blob.decode("utf-8",
-                                                             "replace")))
+                found.update(read(m) for m in pattern.finditer(
+                    blob.decode("utf-8", "replace")))
         return found
 
-    was, now = runs(prev), runs(working)
-    # The run that APPEARED, by its downgraded form: Word flattens a dash
-    # to a hyphen in one position and to U+2212 in another (see
-    # `MATH_DOWNGRADES`), so the gained run is not always the lost one
-    # downgraded — it is a run that downgrades to the same thing.
-    gained: dict[str, str] = {}
-    for text in sorted(now - was):
-        gained.setdefault(_downgraded(text), text)
-    return [Loss("glyph", f"{text} -> {gained[_downgraded(text)]}")
-            for text, _n in sorted((was - now).items())
-            if _downgraded(text) != text and _downgraded(text) in gained]
+    def flattened(was: Counter[str], now: Counter[str],
+                  ) -> list[tuple[str, str]]:
+        # The text that APPEARED, by its downgraded form: Word flattens
+        # a dash to a hyphen in one position and to U+2212 in another
+        # (see `MATH_DOWNGRADES`), so the gained text is not always the
+        # lost one downgraded — it is one that downgrades to the same
+        # thing.
+        gained: dict[str, str] = {}
+        for text in sorted(now - was):
+            gained.setdefault(_downgraded(text), text)
+        return [(text, gained[_downgraded(text)])
+                for text, _n in sorted((was - now).items())
+                if _downgraded(text) != text and _downgraded(text) in gained]
+
+    by_run = flattened(texts(prev, _MATH_T_RE, lambda m: m.group(2)),
+                       texts(working, _MATH_T_RE, lambda m: m.group(2)))
+    by_equation = flattened(
+        texts(prev, _OMATH_RE, lambda m: _joined(m.group(0))),
+        texts(working, _OMATH_RE, lambda m: _joined(m.group(0))))
+    named = [text for text, _now in by_run]
+    return [Loss("glyph", f"{text} -> {now}") for text, now in by_run] + [
+        Loss("glyph", f"{text} -> {now}") for text, now in by_equation
+        if not any(run in text for run in named)]
 
 
 def _notes(parts: Parts, part: str, kind: str) -> list[Footnote]:
