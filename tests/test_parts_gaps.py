@@ -4571,3 +4571,464 @@ def test_EVERY_run_of_a_fused_equation_keeps_its_own_characters():
     restore_math_glyphs(built, _runs("=", "λ", "1", "+", "𝜚"))
 
     assert built == _runs("=", "λ", "1", "+𝜚")
+
+
+# --- the furniture half, read by its mutants (2026-12-21) ----------------
+#
+# Each test below states one thing a paper's build depends on and that no
+# test above could tell from a different program: what the carry leaves
+# alone, which way a rename may run, what the report line says and for
+# which section.
+
+
+def _related(parts: dict[str, bytes], rid: str, target: str) -> None:
+    """One more relationship, written LAST in the document's rels."""
+    rels = parts["word/_rels/document.xml.rels"].decode()
+    parts["word/_rels/document.xml.rels"] = rels.replace(
+        "</Relationships>",
+        f'<Relationship Id="{rid}" Target="{target}"/></Relationships>'
+        ).encode()
+
+
+def test_a_footer_on_NO_page_before_the_carry_is_not_the_carry_s_to_remove():
+    """The carry takes out the part a restored one DISPLACED, and nothing
+    else. A footer the batch already held with a relationship and no
+    section reference was on no page before the carry ran: it is the
+    batch's own business, and a rescue that deletes it has done something
+    nobody asked for."""
+    source = _typed_footers({"1": "default", "2": "first"})
+    batch = _typed_footers({"1": "default"})
+    batch["word/footer7.xml"] = b"<w:ftr><w:p/></w:ftr>"
+    _related(batch, "rId10", "footer7.xml")
+
+    back = restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+    assert back == ["word/footer2.xml"]
+    assert batch["word/footer7.xml"] == b"<w:ftr><w:p/></w:ftr>"
+    assert b'Target="footer7.xml"' in batch["word/_rels/document.xml.rels"]
+
+
+def test_a_part_NOT_asked_for_gets_no_relationship_either():
+    """Three footers in the source, one in the batch, and the carry is
+    asked for footer2 alone. footer3 stays lost, which the parts gate
+    says by name; a relationship to it copied across anyway would point
+    at a part the package does not hold, and Word repairs that file."""
+    source = _typed_footers({"1": "default", "2": "even", "3": "first"})
+    batch = _typed_footers({"1": "default"})
+
+    back = restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+    assert back == ["word/footer2.xml"]
+    rels = batch["word/_rels/document.xml.rels"].decode()
+    assert re.findall(r'Target="(footer\d\.xml)"', rels) == [
+        "footer1.xml", "footer2.xml"]
+
+
+@pytest.mark.timeout(10)
+def test_a_fallback_that_never_CLOSES_keeps_the_rest_of_the_footer():
+    """A part cut off inside a text box's fallback is malformed, and the
+    reading of it has to end: everything from the unclosed element on is
+    kept as it stands and read like the rest. The element opens at the
+    thirteenth character so that a reader which goes back to look for it
+    again finds it at once, forever, and the timeout says so cheaply."""
+    from docxkit.hygiene import _furniture_print
+    cut = (b"<w:ftr><w:p/><mc:Fallback><w:pict><w:t>Draft</w:t></w:pict>"
+           b"</w:ftr>")
+    assert cut.index(b"<mc:Fallback>") == len("</mc:Fallback>") - 1
+
+    assert _furniture_print(cut) == "Draft | | 1"
+
+
+_NESTED_FALLBACKS = [
+    # an EMPTY fallback inside the one being dropped opens nothing
+    "<mc:Fallback><w:pict><mc:Fallback/><w:t>A</w:t></w:pict></mc:Fallback>",
+    # and one with a body of its own is closed before the outer one is
+    ("<mc:Fallback><w:pict><mc:AlternateContent><mc:Choice><w:t>A</w:t>"
+     "</mc:Choice><mc:Fallback><w:t>A</w:t></mc:Fallback>"
+     "</mc:AlternateContent><w:t>A</w:t></w:pict></mc:Fallback>"),
+]
+
+
+@pytest.mark.parametrize("pad", range(16))
+@pytest.mark.parametrize("fallback", _NESTED_FALLBACKS,
+                         ids=["empty inside", "full inside"])
+def test_a_NESTED_fallback_drops_whole_wherever_the_part_PUTS_it(fallback,
+                                                                 pad):
+    """What a footer prints does not depend on how many characters stand
+    before its text box. Sixteen offsets in a row, because the end of a
+    fallback is an offset plus the length of its closing tag, and sums
+    that go wrong go wrong at some offsets and not at others."""
+    from docxkit.hygiene import _furniture_print
+    box = (f"<w:ftr{' ' * pad}><w:p><w:r><mc:AlternateContent><mc:Choice>"
+           "<w:drawing><w:t>A</w:t></w:drawing></mc:Choice>" + fallback
+           + "</mc:AlternateContent></w:r></w:p>"
+           "<w:p><w:r><w:t>Page</w:t></w:r></w:p>"
+           "<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>"
+           "<w:t>B</w:t></w:drawing></mc:Choice><mc:Fallback><w:pict>"
+           "<w:t>B</w:t></w:pict></mc:Fallback></mc:AlternateContent>"
+           "</w:r></w:p></w:ftr>")
+
+    assert _furniture_print(box.encode()) == "APageB | | 2"
+
+
+def test_a_footer_carried_into_a_package_with_NO_DOCUMENT_is_refused():
+    """Nothing can put the footer on a page there, so the carry refuses
+    in its own words, as it does for any part it could not wire."""
+    source = _typed_footers({"1": "default", "2": "first"})
+    batch = _typed_footers({"1": "default"})
+    del batch["word/document.xml"]
+
+    with pytest.raises(PackageError, match="referenced by nothing"):
+        restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+
+def test_a_batch_with_a_section_MORE_than_its_source_still_takes_the_carry():
+    """Sections pair by position, and the batch's last one pairs with
+    nothing. The footer goes back into the section the source names, and
+    the section past the source's end is read by nobody."""
+    from docxkit.hygiene import furniture_pages
+
+    says = {"1": "page", "2": "title"}
+    source = _sections_footed([{"1": "default", "2": "first"}], says)
+    batch = _sections_footed([{"1": "default"}, {"1": "default"}],
+                             {"1": "page"})
+
+    back = restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+    assert back == ["word/footer2.xml"]
+    assert _footer_types(batch) == {"footer1.xml": "default",
+                                    "footer2.xml": "first"}
+    assert furniture_pages(batch)[0] == furniture_pages(source)[0]
+
+
+def test_a_rename_to_a_HIGHER_number_is_undone_like_one_to_a_lower():
+    """Compare renumbers from 1, so the part it keeps usually sits under
+    a LOWER name than the source's. A Word save renames the other way
+    (LFP_Inflows, 2026-12-07: the page footer moved from footer1 to
+    footer2). Which name sorts first is not what makes a rename one."""
+    from docxkit.hygiene import furniture_changes
+
+    source = _typed_footers({"1": "default", "2": "first"})
+    batch = _typed_footers({"2": "default"})
+    batch["word/footer2.xml"] = source["word/footer1.xml"]   # renamed UP
+
+    back = restore_parts(batch, source, prefixes=("word/footer1.xml",))
+
+    assert back == ["word/footer1.xml", "word/footer2.xml"]
+    assert _footer_types(batch) == _footer_types(source)
+    assert furniture_changes(batch, source) == []
+
+
+def test_a_reference_that_SURVIVED_the_loss_of_its_part_is_not_rewritten():
+    """The batch lost footer1 and kept its relationship and its section
+    reference. The part goes back and the wiring is already right, so the
+    document comes out byte for byte as it went in, with the reference
+    where it was among the section's others."""
+    source = _typed_footers({"1": "default", "2": "first"})
+    batch = _typed_footers({"1": "default", "2": "first"})
+    del batch["word/footer1.xml"]
+    before = batch["word/document.xml"]
+
+    back = restore_parts(batch, source, prefixes=("word/footer1.xml",))
+
+    assert back == ["word/footer1.xml"]
+    assert batch["word/document.xml"] == before
+
+
+@pytest.mark.parametrize("side", ["batch", "source"])
+def test_a_renamed_footer_with_RELATIONSHIPS_on_either_side_keeps_its_bytes(
+        side):
+    """A footer with a picture has a rels part of its own, and swapping
+    the part's bytes without it leaves the rels describing another
+    footer. So the rename is not undone when EITHER package gives that
+    name relationships: one side is enough."""
+    source, batch = _renamed_by_compare()
+    own = {"batch": batch, "source": source}[side]
+    own["word/_rels/footer1.xml.rels"] = b"<Relationships/>"
+    kept = batch["word/footer1.xml"]
+
+    restore_parts(batch, source,
+                  prefixes=("word/footer2.xml", "word/footer3.xml"))
+
+    assert batch["word/footer1.xml"] == kept
+
+
+def test_a_footer_left_for_its_RELATIONSHIPS_does_not_end_the_section():
+    """Two renamed footers in one section, and the first has a picture.
+    It is left as it is; the second is still a rename and is still
+    undone, so the name it held gets the source's bytes back."""
+    says = {"1": "", "2": "page", "3": "title"}
+    source = _typed_footers({"1": "even", "2": "default", "3": "first"})
+    for n, said in says.items():
+        source[f"word/footer{n}.xml"] = (
+            f"<w:ftr>{para(run(said)) if said else '<w:p/>'}</w:ftr>"
+            ).encode()
+    batch = _typed_footers({"5": "default", "1": "first"})
+    batch["word/footer5.xml"] = source["word/footer2.xml"]
+    batch["word/footer1.xml"] = source["word/footer3.xml"]
+    batch["word/_rels/footer5.xml.rels"] = b"<Relationships/>"
+
+    restore_parts(batch, source,
+                  prefixes=("word/footer2.xml", "word/footer3.xml"))
+
+    assert batch["word/footer1.xml"] == source["word/footer1.xml"]
+    types = _footer_types(batch)
+    assert {n: types[n] for n in ("footer1.xml", "footer2.xml",
+                                  "footer3.xml")} == _footer_types(source)
+
+
+def test_a_renamed_footer_under_a_name_the_source_LACKS_just_loses_its_slot():
+    """Compare's footer5 prints the source's footer2 and holds its slot.
+    The source has no footer5, so there are no bytes to give the name
+    back: the reference goes, the restored footer2 takes the slot."""
+    source = _typed_footers({"2": "default", "3": "first"})
+    batch = _typed_footers({"5": "default", "3": "first"})
+    batch["word/footer5.xml"] = source["word/footer2.xml"]
+
+    back = restore_parts(batch, source, prefixes=("word/footer2.xml",))
+
+    assert back == ["word/footer2.xml"]
+    assert _footer_types(batch).get("footer2.xml") == "default"
+    assert "footer5.xml" not in _footer_types(batch)
+
+
+def test_a_name_freed_in_THREE_sections_is_reported_restored_ONCE():
+    """The rename is undone in every section that prints the part, and
+    the name it frees comes back from the source once. The list a build
+    prints is one line per part."""
+    source = _sections_footed(
+        [{"1": "even", "2": "default", "3": "first"}, {}, {}],
+        {"1": "", "2": "page", "3": ""})
+    batch = _sections_footed([{"1": "default"}] * 3, {"1": "page"})
+
+    back = restore_parts(batch, source, prefixes=("word/footer",))
+
+    assert back == ["word/footer1.xml", "word/footer2.xml",
+                    "word/footer3.xml"]
+
+
+# --- unrenumber_furniture ------------------------------------------------
+
+
+@pytest.mark.parametrize("sections", [1, 3], ids=["lost", "gained"])
+def test_no_name_is_given_back_when_the_SECTION_counts_differ(sections):
+    """Sections pair by position, so with one gained or lost every
+    pairing after it is a guess, in either direction: the answer is that
+    nothing was renamed, and it is an answer, not an error."""
+    from docxkit.hygiene import unrenumber_furniture
+    source = _sections_footed([{"2": "default"}, {"2": "default"}],
+                              {"2": "page"})
+    batch = _sections_footed([{"1": "default"}] * sections, {"1": "page"})
+    before = dict(batch)
+
+    assert unrenumber_furniture(batch, source) == []
+    assert batch == before
+
+
+def test_a_batch_whose_names_are_the_source_s_has_NOTHING_to_rename():
+    from docxkit.hygiene import unrenumber_furniture
+    source, _ = _li7_sir2()
+    batch = dict(source)
+
+    assert unrenumber_furniture(batch, source) == []
+    assert batch == source
+
+
+def test_two_footers_that_SWAPPED_names_swap_back_as_one_permutation():
+    """A Word save can hand the page footer the even footer's name and
+    the even footer the page footer's. Each new name is taken, by the
+    other one, and both are renamed together; and one of the two moves
+    to a LOWER number, which is as much a rename as the other."""
+    from docxkit.hygiene import _furniture_map, unrenumber_furniture
+    source = _two_sections({"1": "default", "2": "even"}, {},
+                           {"1": "page", "2": ""})
+    batch = _two_sections({"2": "default", "1": "even"}, {},
+                          {"2": "page", "1": ""})
+
+    moves = unrenumber_furniture(batch, source)
+
+    assert moves == ["word/footer1.xml -> word/footer2.xml",
+                     "word/footer2.xml -> word/footer1.xml"]
+    assert _furniture_map(batch) == _furniture_map(source)
+    assert batch["word/footer1.xml"] == source["word/footer1.xml"]
+    assert batch["word/footer2.xml"] == source["word/footer2.xml"]
+
+
+def test_an_INHERITED_reference_Compare_wrote_out_does_not_stop_the_rename():
+    """The source's second section states nothing and takes the first's
+    footer; Compare writes that reference out. There the source has no
+    part to pair with, which says nothing against the pairing the first
+    section makes."""
+    from docxkit.hygiene import unrenumber_furniture
+    source = _sections_footed([{"2": "default"}, {}], {"2": "page"})
+    batch = _sections_footed([{"1": "default"}, {"1": "default"}],
+                             {"1": "page"})
+
+    assert unrenumber_furniture(batch, source) == [
+        "word/footer1.xml -> word/footer2.xml"]
+
+
+def test_one_part_serving_slots_of_TWO_source_parts_keeps_its_name():
+    """Compare's footer1 is the default footer and the first-page footer
+    at once, where the source has footer2 and footer3 printing the same.
+    There is no saying which of the two it is, so it is neither."""
+    from docxkit.hygiene import unrenumber_furniture
+    source = _two_sections({"2": "default", "3": "first"}, {},
+                           {"2": "page", "3": "page"})
+    batch = _two_sections({"1": "default"}, {}, {"1": "page"})
+    doc = batch["word/document.xml"].decode()
+    ref = '<w:footerReference w:type="default" r:id="rId4"/>'
+    assert doc.count(ref) == 1
+    batch["word/document.xml"] = doc.replace(
+        ref, ref + ref.replace("default", "first")).encode()
+
+    assert unrenumber_furniture(batch, source) == []
+    assert "word/footer1.xml" in batch
+
+
+def test_two_parts_that_would_take_the_SAME_name_both_keep_their_own():
+    """The source prints footer3 in both sections; Compare has footer1 in
+    the first and footer2 in the second, each printing the same. Renaming
+    both to footer3 would leave one part where there were two."""
+    from docxkit.hygiene import unrenumber_furniture
+    source = _sections_footed([{"3": "default"}, {"3": "default"}],
+                              {"3": "page"})
+    batch = _sections_footed([{"1": "default"}, {"2": "default"}],
+                             {"1": "page", "2": "page"})
+    before = dict(batch)
+
+    assert unrenumber_furniture(batch, source) == []
+    assert batch == before
+
+
+@pytest.mark.parametrize("said", ["draft", "stamp"])
+def test_a_footer_that_prints_OTHERWISE_is_no_rename_whichever_SORTS_first(
+        said):
+    """What two footers print is compared for being the same. One word
+    sorts before the source's "page" and one after."""
+    from docxkit.hygiene import unrenumber_furniture
+    source, batch = _li7_sir2()
+    batch["word/footer3.xml"] = f"<w:ftr>{para(run(said))}</w:ftr>".encode()
+    assert sorted(["page", "draft", "stamp"])[1] == "page"
+
+    assert unrenumber_furniture(batch, source) == [
+        "word/footer4.xml -> word/footer5.xml"]
+
+
+def test_a_relationship_written_AFTER_the_footers_does_not_end_the_retarget():
+    """The relationships are walked last to first, and the last one in a
+    real package is as likely the settings as a footer. Every footer
+    before it still has its Target moved to its new name."""
+    from docxkit.hygiene import _furniture_map, unrenumber_furniture
+    source, batch = _li7_sir2()
+    _related(batch, "rId99", "settings.xml")
+
+    unrenumber_furniture(batch, source)
+
+    theirs = _furniture_map(source)
+    theirs[0].pop(("footer", "even"))
+    assert _furniture_map(batch) == theirs
+
+
+@pytest.mark.parametrize("folder", ["/word/", "../word/../word/"])
+def test_a_retargeted_relationship_keeps_the_FOLDER_its_Target_was_written_in(
+        folder):
+    """A Target may be absolute, or go the long way round, and both name
+    the same part. The rename changes the file name at its end and leaves
+    what stands before it; the second folder is longer than the file
+    name, which a remainder taken for a difference gets wrong."""
+    from docxkit.hygiene import _furniture_map, unrenumber_furniture
+    source, batch = _li7_sir2()
+    rels = batch["word/_rels/document.xml.rels"].decode()
+    batch["word/_rels/document.xml.rels"] = rels.replace(
+        'Target="footer', f'Target="{folder}footer').encode()
+    assert len(folder) != len("footer1.xml")
+
+    unrenumber_furniture(batch, source)
+
+    rels = batch["word/_rels/document.xml.rels"].decode()
+    assert re.findall(r'Target="([^"]*)footer(\d)\.xml"', rels) == [
+        (folder, n) for n in "2345"]
+    theirs = _furniture_map(source)
+    theirs[0].pop(("footer", "even"))
+    assert _furniture_map(batch) == theirs
+
+
+# --- furniture_changes and renumbered_furniture --------------------------
+
+
+@pytest.mark.parametrize("sections", [
+    [{"1": "default"}, {"3": "default"}],
+    [{"1": "default"}, {"2": "default"}, {"3": "default"}, {}],
+], ids=["lost", "gained"])
+def test_furniture_changes_is_silent_when_a_SECTION_was_gained_or_LOST(
+        sections):
+    """With a section more or a section fewer, every pairing after it
+    compares two different sections, and each of these would report one:
+    the lost section moves "three" under the source's "two", the gained
+    one prints "three" where the source has no section at all. The
+    structure gate reports the section; this one says nothing."""
+    from docxkit.hygiene import furniture_changes
+    says = {"1": "one", "2": "two", "3": "three"}
+    source = _sections_footed(
+        [{"1": "default"}, {"2": "default"}, {"3": "default"}], says)
+    batch = _sections_footed(sections, says)
+
+    assert furniture_changes(batch, source) == []
+
+
+def test_furniture_changes_says_WHICH_section_and_WHICH_part_in_full():
+    """The line is all an author has to find the footer by: the section
+    counted from 1, the batch's part and what it prints, the source's
+    part and what that prints, and "none" where the source has no such
+    slot."""
+    from docxkit.hygiene import furniture_changes
+    maps = [{"1": "default"}, {"2": "default"}, {"3": "default"}]
+    source = _sections_footed(maps, {"1": "one", "2": "two", "3": "three"})
+    batch = _sections_footed(
+        [*maps[:2], {"3": "default", "4": "first"}],
+        {"1": "one", "2": "draft", "3": "three", "4": "title"})
+
+    assert furniture_changes(batch, source) == [
+        "section 2: default footer prints 'draft | | 0' (word/footer2.xml), "
+        "the source's prints 'two | | 0' (word/footer2.xml)",
+        "section 3: first footer prints 'title | | 0' (word/footer4.xml), "
+        "the source's prints '| | 0' (none)",
+    ]
+
+
+def test_with_a_section_LOST_no_footer_pairs_either():
+    """The other direction of the test above: the baseline's second
+    section has nothing in the batch to pair with."""
+    from docxkit.hygiene import renumbered_furniture
+
+    source, _ = _li7_sir2()
+    batch = _sections_footed([{"1": "default"}], {"1": "page"})
+
+    assert renumbered_furniture(batch, source) == []
+
+
+def test_furniture_slots_names_every_part_by_the_slots_it_FILLS():
+    """The identity `compare` pairs headers and footers by: section from
+    0, kind, type, with the slots a section inherits counted as its
+    own."""
+    from docxkit.hygiene import furniture_slots
+
+    assert furniture_slots(_three_sections()) == {
+        "word/footer1.xml": frozenset(
+            (at, "footer", "default") for at in (0, 1, 2)),
+        "word/footer2.xml": frozenset(
+            (at, "footer", "first") for at in (0, 1, 2)),
+        "word/footer3.xml": frozenset({(2, "footer", "even")}),
+    }
+
+
+def test_a_fragment_is_read_from_its_FIRST_character():
+    """The carry has to stay safe on a fragment assembled in memory, and
+    a fragment may open with the very element being read: its text, or
+    the fallback to drop."""
+    from docxkit.hygiene import _furniture_print
+
+    assert _furniture_print(b"<w:t>Page</w:t>") == "Page | | 0"
+    assert _furniture_print(
+        b"<mc:Fallback><w:t>A</w:t></mc:Fallback><w:t>B</w:t>") == "B | | 0"
