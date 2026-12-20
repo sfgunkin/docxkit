@@ -1335,3 +1335,226 @@ def test_the_three_SPACE_characters_are_the_ones_the_module_uses():
 #   over `C:\Program Files` reached only when Office is installed
 #   somewhere the candidate list does not name — which no test can
 #   arrange, and which the message beneath it is written for.
+
+
+# ------- a display that already IS one, with a run beside it (12-20) ------
+#
+# "An oMathPara must be the only content of its paragraph", and the three
+# functions that keep that rule all looked the other way once the maths
+# was in an `m:oMathPara`: the audit did not list it, `display` returned
+# it as done, and `number_displays` wrote a `w:r` INSIDE the oMathPara.
+
+def displayed(*lines: str) -> str:
+    return "<m:oMathPara>" + "".join(lines or (omath(mr("x")),)) + (
+        "</m:oMathPara>")
+
+
+def test_the_audit_lists_a_display_with_a_RUN_beside_its_oMathPara():
+    crowded = para(displayed(), run(","))
+    alone = para(displayed())
+
+    found = inline_display(document(crowded + alone))
+
+    assert [m.group(0) for m in found] == [crowded]
+
+
+def test_display_drops_an_EMPTY_run_beside_an_oMathPara_too():
+    out = display(para(displayed(), run("  ")))
+
+    assert "<w:r>" not in out and in_display_mode(out)
+    assert '<m:oMathPara><m:oMathParaPr><m:jc m:val="center"/>' in out
+    assert inline_display(document(out)) == []
+
+
+def test_display_REFUSES_text_beside_an_oMathPara_as_beside_a_bare_one():
+    with pytest.raises(AnchorError, match="demote"):
+        display(para(displayed(), run(",")))
+    with pytest.raises(AnchorError, match="BEFORE"):
+        display(para(run("where "), displayed()), absorb=True)
+
+
+def test_absorb_puts_the_text_INSIDE_the_one_equation_of_the_display():
+    """The same answer as for a bare `m:oMath`, to the byte."""
+    bare = display(para(omath(mr("x")), run(",")), absorb=True)
+    out = display(para(displayed(), run(",")), absorb=True)
+
+    assert out == bare
+    assert out.endswith(f"{mr('x')}{mr(',')}</m:oMath></m:oMathPara></w:p>")
+
+
+def test_absorb_REFUSES_a_display_of_several_equations():
+    """Two lines in one `m:oMathPara`: which of them the comma closes
+    is not this function's to guess."""
+    two = displayed(omath(mr("x")), omath(mr("y")))
+
+    with pytest.raises(AnchorError, match="2 m:oMath"):
+        display(para(two, run(",")), absorb=True)
+    # with nothing beside it, it is aligned and left alone, as before
+    assert display(para(two)).count("<m:oMath ") == 2
+
+
+# ------------------- maths inside a tracked change (review, 2026-12-20) ---
+#
+# `to_latex` renders the accepted side — an insertion kept, a deletion
+# dropped. `tokens` read every `m:t`, the deleted ones too, so the two
+# described different equations and `harvest(..., exact=True)` could not
+# find the one `to_latex` had just printed.
+
+def _tracked(tag: str, inner: str) -> str:
+    return (f'<w:{tag} w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z">'
+            f"{inner}</w:{tag}>")
+
+
+REDLINED = omath(mr("y=") + _tracked("del", mr("a"))
+                 + _tracked("ins", mr("b")) + mr("x"))
+
+
+def test_tokens_reads_the_ACCEPTED_side_as_to_latex_does():
+    assert tokens(REDLINED) == "y=bx" == to_latex(REDLINED)
+    (found,) = equations(document(para(REDLINED)))
+    assert found.tokens == "y=bx"
+
+
+def test_a_MOVED_symbol_is_read_where_it_arrives_not_where_it_left():
+    moved = omath(_tracked("moveFrom", mr("a")) + mr("+b+")
+                  + _tracked("moveTo", mr("a")))
+
+    assert tokens(moved) == "+b+a"
+
+
+def test_harvest_finds_a_redlined_equation_by_what_it_now_says():
+    xml = document(para(REDLINED))
+
+    found = harvest(xml, "y=bx", exact=True)
+
+    # lifted whole, its revisions with it: what it says is the new side
+    assert "<w:del " in found and tokens(found) == "y=bx"
+    with pytest.raises(AnchorError):
+        harvest(xml, "y=abx", exact=True)
+
+
+def test_a_symbol_only_a_DELETION_holds_is_not_the_papers_vocabulary():
+    from docxkit.equations import document_symbols
+
+    xml = document(para(omath(mr("θ") + _tracked("del", mr("λ"))
+                              + _tracked("ins", mr("μ")))))
+
+    assert document_symbols(xml) == {"θ", "μ"}
+
+
+# ------------------------------ the face of a \text{} run (review 12-20) --
+
+def _nor(props: str = "", text: str = "if") -> str:
+    return (f"<m:r><m:rPr><m:nor/></m:rPr>{props}"
+            f"<m:t>{text}</m:t></m:r>")
+
+
+def test_a_NORMAL_TEXT_run_is_upright_not_the_italic_default():
+    r"""`m:nor` is how `\text{if}` is stored: the run is set as text,
+    upright, and carries no `m:sty` to say so. With neither `m:sty` nor
+    `w:i` it fell to the default face of a VARIABLE and every word of
+    text inside an equation was counted italic."""
+    from docxkit.equations import face, is_bold, is_italic
+
+    assert face(_nor()) == "p"
+    assert not is_italic(_nor()) and not is_bold(_nor())
+    assert to_latex(omath(_nor())) == r"\text{if}"
+
+
+def test_a_normal_text_run_takes_its_face_from_its_WORD_properties():
+    from docxkit.equations import face
+
+    assert face(_nor("<w:rPr><w:i/></w:rPr>")) == "i"
+    assert face(_nor("<w:rPr><w:b/></w:rPr>")) == "b"
+    assert face(_nor("<w:rPr><w:b/><w:i/></w:rPr>")) == "bi"
+    assert face(_nor('<w:rPr><w:i w:val="0"/></w:rPr>')) == "p"
+
+
+def test_m_nor_switched_OFF_is_a_variable_again():
+    from docxkit.equations import face
+
+    off = '<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>'
+
+    assert face(off) == "i"
+
+
+# ------------------- the alignment point of an m:eqArr (review 12-20) ----
+
+def _eqarr(*lines: str) -> str:
+    return ("<m:eqArr>" + "".join(f"<m:e>{line}</m:e>" for line in lines)
+            + "</m:eqArr>")
+
+
+def test_the_ampersand_of_an_equation_array_is_its_ALIGNMENT_point():
+    r"""In an `m:eqArr` the `&` in a run's text is where the lines align
+    — what `aligned` spells `&`. It was escaped like any other
+    ampersand, `\&`, which prints a literal "&" in every line and
+    aligns nothing."""
+    arr = omath(_eqarr(mr("y&amp;=ax"), mr("z&amp;=bw")))
+
+    assert to_latex(arr) == r"\begin{aligned} y&=ax \\ z&=bw \end{aligned}"
+
+
+def test_an_ampersand_anywhere_ELSE_is_still_a_character():
+    r"""Outside an array, after one, and in the array's own `\text{}`
+    — where Word, too, reads it as the character."""
+    text = "<m:r><m:rPr><m:nor/></m:rPr><m:t>R&amp;D</m:t></m:r>"
+
+    assert to_latex(omath(mr("a&amp;b"))) == r"a\&b"
+    assert to_latex(omath(_eqarr(mr("y&amp;=x")) + mr("&amp;"))) == (
+        r"\begin{aligned} y&=x \end{aligned}\&")
+    assert to_latex(omath(_eqarr(mr("y&amp;=") + text))) == (
+        r"\begin{aligned} y&=\text{R\&D} \end{aligned}")
+
+
+# ------------------- the numbers an equation carries (review, 2026-12-20) --
+#
+# `EQ_NUMBER_RE` knew "(3)", "(A.2)" and "(A2)". A paper that numbers by
+# section, or labels a variant of an equation, had displays that were no
+# displays: not listed, not audited, not numbered into the house grid.
+
+NEW_NUMBERS = ["(2.1)", "(2.10)", "(12.3)", "(3a)", "(A.2b)", "(3′)",
+               "(3″)", "(3')", "(A-1)", "(A–1)", "( 2.1 )"]
+OLD_NUMBERS = ["(3)", "(12)", "(A.2)", "(A2)", "( 3 )"]
+NOT_NUMBERS = ["(0.5)", "(0.05)", "(-2.1)", "(2.1, 3.4)", "(see 3)",
+               "(3ab)", "(a)", "(2.)", "(1.2.3)", "(2,1)", "(3 a)"]
+
+
+@pytest.mark.parametrize("label", NEW_NUMBERS + OLD_NUMBERS)
+def test_a_display_is_read_by_its_NUMBER_in_every_form_papers_use(label):
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
+
+    p = para(omath(mr("y=ax")), run(", " + label))
+
+    assert EQ_NUMBER_RE.fullmatch(label)
+    assert is_display(p)
+    out, n = number_displays(document(p))
+    assert n == 1
+    assert f"<w:t>({label.strip('() ')})</w:t>" in out
+
+
+@pytest.mark.parametrize("label", NOT_NUMBERS)
+def test_what_only_LOOKS_like_a_number_is_prose_beside_the_maths(label):
+    """A standard error, a negative, a pair, a remark: a maths paragraph
+    that ends on one of these is a sentence, and stays one."""
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
+
+    p = para(omath(mr("y=ax")), run(" " + label))
+
+    assert not EQ_NUMBER_RE.fullmatch(label)
+    assert not is_display(p)
+    assert number_displays(document(p)) == (document(p), 0)
+
+
+def test_the_number_cell_of_a_grid_is_read_the_same_way():
+    from docxkit.equations import number_displays
+
+    def vehicle(label: str) -> str:
+        return ("<w:tbl><w:tr><w:tc>" + para(omath(mr("y=ax")))
+                + "</w:tc><w:tc>" + para(run(label))
+                + "</w:tc></w:tr></w:tbl>")
+
+    assert len(display_equations(document(vehicle("(2.1)")))) == 1
+    assert display_equations(document(vehicle("(0.21)"))) == []
+    out, n = number_displays(document(vehicle("(3a)")))
+    assert n == 1 and "<w:t>(3a)</w:t>" in out

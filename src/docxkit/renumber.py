@@ -24,20 +24,22 @@ it should now say.
 """
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import pairwise
+from typing import NamedTuple
 
 from ._xml import (
+    _PRINTED_RE,
     DOCUMENT,
     FOOTNOTES,
     RUN_RE,
     Parts,
+    escape,
     overlaps,
-    set_run_text,
     text_parts,
-    visible_text,
 )
 from .crossrefs import LABEL_FORMS, NUMBER_END, find_captions
 from .errors import AnchorError
@@ -56,6 +58,7 @@ __all__ = [
     "remap",
     "remap_parts",
     "shift",
+    "shift_parts",
 ]
 
 # a mention number engaged in a range or list — the continuation the
@@ -114,32 +117,106 @@ def _flag_re(label: str, prefix: str) -> re.Pattern[str]:
         re.IGNORECASE)
 
 
+def _count_re(label: str, prefix: str) -> re.Pattern[str]:
+    """A mention followed by a COUNT, which `_CONTINUATION` reads as a
+    list: "In Table 3, 12 percent of households".
+
+    Narrow on purpose, because the two mistakes do not cost the same. A
+    list read as one mention is shifted in half — the labelled 3 moves
+    and the bare 4 stays — and nobody is told; a mention read as a list
+    is flagged and left for the author. So this claims only what cannot
+    be a list: the label as the caller spelled it, which is the
+    SINGULAR ("Tables 3, 12 …" stays a list, and so does every inflected
+    form, whose number this cannot tell), one integer after the comma,
+    and then a word that does not carry a list on ("Table 3, 4 and 5").
+    """
+    return re.compile(
+        rf"\b{re.escape(label)}\s+{re.escape(prefix)}\d+,\s*\d+\s+"
+        rf"(?!(?:and|or|to|through|и|или)\b)[^\W\d_]",
+        re.IGNORECASE)
+
+
+#: What a run child that is not `w:t` reads as when a MENTION is looked
+#: for: the whitespace, or the hyphen, a reader sees there. Read as
+#: nothing — which is `visible_text`'s reading, right for an anchor —
+#: `See Table 3<w:br/>for the estimates` is `Table 3for`, a suffixed
+#: number this module refuses to shift, and `Tables 5<w:noBreakHyphen/>7`
+#: is Table 57.
+_READ_AS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+
+
+class _Node(NamedTuple):
+    """One `w:t` of a paragraph's runs: where its open tag and its body
+    stand in the XML, where its text starts in the reading, the text."""
+
+    tag: int
+    start: int
+    end: int
+    at: int
+    text: str
+
+
+def _reading(para_xml: str) -> tuple[str, list[_Node]]:
+    """The paragraph's RUN text as a mention is read, and its `w:t` nodes.
+
+    A run is not always one `w:t`: Word stores a tab typed inside one
+    formatting run as `<w:t>Table 3:</w:t><w:tab/><w:t>Title</w:t>`, and
+    a line break the same way. So the unit an edit is mapped back to is
+    the `w:t`, never the run — rewriting the run through `set_run_text`
+    put all of its text in the first `w:t`, and the title crossed the
+    tab (review, 2026-12-20).
+    """
+    out: list[str] = []
+    nodes: list[_Node] = []
+    cursor = 0
+    for r in RUN_RE.finditer(para_xml):
+        for m in _PRINTED_RE.finditer(r.group(0)):
+            if m.group(1) is not None:
+                text = html.unescape(m.group(1))
+                nodes.append(_Node(r.start() + m.start(),
+                                   r.start() + m.start(1),
+                                   r.start() + m.end(1), cursor, text))
+            else:
+                text = _READ_AS.get(m.group(2) or "", "")
+            out.append(text)
+            cursor += len(text)
+    return "".join(out), nodes
+
+
+def _mention_text(para_xml: str) -> str:
+    """What `_mention_re` and `_flag_re` are matched against."""
+    return _reading(para_xml)[0]
+
+
 def _shift_in_para(para_xml: str, pattern: re.Pattern[str],
-                   remap_fn: Callable[[int], int]) -> tuple[str, int]:
+                   remap_fn: Callable[[int], int], *,
+                   count: re.Pattern[str] | None = None) -> tuple[str, int]:
     """Rewrite the DIGIT spans of qualifying mentions in one paragraph.
 
-    Matches are located in the paragraph's visible text and mapped back
-    to runs, so fragmentation does not hide a mention; the digits of one
-    number may themselves span runs. Replacements are applied to the
-    per-run texts from the highest offset down, which keeps every earlier
-    offset valid however the lengths change.
+    `count` is :func:`_count_re` for the label: a mention it matches is
+    one mention, whatever `_CONTINUATION` makes of the number after its
+    comma. Without it every such mention is a list, as it was.
+
+    Matches are located in the paragraph's text as :func:`_reading`
+    gives it and mapped back to the `w:t` nodes, so fragmentation does
+    not hide a mention; the digits of one number may themselves span
+    nodes. Replacements are applied to the per-node texts from the
+    highest offset down, which keeps every earlier offset valid however
+    the lengths change, and only a node whose text changed is rewritten.
     """
-    runs = list(RUN_RE.finditer(para_xml))
-    texts = [visible_text(r.group(0)) for r in runs]
+    visible, nodes = _reading(para_xml)
+    texts = [n.text for n in nodes]
     # `texts` mutates as edits land, so offsets index these ORIGINALS
     lens = [len(t) for t in texts]
-    starts, cursor = [], 0
-    for n in lens:
-        starts.append(cursor)
-        cursor += n
-    visible = "".join(texts)
+    starts = [n.at for n in nodes]
 
     hits = []
     for m in pattern.finditer(visible):
         n = int(m.group(1))
         if remap_fn(n) == n:
             continue
-        if re.match(_CONTINUATION, visible[m.end():]):
+        if (re.match(_CONTINUATION, visible[m.end():])
+                and not (count and count.match(visible, m.start()))):
             continue                    # range/list: flagged by the caller
         hits.append((m.span(1), n))
     if not hits:
@@ -148,9 +225,9 @@ def _shift_in_para(para_xml: str, pattern: re.Pattern[str],
     changed = set()
     for (a, b), n in sorted(hits, reverse=True):
         new = str(remap_fn(n))
-        # runs overlapping the digit span, first gets the new text
+        # nodes overlapping the digit span, first gets the new text
         first = True
-        for i in range(len(runs)):
+        for i in range(len(nodes)):
             rs, re_ = starts[i], starts[i] + lens[i]
             if not overlaps((rs, re_), (a, b)):
                 continue
@@ -162,9 +239,13 @@ def _shift_in_para(para_xml: str, pattern: re.Pattern[str],
 
     out = para_xml
     for i in sorted(changed, reverse=True):
-        r = runs[i]
-        out = (out[:r.start()] + set_run_text(r.group(0), texts[i])
-               + out[r.end():])
+        node, body = nodes[i], texts[i]
+        open_tag = para_xml[node.tag:node.start]
+        # a `w:t` left opening or closing on a space loses it on Word's
+        # next save unless it says to keep it (`set_run_text`'s rule)
+        if body != body.strip() and "xml:space" not in open_tag:
+            open_tag = '<w:t xml:space="preserve">'
+        out = out[:node.tag] + open_tag + escape(body) + out[node.end:]
     return out, len(hits)
 
 
@@ -196,8 +277,13 @@ def _shift_names(xml: str, label: str, prefix: str,
     # hold the name. Under a PERMUTATION nothing dangles — the set of names
     # is unchanged — so an audit sees no broken anchors and the reader is
     # simply sent to the wrong table.
+    #
+    # PAGEREF and NOTEREF name a bookmark exactly as REF does, and `\bREF`
+    # cannot begin inside either: "on page 12" went on naming `Table3`
+    # after the bookmark had become `Table4` (review, 2026-12-20).
     field_re = re.compile(
-        rf'(\bREF\s+|\bHYPERLINK\s+\\l\s+"){base}(\d+)(txt)?\b')
+        rf'(\b(?:PAGEREF|NOTEREF|REF)\s+|\bHYPERLINK\s+\\l\s+"){base}'
+        rf'(\d+)(txt)?\b')
 
     def field_sub(m: re.Match[str]) -> str:
         new = bump(m.group(2))
@@ -229,6 +315,15 @@ def shift(xml: str, label: str, *, frm: int, by: int = 1,
     before shipping — those are the range and list mentions ("Tables
     5–7") only the author can rewrite.
     """
+    _check_shift(xml, label, frm, by, prefix)
+    return _apply(xml, label, prefix,
+                  lambda n: n + by if n >= frm else n)
+
+
+def _check_shift(xml: str, label: str, frm: int, by: int,
+                 prefix: str) -> None:
+    """:func:`shift`'s refusals, read off the part that holds the
+    captions."""
     if by == 0:
         raise AnchorError("shift: by=0 would rewrite nothing")
     if frm + by < 1:
@@ -248,8 +343,28 @@ def shift(xml: str, label: str, *, frm: int, by: int = 1,
             f"{sorted(shifted)} - remove or renumber the caption in the "
             f"way first")
 
-    return _apply(xml, label, prefix,
-                  lambda n: n + by if n >= frm else n)
+
+def shift_parts(parts: Parts, label: str, *, frm: int, by: int = 1,
+                prefix: str = "") -> ShiftReport:
+    """:func:`shift` across every text-bearing part, in place.
+
+    What :func:`remap_parts` is to :func:`remap`, and for the same
+    reason: a mention lives wherever prose does. The captions are read
+    from the body, which is where the collision check needs them, and
+    every refusal is made before any part is written.
+    """
+    _check_shift(parts[DOCUMENT].decode("utf-8"), label, frm, by, prefix)
+    total = ShiftReport()
+    for name, xml in text_parts(parts):
+        new_xml, rep = _apply(xml, label, prefix,
+                              lambda n: n + by if n >= frm else n)
+        parts[name] = new_xml.encode("utf-8")
+        total.mentions += rep.mentions
+        total.bookmarks += rep.bookmarks
+        total.anchors += rep.anchors
+        total.fields += rep.fields
+        total.flagged += rep.flagged
+    return total
 
 
 def _apply(xml: str, label: str, prefix: str,
@@ -258,14 +373,16 @@ def _apply(xml: str, label: str, prefix: str,
     report = ShiftReport()
     mention = _mention_re(label, prefix)
     flag = _flag_re(label, prefix)
+    count = _count_re(label, prefix)
     out = []
     for p in paragraphs(xml):
-        text = visible_text(p.group(0))
-        if flag.search(text):
+        text = _mention_text(p.group(0))
+        if any(not count.match(text, m.start()) for m in flag.finditer(text)):
             report.flagged.append(" ".join(text.split())[:80])
         if not mention.search(text):
             continue
-        new_para, n = _shift_in_para(p.group(0), mention, remap_fn)
+        new_para, n = _shift_in_para(p.group(0), mention, remap_fn,
+                                     count=count)
         if n:
             report.mentions += n
             out.append((p.start(), p.end(), new_para))
@@ -318,7 +435,7 @@ def audit(xml: str, label: str, *, prefix: str = "") -> list[str]:
     mention = _mention_re(label, prefix)
     seen: set[int] = set()
     for p in paragraphs(xml):
-        for m in mention.finditer(visible_text(p.group(0))):
+        for m in mention.finditer(_mention_text(p.group(0))):
             seen.add(int(m.group(1)))
     for n in sorted(seen - defined):
         problems.append(
@@ -375,7 +492,7 @@ def audit_parts(parts: Parts, label: str, *,
             continue
         seen = set()
         for p in paragraphs(xml):
-            for m in mention.finditer(visible_text(p.group(0))):
+            for m in mention.finditer(_mention_text(p.group(0))):
                 seen.add(int(m.group(1)))
         for n in sorted(seen - defined):
             problems.append(
@@ -521,6 +638,15 @@ def footnotes(parts: Parts) -> dict[int, int]:
         raise AnchorError(
             f"footnotes: reference(s) to {missing}, which no note defines "
             f"— renumbering would point them somewhere else again")
+    # One note, one reference: a note referenced twice (both ends of a
+    # tracked move keep the reference) has no single place in the order,
+    # and counting it twice leaves a gap in the ids.
+    doubled = sorted({i for i in referenced if referenced.count(i) > 1})
+    if doubled:
+        raise AnchorError(
+            f"footnotes: note(s) {doubled} are referenced more than once, "
+            f"so they have no one place in the reference order — settle "
+            f"the tracked move, or remove the extra reference")
     # The first id the separators leave free: 1 when they are -1 and 0,
     # as Word usually numbers them, 2 behind a continuationNotice at 1.
     first = 1 + max([0] + [int(m.group(1)) for m in _FN_EL_RE.finditer(notes)
@@ -529,6 +655,21 @@ def footnotes(parts: Parts) -> dict[int, int]:
     moved = {old: new for old, new in mapping.items() if old != new}
     if not moved:
         return {}
+    # A note nobody references is the ordinary way this fails, and it is
+    # not a fault in the renumbering: the spare note keeps an id the
+    # pass may want, and two notes on one id is worse than a refusal.
+    # Asked BEFORE anything is rewritten, and of the ids as they stand:
+    # asked afterwards, a spare note whose id the pass had just handed
+    # to another was hidden by the collision, the refusal read "did not
+    # settle", and `parts` was left holding two notes on one id (review,
+    # 2026-12-20).
+    spare = sorted(set(stored) - set(referenced))
+    if spare:
+        raise AnchorError(
+            f"footnotes: note(s) {spare} have no reference in the body, "
+            f"so renumbering the rest would leave them holding ids it "
+            f"needs — delete them, or add the references. "
+            f"`footnote_audit` lists them.")
 
     def remap_ids(xml: str, pattern: re.Pattern[str]) -> str:
         xml = pattern.sub(
@@ -550,23 +691,13 @@ def footnotes(parts: Parts) -> dict[int, int]:
         notes = (head + "".join(reserved)
                  + "".join(m.group(0) for m in real) + tail)
 
-    parts[DOCUMENT] = doc.encode("utf-8")
-    parts[FOOTNOTES] = notes.encode("utf-8")
-    after, stored_after = footnote_order(parts)
-    # A note nobody references is the ordinary way this fails, and it is
-    # not a fault in the renumbering: the spare note keeps an id the
-    # pass may want, and two notes on one id is worse than a refusal.
-    # Saying "did not settle" for it sent the reader looking for a bug
-    # here while `footnote_audit`, one function away, names the note.
-    spare = sorted(set(stored_after) - set(after))
-    if spare:
-        raise AnchorError(
-            f"footnotes: note(s) {spare} have no reference in the body, "
-            f"so renumbering the rest would leave them holding ids it "
-            f"needs — delete them, or add the references. "
-            f"`footnote_audit` lists them.")
+    # The backstop reads the RESULT before `parts` holds it: a refusal
+    # leaves the package as it was handed in.
+    done = {DOCUMENT: doc.encode("utf-8"), FOOTNOTES: notes.encode("utf-8")}
+    after, stored_after = footnote_order(done)
     if after != sorted(after) or stored_after != after:
         raise AnchorError(
             f"footnotes: renumbering did not settle — references "
             f"{after}, notes {stored_after}")
+    parts.update(done)
     return moved

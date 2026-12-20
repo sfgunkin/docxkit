@@ -72,6 +72,7 @@ import sys
 import time
 import traceback
 import zipfile
+import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -93,7 +94,9 @@ from docxkit import (
     hygiene,
     lint,
     refstyle,
+    renumber,
     revisions,
+    sections,
     tables,
     tracked,
     wordcount,
@@ -104,6 +107,9 @@ from docxkit.testing import read_bytes
 
 SKIP = re.compile(r"~\$|backup|_old|_pre_|\.tmp|userbackup|bak_",
                   re.IGNORECASE)
+
+#: One maths run, whole.
+_MATH_RUN_RE = re.compile(r"<m:r\b[^>]*(?<!/)>.*?</m:r>", re.DOTALL)
 
 
 # --- the cache: a document nobody changed, under code nobody changed ----
@@ -289,6 +295,20 @@ def routines(blob: bytes) -> dict[str, Routine]:
         "figures.section_properties": lambda: _section_template(doc),
         "equations.all": lambda: len(equations.equations(doc)),
         "equations.display": lambda: len(equations.display_equations(doc)),
+        # The structure readers the winter review changed and no oracle
+        # ran (2026-12-20): the section and exhibit numbering audits,
+        # the displays Word will lay out inline, the maths vocabulary,
+        # and every equation as LaTeX and by the face of its runs.
+        "sections.audit": lambda: _section_audit(dict(raw)),
+        "renumber.audit": lambda: sum(
+            len(renumber.audit_parts(dict(raw), label))
+            for label in ("Table", "Figure")),
+        "equations.inline_display": lambda: len(
+            equations.inline_display(doc)),
+        "equations.symbols": lambda: "".join(
+            sorted(equations.document_symbols(doc))),
+        "equations.latex": lambda: _latex_size(doc),
+        "equations.faces": lambda: _faces(doc),
         "citations.find": lambda: sum(
             len(citations.find_citations(p))
             for p in revisions.text(doc, revisions.FINAL)),
@@ -356,6 +376,27 @@ def routines(blob: bytes) -> dict[str, Routine]:
         "wordcount.count": lambda: tuple(
             wordcount.count(dict(raw)).as_dict().values()),
     }
+
+
+def _section_audit(raw: dict[str, bytes]) -> tuple[int, int]:
+    """(mentions read, breaches) of the typed section numbering."""
+    report = sections.audit(raw)
+    return report.mentions, len(report.breaches)
+
+
+def _latex_size(doc: str) -> str:
+    """Every equation rendered: how many characters, and a hash of them,
+    so a change to one glyph of one equation moves the answer."""
+    latex = "|".join(equations.to_latex(e.xml)
+                     for e in equations.equations(doc))
+    return f"{len(latex)}:{zlib.crc32(latex.encode('utf-8')):08x}"
+
+
+def _faces(doc: str) -> str:
+    """How many maths runs are set in each face."""
+    faces = Counter(equations.face(r) for e in equations.equations(doc)
+                    for r in _MATH_RUN_RE.findall(e.xml))
+    return " ".join(f"{k}={faces[k]}" for k in sorted(faces))
 
 
 def _furniture_size(raw: dict[str, bytes]) -> str:

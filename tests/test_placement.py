@@ -324,21 +324,42 @@ def test_skip_leaves_a_table_alone_and_only_selects_one():
 def test_a_mention_in_the_paragraph_that_ENDS_a_section_is_inside_it():
     """`index <= end` — a paragraph's `pPr/sectPr` describes the section
     that ends AT it, so that paragraph is the last one INSIDE it, not
-    the first of the next. Read as `<`, the mention that closes a
-    section is read as belonging to the following one and the move is
-    refused as crossing a boundary — with a message naming a boundary
-    the table is on the same side of."""
+    the first of the next. A table moved to it lands AFTER it, which is
+    in the next section: so a table that stands in the next section
+    already crosses nothing, and moves. Read as `<`, the mention is put
+    one section on and the landing two, and the move is refused."""
     landscape = ('<w:pPr><w:sectPr><w:pgSz w:orient="landscape"/>'
                  "</w:sectPr></w:pPr>")
     out, rep = placement.place(parts(
-        P("Таблица 1. Заголовок") + TBL("шапка")
-        + P("Как показано в таблице 1, всё сходится.", landscape)
-        + P("Проза второй секции.")))
+        P("Как показано в таблице 1, всё сходится.", landscape)
+        + P("Проза второй секции.")
+        + P("Таблица 1. Заголовок") + TBL("шапка")))
 
     assert rep.problems == [], rep.problems
     assert rep.placements[0].moved
     assert order(out)[:2] == ["p:Как показано в таблице 1, вс",
                               "p:Таблица 1. Заголовок"]
+
+
+def test_a_table_is_not_moved_PAST_the_section_break_its_mention_carries():
+    """The section test compared where the block and the mention ARE,
+    and both are in the first section; the block lands after the
+    mention, and a paragraph that carries a `sectPr` is the last of its
+    section. The table went into the next one — a portrait table into
+    the landscape section — with `problems` empty (review, 2026-12-20)."""
+    landscape = ('<w:pPr><w:sectPr><w:pgSz w:orient="landscape"/>'
+                 "</w:sectPr></w:pPr>")
+    doc = parts(
+        P("Таблица 1. Заголовок") + TBL("шапка")
+        + P("Как показано в таблице 1, всё сходится.", landscape)
+        + P("Проза второй секции."))
+    out, rep = placement.place(doc, fit=False, space=False)
+
+    assert not rep.placements[0].moved
+    assert order(out) == order(doc)
+    (problem,) = rep.problems
+    assert "ends a section" in problem
+    assert "left where it is" in problem
 
 
 def test_the_last_row_is_looked_for_AFTER_the_caption_not_before():
@@ -791,17 +812,21 @@ def spacing_of(out: dict[str, bytes], starts: str) -> dict[str, str | None]:
 def test_a_hoisted_bookmark_at_the_TOP_of_the_body_stops_the_walk():
     """`head > 0`. The walk back over hoisted bookmarks has to stop at
     the start of the body; `>= 0` reads `kids[-1]` there, which is the
-    LAST child — and Word closes a bookmark at the end of a document
-    often enough that the walk then runs backwards from it."""
+    LAST child — and a marker stands at the end of a document often
+    enough that the walk then runs backwards from it.
+
+    The bookmark closes in its caption: one that closed beyond the
+    block would not be the block's (`_closes_beyond`), and it is the
+    walk this test is about."""
     out, rep = placement.place(parts(
         '<w:bookmarkStart w:id="7" w:name="Таблица1"/>'
-        + P("Таблица 1. Заголовок") + TBL("шапка")
+        + P('Таблица 1. Заголовок<w:bookmarkEnd w:id="7"/>') + TBL("шапка")
         + P("Как показано в таблице 1, всё сходится.")
-        + '<w:bookmarkEnd w:id="7"/>'))
+        + '<w:proofErr w:type="spellEnd"/>'))
 
     assert rep.placements[0].moved
     kinds = [el.tag.split("}")[-1] for el in body_of(out)]
-    assert kinds == ["p", "bookmarkStart", "p", "tbl", "bookmarkEnd"], kinds
+    assert kinds == ["p", "bookmarkStart", "p", "tbl", "proofErr"], kinds
 
 
 def test_a_star_note_travels_with_its_table():
@@ -1010,11 +1035,14 @@ def test_properties_are_inserted_FIRST_not_before_the_last_child():
     cell and whose paragraph has one run cannot see the difference:
     `insert(-1)` and `insert(0)` are the same position there.
 
-    Two cells and two runs are what a table out of a paper has."""
+    Two cells and two runs are what a table out of a paper has — and
+    two rows: the last row's paragraphs are not bound, so nothing is
+    written into them and no `w:pPr` is made for one that has none."""
     row = ("<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r>"
            "<w:r><w:t>b</w:t></w:r></w:p></w:tc>"
            "<w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr>")
-    body = body_of(parts(P("Таблица 1. Заголовок") + f"<w:tbl>{row}</w:tbl>"))
+    body = body_of(parts(P("Таблица 1. Заголовок")
+                         + f"<w:tbl>{row}{row}</w:tbl>"))
 
     placement.keep_together(list(body))
 
@@ -3417,3 +3445,299 @@ def test_a_caption_at_the_very_TOP_of_the_first_sheet_is_found():
 
     (straddle,) = rendered(placement.audit(doc, render=render))
     assert straddle.detail == "it starts on sheet 1 and ends on sheet 2"
+
+
+# ------------------------------------------- review of 2026-12-20 ---------
+
+TABBED = ("<w:p><w:r><w:t>Table 2.</w:t><w:tab/>"
+          "<w:t>Every group</w:t></w:r></w:p>")
+
+
+def test_exhibit_block_finds_a_caption_set_with_a_TAB():
+    """`_exhibit_at` read the caption through this module's `_text`,
+    where a tab is nothing: `Table 2.Every group` is no caption to
+    `caption_re`, so the block was refused — "no caption paragraph
+    containing 'Table 2.'" — for an exhibit `exhibits.exhibits`, the
+    engine it then asks, finds. One reading now: `exhibits.text_of`."""
+    doc = parts(P("Prose about Table 2.") + TABBED + TBL("a") + P("After."))
+
+    block = placement.exhibit_block(doc, "Table 2.")
+
+    assert [etree.QName(e).localname for e in block.elements] == ["p", "tbl"]
+    # and the caller may write the caption as the page shows it
+    assert placement.exhibit_block(doc, "Table 2. Every group").elements
+
+
+def test_landscape_turns_an_exhibit_whose_caption_holds_a_TAB():
+    sect = ('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>')
+    doc = parts(P("Prose about Table 2.") + TABBED + TBL("a")
+                + P("After.") + sect)
+
+    made = placement.landscape(doc, "Table 2.")
+
+    assert made.sections == 3
+
+
+TWO_AT_ONE = (P("Table 1 reports means, while Table 2 reports medians.")
+              + P("Other prose.")
+              + P("Table 1. Means") + TBL("a")
+              + P("Table 2. Medians") + TBL("b"))
+
+
+def test_two_tables_first_mentioned_in_ONE_paragraph_keep_their_order():
+    """Each block went in directly after the anchor, in number order, so
+    the second pushed the first down: anchor, Table 2, Table 1 — and no
+    problem reported. A block now lands after the blocks of the same
+    anchor that come before it."""
+    out, rep = placement.place(parts(TWO_AT_ONE))
+
+    assert rep.problems == [], rep.problems
+    assert order(out) == [
+        "p:Table 1 reports means, while",
+        "p:Table 1. Means", "tbl:a",
+        "p:Table 2. Medians", "tbl:b",
+        "p:Other prose."]
+
+
+def test_placing_two_tables_at_one_paragraph_TWICE_moves_nothing():
+    """The second run reported `moved` for both again — two moves that
+    cancelled, so the bytes agreed and the report did not."""
+    once, _ = placement.place(parts(TWO_AT_ONE))
+    twice, rep = placement.place(once)
+
+    assert [p.moved for p in rep.placements] == [False, False]
+    assert twice == once
+
+
+def test_a_table_placed_ALONE_lands_after_the_one_already_at_its_anchor():
+    """`only=[2]`: Table 1 already stands under the sentence that
+    introduces both, and Table 2 belongs after it, not between."""
+    out, rep = placement.place(parts(
+        P("Table 1 reports means, while Table 2 reports medians.")
+        + P("Table 1. Means") + TBL("a")
+        + P("Other prose.")
+        + P("Table 2. Medians") + TBL("b")), only=[2])
+
+    assert rep.problems == [], rep.problems
+    assert order(out)[:5] == [
+        "p:Table 1 reports means, while",
+        "p:Table 1. Means", "tbl:a",
+        "p:Table 2. Medians", "tbl:b"]
+
+
+def test_a_table_mentioned_FIRST_elsewhere_does_not_hold_the_place():
+    """Table 1 stands under the paragraph, and is introduced further up:
+    it is not one of this anchor's, so Table 2 goes straight after the
+    sentence that introduces it, as it always did."""
+    out, rep = placement.place(parts(
+        P("Table 1 comes first.")
+        + P("Table 2 reports medians.")
+        + P("Table 1. Means") + TBL("a")
+        + P("Table 2. Medians") + TBL("b")), only=[2])
+
+    assert order(out)[:4] == [
+        "p:Table 1 comes first.",
+        "p:Table 2 reports medians.",
+        "p:Table 2. Medians", "tbl:b"]
+    assert rep.placements[0].moved
+
+
+def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
+    """Spaced block by block, Table 1's gap went on "Other prose." — what
+    followed it before Table 2 landed between them — and nothing kept
+    Table 1 off Table 2's caption until a second run."""
+    out, _ = placement.place(parts(TWO_AT_ONE))
+    paras = body_of(out).findall(NS + "p")
+    second = next(p for p in paras
+                  if "Table 2. Medians" in placement.text_of(p))
+    spacing = second.find(f"{NS}pPr/{NS}spacing")
+
+    assert spacing is not None
+    assert spacing.get(NS + "before") == "160"
+
+
+PAGE_BREAKS = {
+    "a page break": '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    "a column break": '<w:p><w:r><w:br w:type="column"/></w:r></w:p>',
+    "pageBreakBefore": "<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>",
+}
+
+
+@pytest.mark.parametrize("breaker", PAGE_BREAKS.values(), ids=PAGE_BREAKS)
+def test_a_PAGE_BREAK_under_a_table_is_not_the_tables_to_take(breaker):
+    """A paragraph with no text under a table is a spacer, and travels.
+    One whose whole content is a page break is the author's, and says
+    where the next page starts: it went with the table to its mention,
+    and the page that followed the table's old place lost its break
+    (review, 2026-12-20)."""
+    out, rep = placement.place(parts(
+        P("Table 1 reports means.") + P("Other prose.")
+        + P("Table 1. Means") + TBL("a") + breaker + P("More prose.")),
+        fit=False, space=False)
+    xml = out["word/document.xml"].decode()
+
+    assert rep.placements[0].moved
+    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
+                          "tbl:a", "p:Other prose.", "p:", "p:More prose."]
+    mark = next(m for m in ('w:type="page"', 'w:type="column"',
+                            "pageBreakBefore") if m in breaker)
+    assert xml.index("Other prose.") < xml.index(mark) < xml.index("More")
+
+
+def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
+    """The spacer under a table is the block's, as it always was, and a
+    plain `w:br` is a line break: nothing about the page."""
+    out, _ = placement.place(parts(
+        P("Table 1 reports means.") + P("Other prose.")
+        + P("Table 1. Means") + TBL("a")
+        + "<w:p/>" + "<w:p><w:r><w:br/></w:r></w:p>"
+        + '<w:p><w:pPr><w:pageBreakBefore w:val="0"/></w:pPr></w:p>'
+        + P("More prose.")), fit=False, space=False)
+
+    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
+                          "tbl:a", "p:", "p:", "p:", "p:Other prose.",
+                          "p:More prose."]
+
+
+def test_a_bookmark_that_OPENS_above_a_table_and_closes_beyond_it_stays():
+    """The walk under a table takes an end marker only when what it
+    closes opened inside the block; the walk above took every start
+    marker without asking where it closes. A range opened just above
+    the caption and closed two paragraphs below the table travelled
+    with the table, past its own end: `bookmarkEnd … bookmarkStart`,
+    and nothing reported (review, 2026-12-20)."""
+    out, rep = placement.place(parts(
+        P("Intro.")
+        + '<w:bookmarkStart w:id="3" w:name="range"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P("Para under.") + P("Last of the range.")
+        + '<w:bookmarkEnd w:id="3"/>'
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    assert rep.placements[0].moved
+    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
+    assert kinds == ["p", "bookmarkStart", "p", "p", "bookmarkEnd",
+                     "p", "p", "tbl"], kinds
+
+
+def test_a_COMMENT_range_opened_above_a_table_stays_with_its_end_too():
+    out, _ = placement.place(parts(
+        P("Intro.")
+        + '<w:commentRangeStart w:id="5"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P('Para under.<w:commentRangeEnd w:id="5"/>')
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    xml = out["word/document.xml"].decode()
+    assert xml.index("commentRangeStart") < xml.index("commentRangeEnd")
+    assert xml.index("commentRangeEnd") < xml.index("Table 1. Means")
+
+
+def test_a_start_marker_with_NO_end_anywhere_travels_as_it_did():
+    """Nothing closes it, so nothing can be inverted, and what Word
+    hoisted in front of a caption is the caption's until shown not."""
+    out, _ = placement.place(parts(
+        P("Intro.")
+        + '<w:bookmarkStart w:id="3" w:name="open"/>'
+        + P("Table 1. Means") + TBL("a")
+        + P("Table 1 reports means.")), fit=False, space=False)
+
+    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
+    assert kinds == ["p", "p", "bookmarkStart", "p", "tbl"], kinds
+
+
+def test_clearing_keepNext_writes_NO_empty_pPr():
+    """The last row's paragraphs and the note under the table must not
+    keep with next, and the flag was cleared on `_ppr(el)` — which makes
+    the `w:pPr` it is asked for. Every such paragraph that had none came
+    out with an empty `<w:pPr/>`: bytes changed to say nothing (review,
+    2026-12-20)."""
+    out, _ = placement.place(parts(
+        P("Table 1 reports means.") + P("Table 1. Means")
+        + TBL("head", "last") + P("Note: none.")), space=False)
+    xml = out["word/document.xml"].decode()
+
+    assert "<w:pPr/>" not in xml, xml
+    assert xml.count("<w:keepNext/>") == 2          # the caption, the row
+    assert "<w:p><w:r><w:t>last</w:t>" in xml
+    assert "<w:p><w:r><w:t>Note: none.</w:t>" in xml
+
+
+def test_switching_the_binding_OFF_writes_no_empty_pPr_either():
+    doc = parts(P("Table 1. Means") + TBL("head", "last") + P("Note: x."))
+    body = body_of(doc)
+
+    placement.keep_together(list(body), on=False)
+
+    assert body.find(f".//{NS}pPr") is None
+    assert body.find(f".//{NS}trPr") is None
+
+
+def test_a_keepNext_that_is_THERE_is_still_cleared_from_the_last_row():
+    keep = '<w:pPr><w:keepNext/><w:jc w:val="center"/></w:pPr>'
+    doc = parts(P("Table 1. Means")
+                + "<w:tbl><w:tr><w:tc>" + P("only", keep)
+                + "</w:tc></w:tr></w:tbl>" + P("Note: x.", keep))
+    body = body_of(doc)
+
+    placement.keep_together(list(body))
+
+    cell, note = body.findall(f".//{NS}p")[1:]
+    for para in (cell, note):
+        assert para.find(f"{NS}pPr/{NS}keepNext") is None
+        assert para.find(f"{NS}pPr/{NS}jc") is not None
+
+
+# ------------------- a table first mentioned in a LIST (review, 12-20) ---
+
+THREE = (P("Table 1. A") + TBL("a") + P("Table 2. B") + TBL("b")
+         + P("Table 3. C") + TBL("c") + P("Table 4. D") + TBL("d"))
+
+
+def _anchors(prose: str) -> dict[placement.Label, str]:
+    _, rep = placement.place(parts(prose + THREE), fit=False, space=False)
+    return {pl.number: pl.anchor_text for pl in rep.placements}
+
+
+@pytest.mark.parametrize(("sentence", "members"), [
+    ("Tables 2 and 3 report the main results.", {2, 3}),
+    ("Tables 2, 3 and 4 report the main results.", {2, 3, 4}),
+    ("Tables 2, 3, and 4 report the main results.", {2, 3, 4}),
+    ("Tables 2–4 report the main results.", {2, 3, 4}),
+    ("Tables 2-4 report the main results.", {2, 3, 4}),
+    ("Tables 1, 3–4 report the main results.", {1, 3, 4}),
+])
+def test_every_member_of_a_LIST_is_mentioned_where_the_list_is(
+        sentence, members):
+    """The pattern captures the number after the label and nothing more,
+    so "Tables 2 and 3" was a mention of no table at all — the plural
+    was not the label — and Table 3 went to "Finally, Table 3 again",
+    pages after the sentence that introduces it."""
+    last = "Finally, Tables 1, 2, 3 and 4 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P("Robustness.") + P(last))
+
+    assert {n for n, text in anchors.items() if text == sentence} == members
+    assert {n for n, text in anchors.items() if text == last} == (
+        {1, 2, 3, 4} - members)
+
+
+def test_a_russian_list_is_read_the_same_way():
+    anchors = _anchors(P("В таблицах 2 и 3 приведены результаты.")
+                       + P("Наконец, таблица 3 ещё раз."))
+
+    assert anchors[3] == "В таблицах 2 и 3 приведены результаты."
+
+
+@pytest.mark.parametrize("sentence", [
+    "In Table 2, 3 percent of households are poor.",   # a count
+    "Table 2 has 3 columns.",
+    "Table 2 and 3.5 percent of the sample.",          # a decimal
+    "Tables 2, 3.",                                    # nothing joins on
+    "Table 2 – 3 percent in all.",                     # a clause's dash
+    "Tables 4–3 are reversed.",
+])
+def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
+    later = "Finally, Table 3 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[3] == later

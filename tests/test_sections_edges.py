@@ -790,3 +790,150 @@ def test_renumber_REFUSES_a_run_that_is_not_ONE_plain_w_t(mention):
     with pytest.raises(sections.AnchorError, match="inside one plain run"):
         sections.renumber(make_parts(
             H("1. One") + H("2. Two") + H("4. Four") + para(mention)))
+
+
+# --- a mention as deep as a heading (review, 2026-12-20) -------------------
+#
+# A heading's number is read to any depth and a mention's was read to two
+# levels, so `Section 2.1.3` was a mention of 2.1 with a stray ".3" after
+# it: resolved against the wrong heading by the audit, and left behind by
+# `renumber` while the heading it names moved.
+
+DEEP = (H("1 Intro") + H("2 Model") + H("2.1 Setup", 2)
+        + H("2.1.1 Agents", 3))
+
+
+def test_the_audit_resolves_a_THREE_level_mention_against_its_own_heading():
+    report = sections.audit(make_parts(
+        DEEP + H("2.1.2 Firms", 3)
+        + P("Section 2.1.9 does not exist, but Section 2.1.2 does.")))
+
+    assert report.mentions == 2
+    assert [b.split(":")[0] for b in report.breaches] == ["Section 2.1.9"]
+
+
+def test_renumber_moves_a_three_level_mention_WITH_its_heading():
+    """2.1.2 was deleted by hand. The headings closed up to 2.1.2 and
+    2.1.3 and the sentence went on naming 2.1.3 and 2.1.4 — the first
+    now another section, the second none — under an audit that said ok."""
+    done = sections.renumber(make_parts(
+        DEEP + H("2.1.3 Firms", 3) + H("2.1.4 Banks", 3)
+        + P("Firms are in Section 2.1.3 and banks in Section 2.1.4.")
+        + P("Sections 2.1.3 and 2.1.4 close Section 2.1.")))
+    body = done.parts["word/document.xml"].decode()
+
+    assert done.numbers == {"2.1.3": "2.1.2", "2.1.4": "2.1.3"}
+    assert "Firms are in Section 2.1.2 and banks in Section 2.1.3." in body
+    assert "Sections 2.1.2 and 2.1.3 close Section 2.1." in body
+    assert sections.audit(done.parts).ok
+
+
+def test_a_sentence_ending_on_a_section_number_keeps_its_full_stop():
+    """The number ends at its last digit: "Section 2.1." is 2.1 and a
+    full stop, at any depth."""
+    report = sections.audit(make_parts(
+        DEEP + P("This is shown in Section 2.1.1. Then see Section 2.1.")))
+
+    assert report.ok, report.breaches
+    assert report.mentions == 2
+
+
+def test_a_three_level_RANGE_is_rewritten_like_any_other():
+    done = sections.renumber(make_parts(
+        DEEP + H("2.1.3 Firms", 3) + H("2.1.4 Banks", 3)
+        + P("See Sections 2.1.1 to 2.1.4 for the agents.")),
+        merged_into={"2.1.2": "2.1.1"})
+
+    assert ("See Sections 2.1.1 to 2.1.3 for the agents."
+            in done.parts["word/document.xml"].decode())
+
+
+# --- "section 3", as most prose writes it (review, 2026-12-20) -------------
+#
+# Only the capitalised word was a mention. A paper that writes "see
+# section 4" had no mention at all: the audit counted none and passed a
+# dangling one, and `renumber` moved the heading and left the sentence.
+
+ONE_TWO_FOUR = H("1. One") + H("2. Two") + H("4. Four")
+
+
+def test_the_audit_reads_a_LOWER_CASE_mention():
+    report = sections.audit(make_parts(
+        H("1. One") + H("2. Two")
+        + P("As section 2 shows, and sections 1 and 2 agree; "
+            "section 5 is missing.")))
+
+    assert report.mentions == 3
+    assert [b.split(":")[0] for b in report.breaches] == ["Section 5"]
+
+
+def test_renumber_moves_a_lower_case_mention_and_keeps_its_CASE():
+    done = sections.renumber(make_parts(
+        ONE_TWO_FOUR + P("See section 4, and sections 2 and 4 together.")))
+
+    assert ("See section 3, and sections 2 and 3 together."
+            in done.parts["word/document.xml"].decode())
+
+
+def test_a_lower_case_list_that_collapses_stays_lower_case():
+    done = sections.renumber(make_parts(
+        ONE_TWO_FOUR + P("This follows sections 3 and 4.")),
+        merged_into={"3": "4"})
+
+    assert ("This follows section 3."
+            in done.parts["word/document.xml"].decode())
+
+
+@pytest.mark.parametrize("prose", [
+    "The cross-section 9 estimates differ.",
+    "See subsection 9 of the survey manual.",
+    "The intersection 9 is closed.",
+])
+def test_a_word_that_only_ENDS_in_section_is_not_a_mention(prose):
+    report = sections.audit(make_parts(H("1. One") + H("2. Two") + P(prose)))
+
+    assert report.mentions == 0
+    assert report.ok, report.breaches
+
+
+# --- a count after a finished list (review, 2026-12-20) --------------------
+#
+# "Sections 2 and 3, 15 percent of firms exit" read as the list 2, 3, 15:
+# a breach for a Section 15 nobody mentioned, and a refusal from
+# `renumber`. A list that has said "and" is finished, so a comma and an
+# integer followed by a word are a count.
+
+@pytest.mark.parametrize("prose", [
+    "In Sections 2 and 3, 15 percent of firms exit.",
+    "In Sections 1, 2 and 3, 40 firms exit each year.",
+    "In Sections 1 to 2 and 3, 15 percent of firms exit.",
+])
+def test_a_COUNT_after_a_list_that_said_and_is_not_a_member(prose):
+    report = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + P(prose)))
+
+    assert report.ok, report.breaches
+    assert report.mentions == 1
+
+
+def test_renumber_rewrites_the_list_and_leaves_the_count():
+    done = sections.renumber(make_parts(
+        H("1. One") + H("2. Two") + H("4. Four")
+        + P("In Sections 2 and 4, 15 percent of firms exit.")))
+
+    assert ("In Sections 2 and 3, 15 percent of firms exit."
+            in done.parts["word/document.xml"].decode())
+
+
+@pytest.mark.parametrize(("prose", "missing"), [
+    ("Sections 1 and 2, 9 and 3 agree.", "9"),     # the list goes on
+    ("Sections 1, 9 percent of which.", "9"),      # no "and" came before
+    ("Sections 1 and 2, 9.", "9"),                 # nothing is counted
+    ("Sections 1 and 2, 9.1 percent.", "9.1"),     # a subsection's number
+])
+def test_what_is_still_a_member_is_still_checked(prose, missing):
+    report = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + P(prose)))
+
+    assert [b.split("  ")[0].split(": ")[1] for b in report.breaches] == [
+        f"no Section {missing}"]

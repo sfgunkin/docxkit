@@ -578,7 +578,7 @@ def test_MORE_notes_than_the_int_cache_in_order_move_nothing():
 #   comparisons agree on every list there is.
 # * `len(set(mapping.values())) != len(mapping)` written `<`: a set of a
 #   dict's values cannot be bigger than the dict.
-# * `set(stored_after) - set(after)` written `^`. A reference with no
+# * `set(stored) - set(referenced)` written `^`. A reference with no
 #   note has already raised above, so the references are a subset of the
 #   notes and the two operations agree.
 # * the five mutants on `if after != sorted(after) or stored_after !=

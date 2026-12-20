@@ -97,11 +97,36 @@ _APPENDIX_RE = re.compile(r"^\s*Appendix(?:\s+([A-Z]))?\b", re.IGNORECASE)
 #: What joins the members of a list or range of sections. The range
 #: words (and the dashes) are the ones that must run upward.
 _JOIN = r"(?:,\s*|\s+and\s+|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
-_NUM = r"\d+(?:\.\d+)?"
-_LIST_RE = re.compile(rf"\bSections\s+({_NUM}(?:{_JOIN}{_NUM})+)")
+#: A mention's number, as deep as a heading's (`_NUMBER_RE`). Read to two
+#: levels, `Section 2.1.3` was a mention of 2.1 with ".3" after it: the
+#: audit resolved it against the wrong heading, and `renumber` left it
+#: naming the old number while the heading moved (review, 2026-12-20).
+#: A dot counts only before a digit, so a sentence's full stop stays out.
+_NUM = r"\d+(?:\.\d+)*"
+#: The word, as prose writes it. Capitalised it is taken after any word
+#: boundary, as it always was; lower-case — "see section 4", which is how
+#: most sentences say it and which was no mention at all, so the audit
+#: passed a dangling one and `renumber` left it behind (review,
+#: 2026-12-20) — only as a word of its own: not the tail of
+#: "cross-section 3" or "subsection 3".
+_WORD = r"(?:\bSection|(?<![\w-])section)"
+#: A list's members: a number and at least one more, joined by `_JOIN` —
+#: except that a list which has said "and" is finished, so a comma and an
+#: integer followed by a word are a COUNT and not a member. "Sections 2
+#: and 3, 15 percent of firms" read as the list 2, 3, 15: a breach for a
+#: Section 15 nobody mentioned, and a refusal from `renumber` (review,
+#: 2026-12-20). Narrow on purpose — before the "and", and when the list
+#: goes on ("…, 5 and 6"), a comma joins as it always did.
+_AND = r"\s+and\s+"
+_NOT_AND = r"(?:,\s*|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
+_COUNT = r",\s*\d+\s+(?!(?:and|through|to)\b)[^\W\d_]"
+_SAID_AND = rf"{_AND}{_NUM}(?:(?!{_COUNT}){_JOIN}{_NUM})*"
+_MEMBERS = (rf"{_NUM}(?:(?:{_NOT_AND}{_NUM})+(?:{_SAID_AND})?"
+            rf"|{_SAID_AND})")
+_LIST_RE = re.compile(rf"{_WORD}s\s+({_MEMBERS})")
 _JOIN_RE = re.compile(_JOIN)
 _RANGE_JOIN_RE = re.compile(r"^(?:\s*[–—-]\s*|\s+through\s+|\s+to\s+)$")
-_ONE_RE = re.compile(rf"(?:\bSection\s+|§\s*)({_NUM})")
+_ONE_RE = re.compile(rf"(?:{_WORD}\s+|§\s*)({_NUM})")
 _APX_RE = re.compile(r"\bAppendix\s+([A-Z])\.(\d+)")
 #: a bare "A.3": not after a word character or a dot (an initial, a
 #: decimal), not an exhibit's number ("Table A.3"), and not the "A.3" of
@@ -737,7 +762,7 @@ def _list_phrase(m: re.Match[str], full: Mapping[str, str],
     body = m.group(1)
     members, joins = _JOIN_RE.split(body), _JOIN_RE.findall(body)
     word = m.group(0)[:m.start(1) - m.start(0)]
-    single = word.replace("Sections", "Section")
+    single = re.sub(r"(ection)s", r"\1", word)      # in the author's case
     if any(_RANGE_JOIN_RE.match(j) for j in joins):
         if len(members) != 2:
             raise AnchorError(f"renumber: {where}: {m.group(0)!r} mixes a "

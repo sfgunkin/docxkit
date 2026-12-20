@@ -38,7 +38,7 @@ from __future__ import annotations
 import copy
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -58,6 +58,7 @@ from .exhibits import (
     is_body,
     is_end_marker,
     is_marker,
+    text_of,
 )
 
 # THE caption definition, from one layer down: `crossrefs` classifies by
@@ -97,7 +98,17 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 CAPTION = re.compile(
     r"^\s*(?:Таблица|Табл\.|Table|Tab\.)\s*(\d+)\s*\.", re.IGNORECASE)
 #: a mention appears anywhere in prose, in any case — «в таблице 5», "Table 5"
-MENTION = re.compile(r"(?:таблиц\w*|table)\s*(\d+)", re.IGNORECASE)
+MENTION = re.compile(r"(?:таблиц\w*|tables?)\s*(\d+)", re.IGNORECASE)
+
+#: What carries a mention on to another number: "Tables 2 and 3",
+#: "2, 3 and 4", "2-4" (the dash an en or an em dash too). See
+#: :func:`_mentioned`.
+_DASHES = ("\u2013", "\u2014", "-")
+_MORE_RE = re.compile(
+    r"(?P<join>\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и)\s+|[\u2013\u2014-])"
+    r"(?P<n>[A-Za-z]?\d+)(?!\w|[.,]\d)", re.IGNORECASE)
+#: a range longer than this is a typing slip or a pair of page numbers
+_RANGE_MAX = 30
 #: the gap below a table block, in points — after the last note, or before the
 #: paragraph that resumes when the table has no note
 GAP_PT = 8.0
@@ -324,6 +335,40 @@ def _closes_inside(kids: list[etree._Element], start: int, at: int) -> bool:
                for e in kids[start:at] for node in e.iter(opener))
 
 
+def _closes_beyond(el: etree._Element, span: list[etree._Element],
+                   body: etree._Element) -> bool:
+    """Is `el` a start marker whose end lies OUTSIDE `span`?
+
+    `_closes_inside`, read from the other end. The walk in front of a
+    caption took every start marker without asking where it closes, so
+    a range opened just above a table and closed two paragraphs below
+    it travelled with the table past its own end — `bookmarkEnd …
+    bookmarkStart`, and nothing reported (review, 2026-12-20). Such a
+    marker stays where it is, as the end of an outside range does.
+
+    One that nothing closes anywhere cannot be inverted, and travels as
+    it did: what Word hoists in front of a caption is the caption's
+    until its end is found somewhere else.
+    """
+    ident = el.get(W + "id") if is_marker(el) else None
+    if ident is None or not str(el.tag).endswith("Start"):
+        return False
+    closer = str(el.tag)[:-len("Start")] + "End"
+    if any(node.get(W + "id") == ident
+           for e in span for node in e.iter(closer)):
+        return False
+    return any(node.get(W + "id") == ident for node in body.iter(closer))
+
+
+def _breaks_the_page(el: etree._Element) -> bool:
+    """Does this paragraph start a new page or column — a `w:br` of that
+    type in it, or `w:pageBreakBefore` switched on? A plain `w:br` is a
+    line break and says nothing about the page."""
+    return (_has(el.find(W + "pPr"), "pageBreakBefore")
+            or any(br.get(W + "type") in ("page", "column")
+                   for br in el.iter(W + "br")))
+
+
 def _blocks(body: etree._Element, caption: re.Pattern[str],
             note: re.Pattern[str] = NOTE
             ) -> dict[Label, list[etree._Element]]:
@@ -409,8 +454,22 @@ def _blocks(body: etree._Element, caption: re.Pattern[str],
                 # first, and a note only after)
                 if txt and (caption.match(txt) or not note.match(txt)):
                     break
+                # a spacer travels; the author's PAGE BREAK does not — it
+                # says where the next page starts, and taken along it left
+                # that page without one and put one under the table's
+                # new place (review, 2026-12-20)
+                if not txt and _breaks_the_page(under):
+                    break
             block.append(under)
             k += 1
+        # ...and a START marker in front of the caption is the block's on
+        # the same terms as an end marker under it: when its other half
+        # is inside. Decided here, once the walk under the table has said
+        # how far "inside" reaches.
+        beyond = [e for e in kids[head:i]
+                  if _closes_beyond(e, kids[head:k], body)]
+        if beyond:
+            block = [e for e in block if not any(e is b for b in beyond)]
         out[_label(m.group(1))] = block
     return out
 
@@ -465,10 +524,20 @@ def _ends_section(el: etree._Element) -> bool:
 
 def _exhibit_at(body: etree._Element, kids: list[etree._Element],
                 caption: str, note: re.Pattern[str]) -> Exhibit:
-    """The ONE exhibit whose caption paragraph contains `caption`."""
+    """The ONE exhibit whose caption paragraph contains `caption`.
+
+    Read through `exhibits.text_of`, the reading the engine below
+    classifies by: a caption set `Table 2.<tab>Every group` is
+    `Table 2.Every group` to this module's `_text`, which `caption_re`
+    refuses, so the block was refused for an exhibit `exhibits` finds
+    (review, 2026-12-20). Whitespace is compared collapsed, so the
+    caller may write the tab as the space the page shows.
+    """
+    want = " ".join(caption.split())
     heads = [i for i, el in enumerate(kids)
-             if el.tag == W + "p" and caption in _text(el)
-             and _caption_re().match(_text(el).strip())]
+             if el.tag == W + "p"
+             and want in " ".join(text_of(el).split())
+             and _caption_re().match(text_of(el).strip())]
     if not heads:
         raise PackageError(
             f"no caption paragraph containing {caption!r} — a caption "
@@ -559,12 +628,82 @@ def _anchor(body: etree._Element, number: Label, owned: set[int],
     for el in body:
         if el.tag != W + "p" or id(el) in owned:
             continue
-        for m in mention.finditer(_text(el)):
-            # the caption's reading of the number, or "A1" never meets
-            # the sentence that introduces it
-            if _label(m.group(1)) == number:
+        text = _text(el)
+        for m in mention.finditer(text):
+            if number in _mentioned(text, m):
                 return el
     return None
+
+
+def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
+    """Every table the mention `m` names: its own number, and the rest
+    of a list or range that number opens.
+
+    A pattern captures the number after the label and nothing more, so
+    in "Tables 2 and 3 report the main results" Table 3 was not
+    mentioned, and it went to stand under whichever later paragraph
+    said "Table 3" on its own (review, 2026-12-20).
+
+    Read narrowly, because a number that is NOT a member puts a table
+    under the wrong paragraph and nothing reports it:
+
+    * `and` / `и` joins: "2 and 3", "2, 3, and 4";
+    * a TIGHT dash is a range, upward and short — "2-4" is 2, 3 and 4,
+      while "Table 2 - 3 percent" is a clause;
+    * a bare comma joins only when the list goes on to one of those.
+      "In Table 2, 3 percent of households" is a count, and so, to this
+      reading, is the last number of "Tables 2, 3."
+
+    Numbers are read as the caption reads them (:func:`_label`), or
+    "A1" never meets the sentence that introduces it.
+    """
+    out = [_label(m.group(1))]
+    waiting: list[Label] = []       # after a bare comma: members if it goes on
+    pos = m.end(1)
+    while (more := _MORE_RE.match(text, pos)) is not None:
+        join, n = more.group("join").strip(), _label(more.group("n"))
+        if join == ",":
+            waiting.append(n)
+        else:
+            if join in _DASHES:
+                lo = (waiting or out)[-1]
+                if not (isinstance(lo, int) and isinstance(n, int)
+                        and lo < n <= lo + _RANGE_MAX):
+                    break
+                waiting.extend(range(lo + 1, n))
+            out += [*waiting, n]
+            waiting = []
+        pos = more.end()
+    return out
+
+
+def _landing(anchor: etree._Element, number: Label,
+             blocks: Mapping[Label, list[etree._Element]],
+             anchor_of: Callable[[Label], etree._Element | None],
+             ) -> etree._Element:
+    """The element this block goes AFTER: its anchor, or the last element
+    of the blocks standing there that the same paragraph introduces.
+
+    Two tables first mentioned in one paragraph were each inserted
+    directly after it, in number order, so the second pushed the first
+    down: anchor, Table 2, Table 1, with no problem reported — and a
+    second run moved both again, two moves that cancelled (review,
+    2026-12-20). A block standing straight after the landing point is
+    stepped over when it is one of THIS anchor's and comes before this
+    one in the numbering, whether this call put it there or an earlier
+    one did. A table that only happens to stand there, introduced
+    somewhere else, holds no place.
+    """
+    at = anchor
+    mine = _label_order(number)
+    while True:
+        nxt = at.getnext()
+        ahead = next((b for n, b in blocks.items()
+                      if b[0] is nxt and _label_order(n) < mine
+                      and anchor_of(n) is anchor), None)
+        if ahead is None:
+            return at
+        at = ahead[-1]
 
 
 def _ppr(el: etree._Element) -> etree._Element:
@@ -673,6 +812,16 @@ def _flag(parent: etree._Element, tag: str, on: bool = True) -> None:
         parent.remove(node)
 
 
+def _keep_next(para: etree._Element, on: bool) -> None:
+    """`keepNext` on one paragraph. Switching it OFF never makes the
+    `w:pPr` it would be cleared from: `_ppr` creates what it is asked
+    for, so every last-row paragraph and every note that had no
+    properties came out with an empty `<w:pPr/>` (review, 2026-12-20)."""
+    ppr = _ppr(para) if on else para.find(W + "pPr")
+    if ppr is not None:
+        _flag(ppr, "keepNext", on)
+
+
 def keep_together(block: list[etree._Element], *, on: bool = True) -> None:
     """Make Word carry the whole block to the next sheet rather than break it.
 
@@ -682,28 +831,32 @@ def keep_together(block: list[etree._Element], *, on: bool = True) -> None:
     table breaks between rows. The LAST row must not keep with next, or
     Word drags whatever follows the table onto the table's page.
     """
-    for el in block:
-        if el.tag == W + "p":
-            _flag(_ppr(el), "keepNext", on)
-    for tbl in (e for e in block if e.tag == W + "tbl"):  # bind every row
-        rows = tbl.findall(W + "tr")
-        for n, row in enumerate(rows):
-            _flag(_trpr(row), "cantSplit", on)
-            last = n == len(rows) - 1
-            for para in row.iter(W + "p"):
-                _flag(_ppr(para), "keepNext", on and not last)
     # The note after the table must not keep with what follows it — but
     # ONLY a paragraph that comes AFTER the table. Walking back from the end
-    # and clearing the first paragraph found unbinds the CAPTION from its own
+    # and freeing the first paragraph found unbinds the CAPTION from its own
     # table whenever the table has no note, because then the caption is the
     # last paragraph in the block. Stopping at the table is what tells the
-    # two cases apart.
+    # two cases apart. Found before anything is written, so that it is
+    # never bound and then freed, which left an empty `w:pPr` behind.
+    free = None
     for el in reversed(block):
         if el.tag == W + "tbl":
             break
         if el.tag == W + "p":
-            _flag(_ppr(el), "keepNext", False)
+            free = el
             break
+    for el in block:
+        if el.tag == W + "p":
+            _keep_next(el, on and el is not free)
+    for tbl in (e for e in block if e.tag == W + "tbl"):  # bind every row
+        rows = tbl.findall(W + "tr")
+        for n, row in enumerate(rows):
+            trpr = _trpr(row) if on else row.find(W + "trPr")
+            if trpr is not None:
+                _flag(trpr, "cantSplit", on)
+            last = n == len(rows) - 1
+            for para in row.iter(W + "p"):
+                _keep_next(para, on and not last)
 
 
 def cant_split(tbl: etree._Element, *, on: bool = True) -> int:
@@ -1316,11 +1469,20 @@ def place(parts: Parts, *,
     # — a block this call is not placing is still an exhibit, and its
     # caption is still not a sentence.
     owned = {id(e) for b in blocks.values() for e in b}
+    # A move takes a block from one place between paragraphs of prose to
+    # another and reorders no prose, so a block's anchor is the same
+    # paragraph before and after any of them: found once.
+    found: dict[Label, etree._Element | None] = {}
+
+    def anchor_of(n: Label) -> etree._Element | None:
+        if n not in found:
+            found[n] = _anchor(body, n, owned, mention)
+        return found[n]
 
     for number in sorted(wanted, key=_label_order):
         block = blocks[number]
         pl = Placement(number=number, caption=_caption_of(block))
-        anchor = _anchor(body, number, owned, mention)
+        anchor = anchor_of(number)
         if anchor is None:
             report.problems.append(
                 f"table {number}: nothing in the prose mentions it"
@@ -1340,22 +1502,35 @@ def place(parts: Parts, *,
             # that stopped containing anything.
             ends = _section_ends(body)
             kids = list(body)
+            at = _landing(anchor, number, blocks, anchor_of)
             here = _section_of(ends, kids.index(block[0]))
-            there = _section_of(ends, kids.index(anchor))
+            there = _section_of(ends, kids.index(at))
+            # The block lands AFTER `at`, and a paragraph that carries a
+            # `sectPr` is the last of its section: what is put after it
+            # is in the next one. Comparing where the two ARE let a
+            # portrait table through into the landscape section its
+            # mention closes, with nothing reported (review, 2026-12-20).
+            lands = there + 1 if _ends_section(at) else there
             owns = any(list(e.iter(W + "sectPr")) for e in block)
             if owns:
                 report.problems.append(
                     f"table {number}: its block carries a section break "
                     f"— left where it is, because moving it would strand "
                     f"the section")
-            elif here != there:
+            elif here == there != lands:
+                report.problems.append(
+                    f"table {number}: the paragraph that mentions it ends "
+                    f"a section, so the table would land in the next one "
+                    f"— left where it is, because the move would cross a "
+                    f"section boundary")
+            elif here != lands:
                 report.problems.append(
                     f"table {number}: its mention is in another section "
                     f"— left where it is, because the move would cross a "
                     f"section boundary")
             else:
-                already = anchor.getnext() is block[0]
-                joins = None if already else _would_join_tables(block, anchor)
+                already = at.getnext() is block[0]
+                joins = None if already else _would_join_tables(block, at)
                 if joins is not None:
                     report.problems.append(
                         f"table {number}: {joins} — left where it is, "
@@ -1363,12 +1538,21 @@ def place(parts: Parts, *,
                         f"between them as ONE table")
                 else:
                     if not already:
-                        at = anchor
                         for el in block:
                             at.addnext(el)
                             at = el
                         pl.moved = True
                     pl.anchor_text = _text(anchor).strip()[:70]
+        report.placements.append(pl)
+
+    # EVERY MOVE FIRST, THEN THE SPACING. The gap under a block is written
+    # on whatever follows it, and done block by block that was whatever
+    # followed it before the later blocks moved: a second table landing
+    # under the first left no gap between them, and one moved away left
+    # its gap on a paragraph no table stands above any more. A second run
+    # then wrote what the first should have.
+    for pl in report.placements:
+        block = blocks[pl.number]
         if fit:
             keep_together(block)
             pl.kept_together = True
@@ -1376,7 +1560,6 @@ def place(parts: Parts, *,
             space_block(block, _next_content(block[-1]),
                         gap_pt=gap_pt, caption_after_pt=caption_after_pt)
             pl.spaced = True
-        report.placements.append(pl)
 
     def freeze() -> None:
         parts[DOCUMENT] = etree.tostring(

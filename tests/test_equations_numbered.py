@@ -144,3 +144,180 @@ def test_the_result_LINTS_clean():
     parts[DOCUMENT] = xml.encode()
 
     assert lint_parts(parts) == []
+
+
+# ------------ what stands beside the maths and is not text (review 12-20) --
+#
+# `display` cuts every run outside the equation and `number_displays` cuts
+# them and writes one back: a run holding a footnote reference went with
+# them and left the note an orphan, a bookmark round the number came to
+# enclose nothing while a REF field still pointed at it, and a tracked
+# deletion was left an empty `w:del` that Reject cannot restore.
+
+FOOTNOTE = '<w:r><w:footnoteReference w:id="4"/></w:r>'
+DELETED = ('<w:del w:id="5" w:author="A" w:date="2026-01-01T00:00:00Z">'
+           "<w:r><w:delText>(2)</w:delText></w:r></w:del>")
+INSERTED = ('<w:ins w:id="6" w:author="A" w:date="2026-01-01T00:00:00Z">'
+            + run(" (3)", preserve=True) + "</w:ins>")
+MARKED = ('<w:bookmarkStart w:id="11" w:name="eq_demand"/>'
+          + run("(3)") + '<w:bookmarkEnd w:id="11"/>')
+LINKED = '<w:hyperlink w:anchor="top">' + run("(3)") + "</w:hyperlink>"
+FIELD = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+         "<w:r><w:instrText> SEQ Equation </w:instrText></w:r>"
+         '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+         + run("(3)") + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+CARRIED = {
+    "a footnote reference": para(M, FOOTNOTE, run(", (3)", preserve=True)),
+    "a tracked deletion": para(M, run(" (3)", preserve=True), DELETED),
+    "a tracked insertion": para(M, INSERTED),
+    "the bookmark 'eq_demand'": para(M, run(", ", preserve=True), MARKED),
+    "a hyperlink": para(M, run(" ", preserve=True), LINKED),
+    "a field": para(M, run(" ", preserve=True), FIELD),
+    "a comment reference": para(
+        M, run(" (3)", preserve=True),
+        '<w:r><w:commentReference w:id="2"/></w:r>'),
+}
+
+
+@pytest.mark.parametrize(("what", "paragraph"), CARRIED.items(),
+                         ids=list(CARRIED))
+def test_number_displays_REFUSES_a_paragraph_that_carries_more_than_text(
+        what, paragraph):
+    xml = make_parts(para(run("Prose.")) + paragraph + PORTRAIT)[
+        DOCUMENT].decode()
+
+    with pytest.raises(equations.AnchorError) as refused:
+        equations.number_displays(xml)
+
+    assert what in str(refused.value)
+    assert "(3)" in str(refused.value), "the equation is named by its number"
+
+
+@pytest.mark.parametrize(("what", "paragraph"), CARRIED.items(),
+                         ids=list(CARRIED))
+def test_display_REFUSES_it_too_absorbing_or_not(what, paragraph):
+    for absorb in (False, True):
+        with pytest.raises(equations.AnchorError, match=re.escape(what)):
+            equations.display(paragraph, absorb=absorb)
+
+
+def test_an_UNNUMBERED_display_that_carries_something_is_not_this_passes():
+    """Nothing is cut from a paragraph the pass does not rewrite."""
+    xml = make_parts(para(M, FOOTNOTE) + PORTRAIT)[DOCUMENT].decode()
+
+    assert equations.number_displays(xml) == (xml, 0)
+
+
+def test_a_bookmark_that_encloses_NO_run_beside_the_maths_is_carried():
+    """An anchor bookmark in front of the equation, or one round the
+    maths alone, loses nothing when the runs beside the maths go."""
+    anchor = ('<w:bookmarkStart w:id="7" w:name="here"/>'
+              '<w:bookmarkEnd w:id="7"/>')
+    round_maths = ('<w:bookmarkStart w:id="8" w:name="eq"/>' + M
+                   + '<w:bookmarkEnd w:id="8"/>')
+    xml = make_parts(para(anchor, round_maths, run(", (3)", preserve=True))
+                     + PORTRAIT)[DOCUMENT].decode()
+
+    out, n = equations.number_displays(xml)
+
+    assert n == 1
+    assert 'w:name="here"' in out
+    assert re.search(r'w:name="eq"/><m:oMathPara>.*</m:oMathPara>'
+                     r'<w:bookmarkEnd w:id="8"/>', out)
+
+
+def test_a_bookmark_that_runs_ON_past_the_paragraph_encloses_its_runs():
+    opened = para('<w:bookmarkStart w:id="9" w:name="span"/>', M,
+                  run(" (3)", preserve=True))
+    xml = make_parts(opened + para(run("More."), '<w:bookmarkEnd w:id="9"/>')
+                     + PORTRAIT)[DOCUMENT].decode()
+
+    with pytest.raises(equations.AnchorError, match="the bookmark 'span'"):
+        equations.number_displays(xml)
+
+
+# ---------------- a grid that holds more than its equation (review 12-20) --
+#
+# A grid is rebuilt from one paragraph and one number. `_rebuildable_grid`
+# asked for one row, two or three cells and nothing of `_CARRIES_RE` — not
+# that the equation was all the grid held, so whatever else stood in it
+# was gone after the rebuild, with nothing said.
+
+M2 = "<m:oMath><m:r><m:t>z=c+dw</m:t></m:r></m:oMath>"
+
+
+def grid(*cells: str) -> str:
+    return ("<w:tbl><w:tr>" + "".join(f"<w:tc>{c}</w:tc>" for c in cells)
+            + "</w:tr></w:tbl>")
+
+
+CROWDED = {
+    "'subject to the budget'": grid(
+        "<w:p/>", para(M) + para(run("subject to the budget")),
+        para(run("(3)"))),
+    # read from the LAST equation in the cell, which the pass reaches first
+    "'y=a+bx'": grid(para(M) + para(M2), para(run("(3)"))),
+    "'where'": grid(para(run("where")), para(M), para(run("(3)"))),
+}
+
+
+@pytest.mark.parametrize(("what", "table"), CROWDED.items(),
+                         ids=list(CROWDED))
+def test_a_grid_holding_MORE_than_its_equation_is_refused_not_emptied(
+        what, table):
+    xml = make_parts(para(run("Prose.")) + table + PORTRAIT)[
+        DOCUMENT].decode()
+
+    with pytest.raises(equations.AnchorError) as refused:
+        equations.number_displays(xml)
+
+    assert what in str(refused.value)
+    assert "(3)" in str(refused.value)
+
+
+def test_a_grid_whose_number_is_a_FIELD_is_not_rebuilt():
+    """Rebuilt, the number comes back as typed text and the field is
+    gone: a grid that holds one is left as it is, like one holding a
+    bookmark."""
+    field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             "<w:r><w:instrText> SEQ Equation </w:instrText></w:r>"
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+             + run("(4)") + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    xml = make_parts(grid(para(M), para(field)) + PORTRAIT)[DOCUMENT].decode()
+
+    assert equations.number_displays(xml) == (xml, 0)
+
+
+def test_punctuation_beside_the_maths_in_its_cell_is_still_absorbed():
+    """What stands in the equation's own paragraph is the equation's:
+    the comma goes into the maths, as it does outside a grid."""
+    xml = make_parts(grid(para(M, run(",")), para(run("(4)"))) + PORTRAIT)[
+        DOCUMENT].decode()
+
+    out, n = equations.number_displays(xml)
+
+    assert n == 1
+    middle = element_spans(out, "tc")[1]
+    assert visible_text(out[middle[0]:middle[1]]) == "y=a+bx,"
+
+
+# ------------------- numbered, and already in display mode (review 12-20) --
+
+def test_a_display_ALREADY_in_an_oMathPara_is_numbered_like_a_bare_one():
+    """`…</m:oMath><w:r>,</w:r></m:oMathPara>`: the punctuation was
+    written back after the first `</m:oMath>`, which in display mode is
+    INSIDE the `m:oMathPara` — a `w:r` where the schema has none — and
+    `display` then returned the paragraph as already done."""
+    bare = make_parts(eq(", (3)") + PORTRAIT)[DOCUMENT].decode()
+    wrapped = make_parts(
+        para(f"<m:oMathPara>{M}</m:oMathPara>", run(", (3)", preserve=True))
+        + PORTRAIT)[DOCUMENT].decode()
+
+    out, n = equations.number_displays(wrapped)
+
+    assert n == 1
+    assert out == equations.number_displays(bare)[0]
+    zone = re.search(r"<m:oMathPara>.*?</m:oMathPara>", out, re.DOTALL)
+    assert zone is not None and "<w:r>" not in zone.group(0)
+    assert equations.inline_display(out) == []

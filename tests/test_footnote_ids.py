@@ -225,3 +225,48 @@ def test_a_CONTINUATION_NOTICE_at_id_1_is_a_separator_not_a_note():
                                               [2, 3, 4, 5, 6])
     xml = parts["word/footnotes.xml"].decode("utf-8")
     assert xml.count('w:type="continuationNotice" w:id="1"') == 1
+
+
+# ----------------- a refusal leaves the package alone (review, 2026-12-20)
+
+def test_a_spare_note_whose_id_the_pass_WANTS_is_named_and_nothing_moves():
+    """The collision hid the spare note from its own check.
+
+    References 3, 1 over notes 1, 2, 3: the pass sends 1 to 2, which the
+    unreferenced note 2 already holds. Read AFTER the rewrite, the ids
+    were 1, 2, 2 and their set held nothing the references lacked, so
+    the refusal fell through to "did not settle" — and `parts` kept the
+    two notes on one id that the refusal exists to prevent.
+    """
+    parts = _parts([3, 1], stored=[1, 2, 3])
+    before = dict(parts)
+
+    with pytest.raises(AnchorError, match=r"note\(s\) \[2\] have no "
+                       r"reference"):
+        renumber.footnotes(parts)
+
+    assert parts == before
+
+
+def test_the_spare_refusal_is_made_BEFORE_the_parts_are_rewritten():
+    parts = _parts([2, 1], stored=[1, 2, 9])
+    before = dict(parts)
+
+    with pytest.raises(AnchorError, match="have no reference"):
+        renumber.footnotes(parts)
+
+    assert parts == before
+
+
+def test_a_note_referenced_TWICE_is_refused_by_name_and_nothing_moves():
+    """Both ends of a tracked move keep the reference. Counted twice the
+    note took two places in the order: ids 1, 3, 4 with a gap, "did not
+    settle", and the half-renumbered package left in `parts`."""
+    parts = _parts([1, 3, 3, 2], stored=[1, 2, 3])
+    before = dict(parts)
+
+    with pytest.raises(AnchorError, match=r"note\(s\) \[3\] are referenced "
+                       r"more than once"):
+        renumber.footnotes(parts)
+
+    assert parts == before
