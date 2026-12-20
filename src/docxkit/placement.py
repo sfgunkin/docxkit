@@ -107,8 +107,6 @@ _DASHES = ("\u2013", "\u2014", "-")
 _MORE_RE = re.compile(
     r"(?P<join>\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и)\s+|[\u2013\u2014-])"
     r"(?P<n>[A-Za-z]?\d+)(?!\w|[.,]\d)", re.IGNORECASE)
-#: the label a mention's number follows: the last word before it
-_LABEL_WORD_RE = re.compile(r"([^\W\d_]+)\.?\s*$")
 #: Russian case endings that are plural and never singular, and the
 #: genitive plural of «таблица», which has no ending to go by
 #: (escaped, because the linter reads short Cyrillic as mistyped Latin):
@@ -598,23 +596,23 @@ def _anchor(body: etree._Element, number: Label, owned: set[int],
     return None
 
 
-def _plural(before: str) -> bool:
-    """Does the label that ends `before` — the text up to a mention's
-    number — name MORE THAN ONE table?
+def _plural(label: str) -> bool:
+    """Does `label` — the built-in pattern's own label word, as a
+    mention wrote it — name MORE THAN ONE table?
 
     "Tables", and in Russian the cases that are plural and nothing
     else: «в таблицах», «по таблицам», «из таблиц». «Таблицы» is left
     out on purpose: it is the nominative plural and the genitive
     singular alike («данные таблицы 2 и 3 процента выборки»), and a
     list missed costs less than a table under the wrong paragraph.
+
+    Asked of the LABEL and never of "the last word before the digits",
+    which under a caller's pattern is anything: the "S" of "Table S1",
+    the "nos" of "Table nos 1" (second review of the fixes, 2026-12-20).
     """
-    word = _LABEL_WORD_RE.search(before)
-    if word is None:
-        return False
-    label = word.group(1).casefold()
-    if label.isascii():
-        return label.endswith("s")
-    return label.endswith(_PLURAL_ENDINGS) or label in _PLURAL_WORDS
+    label = label.casefold()
+    return (label == "tables" or label.endswith(_PLURAL_ENDINGS)
+            or label in _PLURAL_WORDS)
 
 
 def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
@@ -645,10 +643,28 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
 
     Numbers are read as the caption reads them (:func:`_label`), or
     "A1" never meets the sentence that introduces it.
+
+    All of that is the BUILT-IN pattern's reading (`MENTION`), whose
+    label word this knows. A caller's own pattern says what a mention
+    is, and each of its matches is one mention and nothing more, as it
+    was before lists were read.
+
+    The English plural is in `MENTION` only so that a list can be
+    read: "tables 2" with no list after it is the verb ("the room
+    tables 2 groups"), matched nothing before, and is no mention.
     """
     out = [_label(m.group(1))]
-    if not _plural(text[:m.start(1)]):
+    if m.re is not MENTION:
         return out
+    label = text[m.start():m.start(1)].strip()
+    if not _plural(label):
+        return out
+    out = _listed(text, m, out)
+    return [] if len(out) == 1 and label.isascii() else out
+
+
+def _listed(text: str, m: re.Match[str], out: list[Label]) -> list[Label]:
+    """`out`, the mention's own number, and the members after it."""
     waiting: list[Label] = []       # after a bare comma: members if it goes on
     pos = m.end(1)
     while (more := _MORE_RE.match(text, pos)) is not None:
