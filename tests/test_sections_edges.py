@@ -790,3 +790,59 @@ def test_renumber_REFUSES_a_run_that_is_not_ONE_plain_w_t(mention):
     with pytest.raises(sections.AnchorError, match="inside one plain run"):
         sections.renumber(make_parts(
             H("1. One") + H("2. Two") + H("4. Four") + para(mention)))
+
+
+# --- a mention as deep as a heading (review, 2026-12-20) -------------------
+#
+# A heading's number is read to any depth and a mention's was read to two
+# levels, so `Section 2.1.3` was a mention of 2.1 with a stray ".3" after
+# it: resolved against the wrong heading by the audit, and left behind by
+# `renumber` while the heading it names moved.
+
+DEEP = (H("1 Intro") + H("2 Model") + H("2.1 Setup", 2)
+        + H("2.1.1 Agents", 3))
+
+
+def test_the_audit_resolves_a_THREE_level_mention_against_its_own_heading():
+    report = sections.audit(make_parts(
+        DEEP + H("2.1.2 Firms", 3)
+        + P("Section 2.1.9 does not exist, but Section 2.1.2 does.")))
+
+    assert report.mentions == 2
+    assert [b.split(":")[0] for b in report.breaches] == ["Section 2.1.9"]
+
+
+def test_renumber_moves_a_three_level_mention_WITH_its_heading():
+    """2.1.2 was deleted by hand. The headings closed up to 2.1.2 and
+    2.1.3 and the sentence went on naming 2.1.3 and 2.1.4 — the first
+    now another section, the second none — under an audit that said ok."""
+    done = sections.renumber(make_parts(
+        DEEP + H("2.1.3 Firms", 3) + H("2.1.4 Banks", 3)
+        + P("Firms are in Section 2.1.3 and banks in Section 2.1.4.")
+        + P("Sections 2.1.3 and 2.1.4 close Section 2.1.")))
+    body = done.parts["word/document.xml"].decode()
+
+    assert done.numbers == {"2.1.3": "2.1.2", "2.1.4": "2.1.3"}
+    assert "Firms are in Section 2.1.2 and banks in Section 2.1.3." in body
+    assert "Sections 2.1.2 and 2.1.3 close Section 2.1." in body
+    assert sections.audit(done.parts).ok
+
+
+def test_a_sentence_ending_on_a_section_number_keeps_its_full_stop():
+    """The number ends at its last digit: "Section 2.1." is 2.1 and a
+    full stop, at any depth."""
+    report = sections.audit(make_parts(
+        DEEP + P("This is shown in Section 2.1.1. Then see Section 2.1.")))
+
+    assert report.ok, report.breaches
+    assert report.mentions == 2
+
+
+def test_a_three_level_RANGE_is_rewritten_like_any_other():
+    done = sections.renumber(make_parts(
+        DEEP + H("2.1.3 Firms", 3) + H("2.1.4 Banks", 3)
+        + P("See Sections 2.1.1 to 2.1.4 for the agents.")),
+        merged_into={"2.1.2": "2.1.1"})
+
+    assert ("See Sections 2.1.1 to 2.1.3 for the agents."
+            in done.parts["word/document.xml"].decode())

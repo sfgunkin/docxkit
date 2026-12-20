@@ -97,7 +97,12 @@ _APPENDIX_RE = re.compile(r"^\s*Appendix(?:\s+([A-Z]))?\b", re.IGNORECASE)
 #: What joins the members of a list or range of sections. The range
 #: words (and the dashes) are the ones that must run upward.
 _JOIN = r"(?:,\s*|\s+and\s+|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
-_NUM = r"\d+(?:\.\d+)?"
+#: A mention's number, as deep as a heading's (`_NUMBER_RE`). Read to two
+#: levels, `Section 2.1.3` was a mention of 2.1 with ".3" after it: the
+#: audit resolved it against the wrong heading, and `renumber` left it
+#: naming the old number while the heading moved (review, 2026-12-20).
+#: A dot counts only before a digit, so a sentence's full stop stays out.
+_NUM = r"\d+(?:\.\d+)*"
 _LIST_RE = re.compile(rf"\bSections\s+({_NUM}(?:{_JOIN}{_NUM})+)")
 _JOIN_RE = re.compile(_JOIN)
 _RANGE_JOIN_RE = re.compile(r"^(?:\s*[–—-]\s*|\s+through\s+|\s+to\s+)$")
