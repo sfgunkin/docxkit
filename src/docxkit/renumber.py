@@ -576,6 +576,15 @@ def footnotes(parts: Parts) -> dict[int, int]:
         raise AnchorError(
             f"footnotes: reference(s) to {missing}, which no note defines "
             f"— renumbering would point them somewhere else again")
+    # One note, one reference: a note referenced twice (both ends of a
+    # tracked move keep the reference) has no single place in the order,
+    # and counting it twice leaves a gap in the ids.
+    doubled = sorted({i for i in referenced if referenced.count(i) > 1})
+    if doubled:
+        raise AnchorError(
+            f"footnotes: note(s) {doubled} are referenced more than once, "
+            f"so they have no one place in the reference order — settle "
+            f"the tracked move, or remove the extra reference")
     # The first id the separators leave free: 1 when they are -1 and 0,
     # as Word usually numbers them, 2 behind a continuationNotice at 1.
     first = 1 + max([0] + [int(m.group(1)) for m in _FN_EL_RE.finditer(notes)
@@ -584,6 +593,21 @@ def footnotes(parts: Parts) -> dict[int, int]:
     moved = {old: new for old, new in mapping.items() if old != new}
     if not moved:
         return {}
+    # A note nobody references is the ordinary way this fails, and it is
+    # not a fault in the renumbering: the spare note keeps an id the
+    # pass may want, and two notes on one id is worse than a refusal.
+    # Asked BEFORE anything is rewritten, and of the ids as they stand:
+    # asked afterwards, a spare note whose id the pass had just handed
+    # to another was hidden by the collision, the refusal read "did not
+    # settle", and `parts` was left holding two notes on one id (review,
+    # 2026-12-20).
+    spare = sorted(set(stored) - set(referenced))
+    if spare:
+        raise AnchorError(
+            f"footnotes: note(s) {spare} have no reference in the body, "
+            f"so renumbering the rest would leave them holding ids it "
+            f"needs — delete them, or add the references. "
+            f"`footnote_audit` lists them.")
 
     def remap_ids(xml: str, pattern: re.Pattern[str]) -> str:
         xml = pattern.sub(
@@ -605,23 +629,13 @@ def footnotes(parts: Parts) -> dict[int, int]:
         notes = (head + "".join(reserved)
                  + "".join(m.group(0) for m in real) + tail)
 
-    parts[DOCUMENT] = doc.encode("utf-8")
-    parts[FOOTNOTES] = notes.encode("utf-8")
-    after, stored_after = footnote_order(parts)
-    # A note nobody references is the ordinary way this fails, and it is
-    # not a fault in the renumbering: the spare note keeps an id the
-    # pass may want, and two notes on one id is worse than a refusal.
-    # Saying "did not settle" for it sent the reader looking for a bug
-    # here while `footnote_audit`, one function away, names the note.
-    spare = sorted(set(stored_after) - set(after))
-    if spare:
-        raise AnchorError(
-            f"footnotes: note(s) {spare} have no reference in the body, "
-            f"so renumbering the rest would leave them holding ids it "
-            f"needs — delete them, or add the references. "
-            f"`footnote_audit` lists them.")
+    # The backstop reads the RESULT before `parts` holds it: a refusal
+    # leaves the package as it was handed in.
+    done = {DOCUMENT: doc.encode("utf-8"), FOOTNOTES: notes.encode("utf-8")}
+    after, stored_after = footnote_order(done)
     if after != sorted(after) or stored_after != after:
         raise AnchorError(
             f"footnotes: renumbering did not settle — references "
             f"{after}, notes {stored_after}")
+    parts.update(done)
     return moved
