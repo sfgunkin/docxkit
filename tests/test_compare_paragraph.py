@@ -605,3 +605,48 @@ def test_a_figure_in_a_HEADER_names_its_part(tmp_path):
     (entry,) = compare(a, b)["paragraph"]
     assert entry["part"] == "header1"
     assert entry["context"] == "<picture above: Working paper>"
+
+
+def _panels(*aligns: str) -> str:
+    """ONE figure: a panel row per entry of `aligns`, each in its own
+    paragraph, over a single caption."""
+    rows = "".join(_figure(f'<w:jc w:val="{jc}"/>' if jc else "")
+                   for jc in aligns)
+    return (_para(text="Results are shown below.") + rows
+            + _para(text="Figure 1. Three panels of one outcome"))
+
+
+@pytest.mark.parametrize("row", range(3))
+def test_each_ROW_of_a_figure_is_compared_with_its_own_row(tmp_path, row):
+    """Three panel rows share one caption, so the caption alone is one
+    key for three paragraphs — and a key held three times keeps only the
+    last paragraph filed under it. The author centring the first or the
+    second row is then an edit no layer sees: the rows are paired by
+    their place under the caption as well, whichever row it was.
+    """
+    edited = ["", "", ""]
+    edited[row] = "center"
+
+    report = compare(*_pair(tmp_path, _panels("", "", ""), _panels(*edited)))
+
+    (entry,) = report["paragraph"]
+    assert entry["from"] == ["align left"] and entry["to"] == ["align center"]
+    assert "Figure 1" in entry["context"]
+
+
+def test_a_picture_in_PROSE_does_not_end_the_search_for_figures(tmp_path):
+    """A paragraph with words and a drawing — an icon in a sentence —
+    is the text layers' and is stepped over; the figures after it are
+    still figures. Stopping at it, every figure below the first inline
+    picture of the part went back to being unpaired, and the author's
+    centred Figure 2 to `PARAGRAPH (none)`.
+    """
+    inline = ("<w:p><w:r><w:t>Marked with this sign</w:t></w:r>"
+              + _DRAWING + "</w:p>")
+
+    report = compare(*_pair(tmp_path, inline + _exhibits("", "", ""),
+                            inline + _exhibits("", "center", "")))
+
+    (entry,) = report["paragraph"]
+    assert entry["to"] == ["align center"]
+    assert "Figure 2" in entry["context"]

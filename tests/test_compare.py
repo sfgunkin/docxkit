@@ -4701,6 +4701,58 @@ def test_the_pair_sharing_MOST_slots_in_the_document_pairs_first():
     assert pair_parts([one, two], [x, y]) == [(one, y), (two, x)]
 
 
+def test_the_same_NAME_breaks_a_tie_when_it_sorts_ABOVE_its_rival():
+    """Two footers on the far side print the same text on the same
+    three sections; the one with this footer's own name is this footer.
+    `test_footers_pair_by_the_slots_they_SHARE_most_and_then_by_name`
+    holds that with the rival named footer3 against footer1, where
+    "the same name" and "a name that does not sort below" agree. Here
+    the rival sorts first and is listed first.
+
+    The names are built, not written: a part's name comes out of a zip
+    directory, once per file, so the two sides' equal names are never
+    one string object — which two literals in a test are.
+    """
+    from docxkit._compare_read import Part, pair_parts
+
+    def foot(n: int) -> Part:
+        return Part(f"word/footer{n}.xml", hdr(_PAGE, foot=True),
+                    slots=frozenset((s, "footer", "default")
+                                    for s in range(3)))
+
+    a, rival, same = foot(5), foot(3), foot(5)
+    assert a.name == same.name and a.name is not same.name
+
+    assert pair_parts([a], [rival, same])[0] == (a, same)
+
+
+def test_the_SAME_text_pairs_first_whichever_way_the_two_texts_sort():
+    """The deleted-footer case below, with the footers' texts the other
+    way round in the alphabet: seven sections, the first printing
+    "Main", the second stating the annex footer and five inheriting it.
+    The author removes the annex footer. Untouched "Main" must pair with
+    "Main" although the annex footer shares six sections with it — and
+    "prints the same text" is not "does not sort below it", which the
+    case below cannot tell apart because its removed footer happens to
+    sort first.
+    """
+    from docxkit._compare_read import load_parts
+    from docxkit.compare import compare_docs
+
+    main, annex = "Main running footer", "Statistical annex footer"
+    assert annex > main
+    a = _sectioned(["word/footer1.xml", "word/footer2.xml", *[None] * 5],
+                   {"word/footer1.xml": main, "word/footer2.xml": annex})
+    b = _sectioned(["word/footer1.xml", *[None] * 6],
+                   {"word/footer1.xml": main})
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    assert [(s["type"], s["part"], s["text"]) for s in report["structure"]] \
+        == [("PART REMOVED", "footer2", annex)]
+    assert report["text"] == []
+
+
 def _sectioned(stated: list[str | None],
                footers: dict[str, str]) -> dict[str, bytes]:
     """One section per entry of `stated`, each naming that footer part as
@@ -6698,7 +6750,8 @@ def test_a_LOGO_opening_the_paper_takes_no_caption_and_stops_nothing(
     assert _named(layout) == wanted
 
 
-@pytest.mark.parametrize("gap", [0, 1], ids=["directly-below", "past-a-spacer"])
+@pytest.mark.parametrize("gap", [0, 1],
+                         ids=["directly-below", "past-a-spacer"])
 @pytest.mark.parametrize("lead", range(7))
 def test_an_UNCAPTIONED_picture_is_named_by_the_text_BELOW_it_first(
         lead: int, gap: int):
@@ -6708,9 +6761,11 @@ def test_an_UNCAPTIONED_picture_is_named_by_the_text_BELOW_it_first(
 
     The first cases of this (`test_the_caption_a_FIGURE_is_NAMED_by`)
     all drew at one paragraph and used captions, which `_owners` now
-    answers before the window is consulted. So the window's own
-    arithmetic was held at a single index — and `i + 3` is `i | 3`
-    there, as it is at every index divisible by four.
+    answers before the window is consulted. What still reached the
+    window had its nearest text ABOVE the drawing or had none, so
+    nothing turned on how far down the window reaches, or on which side
+    is read first — and `i + 3` is `i | 3` wherever `i` is a multiple of
+    four, so one position would not have been enough either.
     """
     layout: list[str | int] = [f"Prose paragraph {k}." for k in range(lead)]
     layout += [1, *[""] * gap, "Photo: the survey team", "Closing prose."]
