@@ -1972,7 +1972,10 @@ def _without_conditional_formats(body: str) -> str:
 #: embedded object renders nothing into `visible_text`, and a row holding
 #: one is not a spacer — this is the table-level form of the rule that a
 #: run with a `w:drawing` and no `w:t` is not an empty run.
-_ROW_CONTENT = ("<w:drawing", "<w:pict", "<w:object", "<w:sdt")
+#: `w:sym` is Insert > Symbol: a tick or a dagger with no `w:t`, so a
+#: "Country FE" row of ticks read as nothing and went with the spacers
+#: (review of 2026-12-20).
+_ROW_CONTENT = ("<w:drawing", "<w:pict", "<w:object", "<w:sdt", "<w:sym")
 
 
 def drop_blank_rows(xml: str, table: Table) -> tuple[str, list[int]]:
@@ -1992,9 +1995,10 @@ def drop_blank_rows(xml: str, table: Table) -> tuple[str, list[int]]:
     top would name row 0, which already carries the top rule.
 
     A row is blank only when it renders nothing at all. A row whose cells
-    hold an image, a shape or an embedded object carries no text and is
-    not a spacer, so it stays — the same rule that keeps a `w:drawing`
-    run from being swept up as an empty run.
+    hold an image, a shape, an embedded object or an inserted symbol (a
+    row of ticks) carries no text and is not a spacer, so it stays — the
+    same rule that keeps a `w:drawing` run from being swept up as an
+    empty run.
     """
     table = _fresh(xml, table, "drop_blank_rows")
     body = xml[table.start:table.end]

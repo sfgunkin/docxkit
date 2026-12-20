@@ -742,3 +742,25 @@ def test_update_takes_any_real_number_and_still_refuses_what_is_not_one():
     assert only(out).rows[1] == ["Age", "3,400", "0.50**"]
     with pytest.raises(TypeError, match="not complex"):
         tables.update(xml, only(xml), [[1j]], col0=1)
+
+
+# --- tables-14b: a row of tick marks is not a blank row ---------------------
+
+TICK = '<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></w:p>'
+
+
+def test_drop_blank_rows_keeps_a_row_whose_content_is_a_SYMBOL():
+    """Insert > Symbol writes `w:sym`, which has no `w:t`: the "Country
+    FE ✓ ✓" row of a regression table whose label sits in a merged cell
+    above reads as no text at all, and it was deleted as a spacer."""
+    xml = doc(tbl(tr(tc("Var"), tc("(1)"), tc("(2)")),
+                  tr(tc(""), tc(""), tc("")),
+                  tr(tc("Age"), tc("0.25"), tc("0.31")),
+                  tr(tc(""), tc(TICK), tc(TICK)),
+                  tr(tc("N"), tc("100"), tc("120"))))
+
+    out, gone = tables.drop_blank_rows(xml, only(xml))
+
+    assert gone == [1]
+    assert out.count("<w:sym ") == 2
+    assert [row[0] for row in only(out).rows] == ["Var", "Age", "", "N"]
