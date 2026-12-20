@@ -1391,3 +1391,52 @@ def test_absorb_REFUSES_a_display_of_several_equations():
         display(para(two, run(",")), absorb=True)
     # with nothing beside it, it is aligned and left alone, as before
     assert display(para(two)).count("<m:oMath ") == 2
+
+
+# ------------------- maths inside a tracked change (review, 2026-12-20) ---
+#
+# `to_latex` renders the accepted side — an insertion kept, a deletion
+# dropped. `tokens` read every `m:t`, the deleted ones too, so the two
+# described different equations and `harvest(..., exact=True)` could not
+# find the one `to_latex` had just printed.
+
+def _tracked(tag: str, inner: str) -> str:
+    return (f'<w:{tag} w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z">'
+            f"{inner}</w:{tag}>")
+
+
+REDLINED = omath(mr("y=") + _tracked("del", mr("a"))
+                 + _tracked("ins", mr("b")) + mr("x"))
+
+
+def test_tokens_reads_the_ACCEPTED_side_as_to_latex_does():
+    assert tokens(REDLINED) == "y=bx" == to_latex(REDLINED)
+    (found,) = equations(document(para(REDLINED)))
+    assert found.tokens == "y=bx"
+
+
+def test_a_MOVED_symbol_is_read_where_it_arrives_not_where_it_left():
+    moved = omath(_tracked("moveFrom", mr("a")) + mr("+b+")
+                  + _tracked("moveTo", mr("a")))
+
+    assert tokens(moved) == "+b+a"
+
+
+def test_harvest_finds_a_redlined_equation_by_what_it_now_says():
+    xml = document(para(REDLINED))
+
+    found = harvest(xml, "y=bx", exact=True)
+
+    # lifted whole, its revisions with it: what it says is the new side
+    assert "<w:del " in found and tokens(found) == "y=bx"
+    with pytest.raises(AnchorError):
+        harvest(xml, "y=abx", exact=True)
+
+
+def test_a_symbol_only_a_DELETION_holds_is_not_the_papers_vocabulary():
+    from docxkit.equations import document_symbols
+
+    xml = document(para(omath(mr("θ") + _tracked("del", mr("λ"))
+                              + _tracked("ins", mr("μ")))))
+
+    assert document_symbols(xml) == {"θ", "μ"}

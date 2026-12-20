@@ -522,9 +522,35 @@ def tokens(omml: str) -> str:
     :func:`latex_to_omml` no longer WRITES that shape, but every
     manuscript built before it does, so the reader has to know it too.
     """
+    omml = _live(omml)
     if "m:sepChr" in omml:
         omml = _with_separators(omml)
     return html.unescape("".join(MT_RE.findall(omml)))
+
+
+#: A tracked change that takes its content OUT: the two wrappers
+#: `to_latex`'s walker drops.
+_GOING_RE = re.compile(r"<w:(?:del|moveFrom)(?=[\s/>])")
+
+
+def _live(omml: str) -> str:
+    """`omml` without the maths a tracked change is taking out.
+
+    :func:`to_latex` renders the accepted side — an insertion kept, a
+    deletion dropped (`_Walker.walk`). :func:`tokens` read every
+    ``m:t``, and a deleted symbol's is an ``m:t`` like any other, so on
+    `y=` + del(`a`) + ins(`b`) + `x` the two described different
+    equations, `y=abx` and `y=bx`, and ``harvest(..., exact=True)``
+    could not find the one `to_latex` had just printed (review,
+    2026-12-20). Decided here and not in `_xml.visible_text`, which is
+    every module's reader.
+    """
+    if not _GOING_RE.search(omml):
+        return omml
+    for tag in ("del", "moveFrom"):
+        for lo, hi in reversed(element_spans(omml, tag)):
+            omml = omml[:lo] + omml[hi:]
+    return omml
 
 
 def _with_separators(omml: str) -> str:
@@ -1644,7 +1670,9 @@ def document_symbols(xml: str) -> set[str]:
     """
     used: set[str] = set()
     for m in OMATH_RE.finditer(xml):
-        for t in MT_RE.findall(m.group(0)):
+        # a symbol only a tracked deletion holds is on its way out of
+        # the paper, and is not its vocabulary (`_live`)
+        for t in MT_RE.findall(_live(m.group(0))):
             used |= {c for c in html.unescape(t)
                      if c in _PROSE_GREEK or c in _MATH_GLYPHS}
     return used

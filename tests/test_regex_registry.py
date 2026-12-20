@@ -1122,6 +1122,11 @@ NOT_EXERCISED: dict[tuple[str, str], str] = {
         "name reader: `_rebuildable_grid` refuses to rebuild a table "
         "holding any of these, and an empty `<w:ins/>` or `<w:del/>` "
         "flag is a revision all the same; nothing is paired"),
+    ("equations.py", r"<w:(?:del|moveFrom)(?=[\s/>])"): (
+        "name reader: `_live` asks only whether a tracked removal is "
+        "anywhere in the equation, before paying for `element_spans`, "
+        "which does the pairing; an empty `<w:del/>` costs one walk that "
+        "finds nothing to cut"),
     ("pages.py", r"<w:body\b"): (
         "name reader: `number` asks only where the body BEGINS, to read the "
         "root's namespace declarations in front of it; an empty "
