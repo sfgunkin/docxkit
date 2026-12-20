@@ -65,7 +65,7 @@ from .exhibits import (
 # the same regex and is this module's SIBLING, which the layering gate
 # refuses — and rightly, since a second spelling here is the drift that
 # file records having had three times.
-from .find import caption_re
+from .find import COUNT_UNIT, caption_re
 
 __all__ = [
     "CAPTION",
@@ -107,6 +107,17 @@ _DASHES = ("\u2013", "\u2014", "-")
 _MORE_RE = re.compile(
     r"(?P<join>\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и)\s+|[\u2013\u2014-])"
     r"(?P<n>[A-Za-z]?\d+)(?!\w|[.,]\d)", re.IGNORECASE)
+#: the label a mention's number follows: the last word before it
+_LABEL_WORD_RE = re.compile(r"([^\W\d_]+)\.?\s*$")
+#: Russian case endings that are plural and never singular, and the
+#: genitive plural of «таблица», which has no ending to go by
+#: (escaped, because the linter reads short Cyrillic as mistyped Latin):
+#: «таблицах», «таблицам» and its soft twin, «таблицами»
+_PLURAL_ENDINGS = ("\u0430\u0445", "\u0430\u043c", "\u044f\u043c",
+                   "\u0430\u043c\u0438")
+_PLURAL_WORDS = frozenset({"таблиц"})
+#: a unit directly after a number: the number is a count
+_COUNTED_RE = re.compile(COUNT_UNIT, re.IGNORECASE)
 #: a range longer than this is a typing slip or a pair of page numbers
 _RANGE_MAX = 30
 #: the gap below a table block, in points — after the last note, or before the
@@ -587,6 +598,25 @@ def _anchor(body: etree._Element, number: Label, owned: set[int],
     return None
 
 
+def _plural(before: str) -> bool:
+    """Does the label that ends `before` — the text up to a mention's
+    number — name MORE THAN ONE table?
+
+    "Tables", and in Russian the cases that are plural and nothing
+    else: «в таблицах», «по таблицам», «из таблиц». «Таблицы» is left
+    out on purpose: it is the nominative plural and the genitive
+    singular alike («данные таблицы 2 и 3 процента выборки»), and a
+    list missed costs less than a table under the wrong paragraph.
+    """
+    word = _LABEL_WORD_RE.search(before)
+    if word is None:
+        return False
+    label = word.group(1).casefold()
+    if label.isascii():
+        return label.endswith("s")
+    return label.endswith(_PLURAL_ENDINGS) or label in _PLURAL_WORDS
+
+
 def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
     """Every table the mention `m` names: its own number, and the rest
     of a list or range that number opens.
@@ -599,6 +629,13 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
     Read narrowly, because a number that is NOT a member puts a table
     under the wrong paragraph and nothing reports it:
 
+    * only a PLURAL label opens a list (:func:`_plural`). After a
+      singular one the next number is the sentence's own: "12 percent
+      in Table 1 and 2 percent elsewhere", "See Table 1 and 3 other
+      sources", "Table 1-2 percent is the gap" each put Table 2 or 3
+      under the wrong paragraph (review of the fix, 2026-12-20);
+    * a number followed by a unit is a count and ends the list
+      (`find.COUNT_UNIT`): "Tables 1 and 2, 3 percent of households";
     * `and` / `и` joins: "2 and 3", "2, 3, and 4";
     * a TIGHT dash is a range, upward and short — "2-4" is 2, 3 and 4,
       while "Table 2 - 3 percent" is a clause;
@@ -610,9 +647,13 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
     "A1" never meets the sentence that introduces it.
     """
     out = [_label(m.group(1))]
+    if not _plural(text[:m.start(1)]):
+        return out
     waiting: list[Label] = []       # after a bare comma: members if it goes on
     pos = m.end(1)
     while (more := _MORE_RE.match(text, pos)) is not None:
+        if _COUNTED_RE.match(text, more.end()):
+            break
         join, n = more.group("join").strip(), _label(more.group("n"))
         if join == ",":
             waiting.append(n)

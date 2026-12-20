@@ -3773,9 +3773,34 @@ def test_a_russian_list_is_read_the_same_way():
     "Tables 2, 3.",                                    # nothing joins on
     "Table 2 – 3 percent in all.",                     # a clause's dash
     "Tables 4–3 are reversed.",
+    # After a SINGULAR label nothing is a list: each of these put Table 3
+    # under the sentence, with no problem reported (review of the fix,
+    # 2026-12-20).
+    "The share is 12 percent in Table 2 and 3 percent elsewhere.",
+    "Poverty falls in Table 2, and 3 regions drive it.",
+    "Table 2-3 percent is the gap.",
+    "See Table 2 and 3 other sources.",
+    "Как видно из таблицы 2 и 3 процента выборки.",    # genitive SINGULAR
+    # ...and after a plural one, a number before a unit is a count
+    "In Tables 1 and 2, 3 percent of households are poor.",
+    "Tables 1 and 2 and 3 percent of the sample.",
+    "Tables 1, 2 and 3% of the sample.",
+    "Tables 1–3 percent wide.",
 ])
 def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
     later = "Finally, Table 3 again, in the conclusion."
     anchors = _anchors(P(sentence) + P(later))
 
     assert anchors[3] == later
+
+
+@pytest.mark.parametrize("sentence", [
+    "Из таблиц 2 и 3 видно, что результаты устойчивы.",
+    "По таблицам 2 и 3 видно, что результаты устойчивы.",
+    "TABLES 2 AND 3 REPORT THE MAIN RESULTS.",
+])
+def test_a_PLURAL_label_is_what_opens_a_list(sentence):
+    later = "Finally, Table 3 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[3] == sentence
