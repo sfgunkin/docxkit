@@ -599,6 +599,10 @@ _W_ITALIC_RE = re.compile(r'<w:i\b(?![^>]*w:val="(?:0|false|none)")[^>]*/?>')
 DEFAULT_FACE = "i"
 
 
+#: `m:nor`, the run set as normal text, unless it is switched off.
+_NOR_RE = re.compile(r'<m:nor\b(?![^>]*m:val="(?:0|false|off)")[^>]*/?>')
+
+
 def face(run_xml: str) -> str:
     """A maths run's face: ``"p"``, ``"b"``, ``"i"`` or ``"bi"``.
 
@@ -621,6 +625,8 @@ def face(run_xml: str) -> str:
     neither states anything — a maths run with no markup renders ITALIC,
     because that is what a variable is. A caller that means "carries no
     face markup at all" wants the empty string from ``m:sty``, not this.
+    A run of NORMAL TEXT (``m:nor``) is not a variable: with no ``w:b``
+    or ``w:i`` of its own it is upright, ``"p"``.
 
     The toolkit already knew this privately: `_compare_read` folds
     ``m:sty`` with ``w:b``/``w:i`` when it fingerprints FORMULA
@@ -637,7 +643,12 @@ def face(run_xml: str) -> str:
         return "b"
     if italic:
         return "i"
-    return DEFAULT_FACE
+    # NORMAL TEXT is upright: `m:nor` is how `\text{if}` is stored, the
+    # run is set as text and carries no `m:sty` to say so. Read as a
+    # variable, every word of text inside an equation was italic to a
+    # caller counting faces (review, 2026-12-20) — while `to_latex`,
+    # which asks the same element, wrote it `\text{}`.
+    return "p" if _NOR_RE.search(run_xml) else DEFAULT_FACE
 
 
 def is_bold(run_xml: str) -> bool:

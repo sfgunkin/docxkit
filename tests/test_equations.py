@@ -1440,3 +1440,39 @@ def test_a_symbol_only_a_DELETION_holds_is_not_the_papers_vocabulary():
                               + _tracked("ins", mr("μ")))))
 
     assert document_symbols(xml) == {"θ", "μ"}
+
+
+# ------------------------------ the face of a \text{} run (review 12-20) --
+
+def _nor(props: str = "", text: str = "if") -> str:
+    return (f"<m:r><m:rPr><m:nor/></m:rPr>{props}"
+            f"<m:t>{text}</m:t></m:r>")
+
+
+def test_a_NORMAL_TEXT_run_is_upright_not_the_italic_default():
+    r"""`m:nor` is how `\text{if}` is stored: the run is set as text,
+    upright, and carries no `m:sty` to say so. With neither `m:sty` nor
+    `w:i` it fell to the default face of a VARIABLE and every word of
+    text inside an equation was counted italic."""
+    from docxkit.equations import face, is_bold, is_italic
+
+    assert face(_nor()) == "p"
+    assert not is_italic(_nor()) and not is_bold(_nor())
+    assert to_latex(omath(_nor())) == r"\text{if}"
+
+
+def test_a_normal_text_run_takes_its_face_from_its_WORD_properties():
+    from docxkit.equations import face
+
+    assert face(_nor("<w:rPr><w:i/></w:rPr>")) == "i"
+    assert face(_nor("<w:rPr><w:b/></w:rPr>")) == "b"
+    assert face(_nor("<w:rPr><w:b/><w:i/></w:rPr>")) == "bi"
+    assert face(_nor('<w:rPr><w:i w:val="0"/></w:rPr>')) == "p"
+
+
+def test_m_nor_switched_OFF_is_a_variable_again():
+    from docxkit.equations import face
+
+    off = '<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>'
+
+    assert face(off) == "i"
