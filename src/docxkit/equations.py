@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from lxml.etree import XSLT, _Element
 
 from ._xml import (
+    BOOKMARK_END_ID_RE,
+    BOOKMARK_NAME_RE,
+    BOOKMARK_START_ID_RE,
     MATH_ZONE_RE,
     MT_RE,
     OMML_STRUCT,
@@ -1406,16 +1409,9 @@ _RUN_STANDS_IN = {
     "moveFrom": "a tracked move", "moveTo": "a tracked move",
     "hyperlink": "a hyperlink", "fldSimple": "a field",
 }
-#: The two halves of a range a paragraph can hold between its runs.
-_RANGE_HALVES = {
-    "bookmarkStart": ("bookmark", "Start"),
-    "bookmarkEnd": ("bookmark", "End"),
-    "commentRangeStart": ("comment", "Start"),
-    "commentRangeEnd": ("comment", "End"),
-}
-_RANGE_RE = re.compile(rf"<w:({'|'.join(_RANGE_HALVES)})\b[^>]*/?>")
-_RANGE_ID_RE = re.compile(r'\bw:id="([^"]*)"')
-_RANGE_NAME_RE = re.compile(r'\bw:name="([^"]*)"')
+#: Bookmarks Word keeps for itself — the last edit, a paste's target —
+#: which no field refers to, so one left empty is no loss.
+_WORDS_OWN = ("_GoBack", "_Hlk")
 
 
 def _beside(para_xml: str) -> list[re.Match[str]]:
@@ -1425,36 +1421,42 @@ def _beside(para_xml: str) -> list[re.Match[str]]:
             if not any(lo <= r.start() < hi for lo, hi in zones)]
 
 
-def _ranges_round(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
-    """The bookmarks and comment ranges that enclose one of `runs`.
+def _emptied(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
+    """The bookmarks that cutting `runs` would leave enclosing NOTHING.
 
-    A range is read to the paragraph's edge when its other half is not
-    in the paragraph: one opened here and closed further down encloses
-    every run after its start, and one closed here that opened further
-    up every run before its end.
+    The markers themselves are not cut — both halves of every range
+    stay in the paragraph, in order — so a range is damaged only when
+    all it held goes: a named bookmark round the number and nothing
+    else, which is how a cross-reference to the equation is made. The
+    number moves to another cell and the REF field that points at the
+    bookmark prints nothing.
+
+    Everything else is carried, as it was before 2026-12-20. The first
+    version of this refused any range round a run, a range passing
+    through the paragraph included — opened above and closed here,
+    opened here and closed below, round the maths and the number
+    together — and so stopped `house.apply` on paragraphs where both
+    halves were kept and nothing was lost (review of the fix, the same
+    day). A range still open at the paragraph's edge keeps what it
+    holds outside; one that holds the maths keeps the maths; Word's own
+    marks (`_WORDS_OWN`) have no reader; and a comment's range that
+    comes to hold nothing still anchors its comment at the equation —
+    it is the comment's REFERENCE that must not go, and that is a run
+    (`_RUN_HOLDS`).
     """
-    marks = [(m.start(), *_RANGE_HALVES[m.group(1)], m.group(0))
-             for m in _RANGE_RE.finditer(para_xml)]
+    zones = [m.start() for m in MATH_ZONE_RE.finditer(para_xml)]
+    ends = {m.group(1): m.start()
+            for m in BOOKMARK_END_ID_RE.finditer(para_xml)}
     out: list[str] = []
-    for at, kind, half, tag in marks:
-        ident = _RANGE_ID_RE.search(tag)
-        if ident is None:
-            continue                    # no id: it pairs with nothing
-        other = next((pos for pos, k, h, t in marks
-                      if k == kind and h != half
-                      and (found := _RANGE_ID_RE.search(t)) is not None
-                      and found.group(1) == ident.group(1)), None)
-        if half == "End" and other is not None:
-            continue                    # read once, from its start
-        lo, hi = ((at, other if other is not None else len(para_xml))
-                  if half == "Start" else (0, at))
-        if any(lo <= r.start() < hi and run_holds_content(r.group(0))
-               for r in runs):
-            name = _RANGE_NAME_RE.search(tag)
-            out.append(f"the bookmark {name.group(1)!r}"
-                       if kind == "bookmark" and name is not None
-                       else "a bookmark" if kind == "bookmark"
-                       else "a comment's range")
+    for start in BOOKMARK_START_ID_RE.finditer(para_xml):
+        lo, hi = start.start(), ends.get(start.group(1))
+        name = BOOKMARK_NAME_RE.match(para_xml, lo)
+        if (hi is not None and lo < hi and name is not None
+                and not name.group(1).startswith(_WORDS_OWN)
+                and not any(lo <= zone < hi for zone in zones)
+                and any(lo <= r.start() < hi
+                        and run_holds_content(r.group(0)) for r in runs)):
+            out.append(f"the bookmark {name.group(1)!r}")
     return out
 
 
@@ -1484,7 +1486,7 @@ def _carried(para_xml: str) -> list[str]:
         found += [(lo, name) for lo, hi in element_spans(para_xml, tag)
                   if any(lo <= r.start() < hi for r in runs)]
     names = [name for _at, name in sorted(found)]
-    return list(dict.fromkeys(names + _ranges_round(para_xml, runs)))
+    return list(dict.fromkeys(names + _emptied(para_xml, runs)))
 
 
 def _refuse_carried(para_xml: str) -> None:
