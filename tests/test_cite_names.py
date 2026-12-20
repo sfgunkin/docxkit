@@ -362,6 +362,61 @@ def test_add_style_reads_the_LIVE_style_not_the_one_a_change_recorded():
                           "<w:rPrChange"), out
 
 
+# --- the Russian joiner (review, 2026-12-20, cite-16) -------------------
+
+
+@pytest.mark.parametrize(("text", "authors"), [
+    ("Так (Иванов и Петров 2021).", "Иванов и Петров"),
+    ("Иванов и Петров (2021) показали.", "Иванов и Петров"),
+    ("Так (Иванов, Сидоров и Петров 2021).", "Иванов, Сидоров и Петров"),
+    ("Так (Иванов и др. 2021).", "Иванов и др."),
+    ("Иванов и др. (2021) показали.", "Иванов и др."),
+    ("Так (Иванов и др 2021).", "Иванов и др"),
+])
+def test_a_RUSSIAN_chain_is_one_citation_of_its_FIRST_author(text, authors):
+    """The entry reader has split a Russian author field on "и" since
+    it learned Cyrillic; the in-text grammar joined on "and" and "&"
+    alone, so "(Иванов и Петров 2021)" was a citation of Петров — a
+    work the list does not hold — and Иванов's entry had no mention."""
+    from docxkit._cite_grammar import find_citations
+
+    (found,) = find_citations(text)
+
+    assert (found.authors, found.surname, found.year) == (
+        authors, "Иванов", "2021")
+
+
+def test_a_Russian_chain_is_LINKED_to_the_entry_it_names():
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Длинный вводный абзац, чтобы аудит не принял его за "
+                 "титульный блок статьи: в нём достаточно обычных слов."))
+        + para(run("Так показано (Иванов и Петров 2021), а также "
+                   "(Сидоров и др. 2019)."))
+        + para(run("Литература"))
+        + para(run("Иванов, И. и Петров, П. (2021). Название. Журнал."))
+        + para(run("Сидоров, С., Кузнецов, К. и Попов, П. (2019). "
+                   "Название. Журнал.")))
+
+    report = link_all(parts, heading="Литература")
+    issues, stats = audit_links(parts, heading="Литература")
+
+    assert sorted(report.linked) == ["Ivanov2021 @ ¶2", "Sidorov2019 @ ¶2"]
+    assert report.unmatched == [], report.format()
+    assert issues == []
+    assert (stats["mentions"], stats["mentions_linked"]) == (2, 2)
+
+
+def test_a_word_that_only_STARTS_with_the_joiner_joins_nothing():
+    """It is a joiner as a word of its own. "или" — "or" — is not one."""
+    from docxkit._cite_grammar import find_citations
+
+    (found,) = find_citations("Это Иванов или Петров (2021) показал.")
+
+    assert (found.authors, found.surname) == ("Петров", "Петров")
+
+
 # --- the whole sweep of 2026-09-15 ------------------------------------
 
 

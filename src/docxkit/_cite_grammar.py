@@ -71,9 +71,20 @@ _SURNAME = (rf"\b(?:{_PREFIX}\s+|{_LEAD}\s+)*{_NAME}"
 # citation was invisible to the finder. :func:`lead_surname` drops the
 # suffix again for the key; the SPAN keeps it, because it is what the
 # sentence says.
+#
+# The word that joins the last author on, and the phrase that stands for
+# the rest of them — each with its Russian twin, "и" and "и др.". The
+# entry reader has split a Russian author field on "и" since it learned
+# Cyrillic (`_AUTHOR_SEP_RE`), and the in-text grammar joined on "and"
+# and "&" alone: "(Иванов и Петров 2021)" was a citation of Петров, a
+# work the list does not hold, and Иванов's entry had no mention
+# (review, 2026-12-20). ONE spelling of each, for the four patterns
+# that have to agree on where an author ends.
+_AND = r"(?:and|&|и)"
+_ET_AL = r"(?:et\s+al|и\s+др)"
 _AUTHORS = (rf"{_SURNAME}"
-            r"(?:\s+et\s+al\.?)?"
-            rf"(?:(?:,\s+|,?\s+(?:and|&)\s+){_SURNAME})*"
+            rf"(?:\s+{_ET_AL}\.?)?"
+            rf"(?:(?:,\s+|,?\s+{_AND}\s+){_SURNAME})*"
             r"(?:['’]s)?")
 _YEAR = r"\d{4}[a-z]?"
 _YEAR_RE = re.compile(_YEAR)
@@ -203,7 +214,7 @@ DISCOURSE_LEADS = frozenset({
 _LEAD_ADVERB_RE = re.compile(r"^([A-ZÀ-ÿĀ-ſ][a-zà-ÿā-ſ]+),\s+(.+)$",
                              re.DOTALL)
 # Where one author ends and the next begins, in an in-text chain.
-_CHAIN_SPLIT_RE = re.compile(r",|\s+(?:and|&)\s+|\s+et\s+al")
+_CHAIN_SPLIT_RE = re.compile(rf",|\s+{_ET_AL}|\s+{_AND}\s+")
 # The possessive that ends a name in prose but never in a bibliography:
 # "Becker's" straight or typographic, and the plural "the Smiths' (2019)".
 _POSSESSIVE_RE = re.compile(r"['’]s?$")
@@ -700,7 +711,7 @@ def extend_to_name(text: str, c: Citation, name: str) -> Citation:
 
 #: where one author ends and the NEXT begins — the same separators
 #: :data:`_AUTHORS` joins a chain with, read left to right
-_FIRST_SEP_RE = re.compile(r",\s+|,?\s+(?:and|&)\s+")
+_FIRST_SEP_RE = re.compile(rf",\s+|,?\s+{_AND}\s+")
 
 
 def _drop_ignored_head(authors: str, ignore: Collection[str]) -> str:
@@ -885,8 +896,8 @@ def _patterns_for(names: tuple[str, ...]) -> tuple[re.Pattern[str],
                      sorted({n for n in names if n}, key=len, reverse=True))
     surname = rf"(?:{known}|{_SURNAME})"
     authors = (rf"{surname}"
-               r"(?:\s+et\s+al\.?)?"
-               rf"(?:(?:,\s+|,?\s+(?:and|&)\s+){surname})*"
+               rf"(?:\s+{_ET_AL}\.?)?"
+               rf"(?:(?:,\s+|,?\s+{_AND}\s+){surname})*"
                r"(?:['’]s)?")
     return (re.compile(rf"({authors})\s+({_YEARS})(?=\s*(?:[;,]|$))"),
             re.compile(rf"({authors})\s+\(({_YEARS})"
