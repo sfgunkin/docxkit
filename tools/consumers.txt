@@ -185,6 +185,7 @@ docxkit.footnotes	sizes
 docxkit.house	Rules
 docxkit.house	apply
 docxkit.house	audit
+docxkit.hygiene	prune_media
 docxkit.hygiene	restore_math_glyphs
 docxkit.hygiene	restore_parts
 docxkit.hygiene	smarten
@@ -246,6 +247,7 @@ docxkit.tables	set_result
 docxkit.tables	set_row
 docxkit.tables	superscript_stars
 docxkit.tables	tables_after
+docxkit.tables	update
 docxkit.testing	DOCUMENT
 docxkit.testing	FOOTNOTES
 docxkit.testing	latest_version
