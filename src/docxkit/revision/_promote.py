@@ -402,12 +402,24 @@ def promote(paper: Paper, batch: str | Path | None = None,
     # other one (it stood after the stamp until the review of
     # 2026-12-20, and a stamp that could not be written left the
     # manuscript promoted with no line).
-    _ledger.record(paper, _ledger.PROMOTED,
-                   batch=batch.name,
-                   batch_sha256=_guard.sha256(batch),
-                   replaced_sha256=live_hash,
-                   onto=live.name, base_sha256=base_hash,
-                   redline=redline.name, rescue=rescue.name)
+    #
+    # And a line that cannot be written must not cost the stamp in its
+    # turn (recheck of 2026-12-20, P8): the batch has LANDED, so each
+    # half of the record is attempted whatever the other did, and what
+    # failed is said afterwards, with the fact that the promote
+    # happened in front of it.
+    unwritten: OSError | None = None
+    try:
+        _ledger.record(paper, _ledger.PROMOTED,
+                       batch=batch.name,
+                       batch_sha256=_guard.sha256(batch),
+                       replaced_sha256=live_hash,
+                       onto=live.name, base_sha256=base_hash,
+                       redline=redline.name, rescue=rescue.name)
+    except OSError as exc:
+        unwritten = exc
+    no_line = (f"the ledger line was not written "
+               f"({type(unwritten).__name__}: {unwritten})")
 
     # The stamp goes with the bytes. The manuscript now IS the batch, and
     # the batch's stamp describes it exactly; the one it was carrying —
@@ -421,13 +433,24 @@ def promote(paper: Paper, batch: str | Path | None = None,
     except (OSError, DocxKitError) as exc:
         raise ProtocolError(
             f"{live.name} HAS been promoted — it is {batch.name} byte for "
-            f"byte, the ledger says so, and {rescue.name} holds the file "
+            f"byte, {'the ledger says so' if unwritten is None else no_line}"
+            f", and {rescue.name} holds the file "
             f"it replaced — but the batch's stamp could not be put beside "
             f"it ({type(exc).__name__}: {exc}). Until it is, "
             f"`guard.check` reads {live.name} by whatever stamp was there "
             f"before: free {_guard.stamp_path(live).name} and copy "
             f"{_guard.stamp_path(batch).name} over it. Do not promote "
             f"again.") from exc
+    if unwritten is not None:
+        beside = (f"{stamp.name} beside it is the batch's" if stamp
+                  else "no other file's stamp is left beside it")
+        raise ProtocolError(
+            f"{live.name} HAS been promoted — it is {batch.name} byte for "
+            f"byte, {beside}, and {rescue.name} holds the file it replaced "
+            f"— but {no_line}. {redline.name} in {paper.redline_dir.name}/ "
+            f"is the record of what was promoted; free "
+            f"{_ledger.ledger_path(paper).name} for the next event. Do not "
+            f"promote again.") from unwritten
 
     # only after the promote has landed: a prune that ran first could
     # delete the one copy this promote was about to need. Redlines are

@@ -2645,6 +2645,82 @@ def test_a_promote_that_LANDED_is_in_the_ledger_whatever_fails_after(
     (event,) = [json.loads(line) for line in _ledger.ledger_path(
         project).read_text(encoding="utf-8").splitlines()]
     assert event["event"] == _ledger.PROMOTED
+    assert "the ledger says so" in str(caught.value)
+
+
+def _ledger_refuses(monkeypatch) -> None:
+    from docxkit.revision import _ledger
+
+    def _record(*_a, **_k):
+        raise PermissionError(13, "Access is denied", "ledger.jsonl")
+
+    monkeypatch.setattr(_ledger, "record", _record)
+
+
+def test_a_LEDGER_that_cannot_be_written_does_not_cost_the_stamp(
+        project, monkeypatch):
+    """Recheck of 2026-12-20 (P8). The ledger line was moved in front of
+    the stamp so that a failing stamp could not cost the line — and a
+    failing ledger then cost the stamp: the manuscript was the batch,
+    the stamp beside it still described the file before, and a bare
+    PermissionError said none of it. Once the batch has landed the
+    stamp is carried whatever the ledger does, and the refusal says the
+    promote HAPPENED, which half of the record is missing, and why."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    guard.stamp(project.batch, base_sha256=guard.sha256(project.prev))
+    stale = guard.stamp_path(project.working)
+    stale.write_text(json.dumps({"sha256": "0" * 64}), encoding="utf-8")
+    _ledger_refuses(monkeypatch)
+
+    with pytest.raises(ProtocolError, match="HAS been promoted") as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    (rescue,) = revision.rescues(project)
+    assert "the ledger line was not written" in said
+    assert "PermissionError" in said and rescue.name in said
+    assert "the ledger says so" not in said
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    assert json.loads(stale.read_text(encoding="utf-8"))["sha256"] == (
+        guard.sha256(project.working)), "the stale stamp is still beside it"
+    assert guard.check(project.working) is None
+
+
+def test_an_UNSTAMPED_batch_whose_ledger_line_failed_leaves_no_stale_stamp(
+        project, monkeypatch):
+    """`carry` has nothing to carry and removes the stamp of the file
+    that is gone; the refusal says that, and not "its stamp"."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    stale = guard.stamp_path(project.working)
+    stale.write_text(json.dumps({"sha256": "0" * 64}), encoding="utf-8")
+    _ledger_refuses(monkeypatch)
+
+    with pytest.raises(ProtocolError, match="HAS been promoted") as caught:
+        revision.promote(project)
+
+    assert "no other file's stamp is left beside it" in str(caught.value)
+    assert not stale.exists()
+
+
+def test_BOTH_halves_of_the_record_failing_are_both_said(project,
+                                                         monkeypatch):
+    """Neither failure hides the other, and neither claims what the
+    other lost: no "the ledger says so" when it does not."""
+    def _carry(_src, _dst):
+        raise PermissionError(13, "Access is denied", "the stamp")
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    _ledger_refuses(monkeypatch)
+    monkeypatch.setattr(guard, "carry", _carry)
+
+    with pytest.raises(ProtocolError, match="HAS been promoted") as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    assert "the ledger line was not written" in said
+    assert "stamp could not be put beside it" in said
+    assert "the ledger says so" not in said
+    assert project.working.read_bytes() == project.batch.read_bytes()
 
 
 def _bytes_hashing(*, below: str) -> bytes:
