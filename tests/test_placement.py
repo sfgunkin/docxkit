@@ -3744,6 +3744,9 @@ def _anchors(prose: str) -> dict[placement.Label, str]:
     ("Tables 2–4 report the main results.", {2, 3, 4}),
     ("Tables 2-4 report the main results.", {2, 3, 4}),
     ("Tables 1, 3–4 report the main results.", {1, 3, 4}),
+    # "pp." before a page number is "pages", not percentage points, so
+    # the 3 is a table (second review of the fixes, 2026-12-20)
+    ("See Tables 2 and 3 pp. 40–45 of the annex.", {2, 3}),
 ])
 def test_every_member_of_a_LIST_is_mentioned_where_the_list_is(
         sentence, members):
