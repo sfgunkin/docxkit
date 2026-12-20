@@ -25,6 +25,7 @@ from ._cite_grammar import (
     reference_bounds,
     references,
     resolve_lead,
+    year_list_tile,
 )
 from ._cite_repair import (
     _marker_spans,
@@ -588,7 +589,8 @@ def balanced_span(text: str, at: int, end: int) -> str | None:
 def _span_findings(links: dict[str, list[tuple[int, str]]],
                    bookmarks: dict[str, int],
                    where: Callable[[int], str],
-                   texts: list[str] | None = None) -> list[_Finding]:
+                   texts: list[str] | None = None,
+                   notes: dict[int, str] | None = None) -> list[_Finding]:
     """Links whose label does not close what it opens.
 
     A BROKEN one is reported elsewhere and reported first: an anchor
@@ -596,6 +598,11 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
     saying both would be two lines about one repair. So this asks only
     of links that are otherwise sound — where the anchor is fine and the
     blue is wrong.
+
+    And not of the end tiles of a narrative YEAR LIST, which hold one
+    bracket each by construction (:func:`_cite_grammar.year_list_tile`).
+    `notes` is each note store's text under its `_NOTE_AT` sentinel, so
+    a tile in a footnote is read against the words around it too.
     """
     out: list[_Finding] = []
     for anchor, sites in sorted(links.items()):
@@ -603,6 +610,10 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
             continue
         for i, label in sites:
             if not (bracket := unbalanced_span(label)):
+                continue
+            around = (notes or {}).get(i) if i < 0 else (
+                texts[i] if texts is not None and i < len(texts) else None)
+            if around is not None and year_list_tile(around, label):
                 continue
             # WHERE the boundary went wrong, which the message used to
             # assert one way for both. An unmatched bracket means the
@@ -1192,7 +1203,10 @@ def _audit_findings(parts: Parts, *,
         unreached=unreached, missing=names_a_missing_entry)
     link_issues, broken = _link_findings(links, bookmarks, empty, where)
     issues += link_issues
-    issues += _span_findings(links, bookmarks, where, texts)
+    issues += _span_findings(
+        links, bookmarks, where, texts,
+        {at: visible_text(parts[part].decode("utf-8"))
+         for part, at in _NOTE_AT.items() if parts.get(part)})
     issues += _bracketed_findings(links, bookmarks, where)
     issues += _off_link_findings(parts, where)
     issues += _self_link_findings(parts, bookmarks, where)

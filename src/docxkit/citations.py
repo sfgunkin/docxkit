@@ -79,6 +79,7 @@ from ._cite_grammar import references as references
 from ._cite_grammar import resolve_lead as resolve_lead
 from ._cite_grammar import strip_lead as strip_lead
 from ._cite_grammar import wrap_visible_span as wrap_visible_span
+from ._cite_grammar import year_list_tile as year_list_tile
 
 # re-exported from _cite_repair: `as` form marks it deliberate
 from ._cite_repair import delete_bookmark as delete_bookmark
@@ -145,6 +146,7 @@ __all__ = [
     "unlink_by_anchor",
     "wrap_link_in_bookmark",
     "wrap_visible_span",
+    "year_list_tile",
 ]
 
 

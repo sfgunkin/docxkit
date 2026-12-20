@@ -208,6 +208,62 @@ def test_span_findings_says_WHICH_WAY_off_a_label_it_can_find_once():
     assert f'"{long[:48]}"' in found["Oecd2019"].message
 
 
+def test_the_TILES_of_a_narrative_year_list_are_not_unbalanced_spans():
+    """"Sen (1985, 1992)" is two works, and the grammar cuts it at the
+    comma on purpose — "Sen (1985" and "1992)" — because two links over
+    the same words would be a DOUBLED LINK. `link_all` writes exactly
+    that, and this audit then called both links damaged: two findings a
+    paper could not clear, on the builder's own output."""
+    from conftest import make_parts, note, notes, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Sen (1985, 1992) argued this, and Rowe (1987, 1990, "
+                 "1997) agreed."))
+        + para(run("References"))
+        + "".join(para(run(f"Rowe, J. ({y}). T. J."))
+                  for y in (1987, 1990, 1997))
+        + "".join(para(run(f"Sen, A. ({y}). T. J.")) for y in (1985, 1992)),
+        footnotes=notes("footnotes",
+                        note("See Deaton (2013, 2015) on this.")))
+    link_all(parts)
+
+    issues, _ = audit_links(parts)
+
+    assert [i for i in issues if i.startswith("UNBALANCED")] == []
+
+
+@pytest.mark.parametrize(("text", "label"), [
+    ("As Sen (1985, 1992) argued", "Sen (1985"),
+    ("As Sen (1985, 1992) argued", "1992)"),
+    ("Rowe (1987, 1990, 1997) agreed", "Rowe (1987"),
+    ("Rowe (1987, 1990, 1997) agreed", "1997)"),
+    ("Sen (1985a,1985b) argued", "1985b)"),
+])
+def test_a_tile_is_known_by_the_YEAR_LIST_around_it(text, label):
+    from docxkit._cite_grammar import year_list_tile
+
+    assert year_list_tile(text, label)
+
+
+@pytest.mark.parametrize(("text", "label"), [
+    # the damage the finding exists for: nothing but ")" follows
+    ("Modigliani (1986) and then", "Modigliani (1986"),
+    ("see (Klimaviciute and Pestieau 2023) here", "Pestieau 2023)"),
+    # a locator is not a second work
+    ("Sen (1999, 45) wrote", "Sen (1999"),
+    # the label must END at the year, and open nothing else
+    ("Sen (1985, 1992) argued", "As (Sen (1985"),
+    ("a list (1985, 1992) of years", "92)"),
+    ("no such label here (1985, 1992)", "Sen (1985"),
+])
+def test_what_is_NOT_a_tile_is_still_reported(text, label):
+    from docxkit._cite_grammar import year_list_tile
+
+    assert not year_list_tile(text, label)
+
+
 # --- the whole audit, where a rule reads the document ------------------------
 
 

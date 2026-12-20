@@ -629,6 +629,46 @@ def _per_year(authors: str, years: str, *, at: int, years_at: int,
         narrative=narrative) for i, m in enumerate(found)]
 
 
+#: The two END tiles of a narrative year list, as :func:`_per_year` cuts
+#: them, each with the context that makes it one: "Sen (1985" is a tile
+#: when more years and the closing bracket follow it, "1992)" when an
+#: opened list of years runs up to it. The last tile "takes whatever
+#: closed the match", so it may carry the narrative form's locator.
+_TILE_OPENS_RE = re.compile(rf"\({_YEAR}$")
+_TILE_GOES_ON_RE = re.compile(rf"(?:\s*,\s*{_YEAR})+(?:,\s+pp?\.[^()]*)?\)")
+_TILE_CLOSES_RE = re.compile(rf"{_YEAR}(?:,\s+pp?\.[^()]*)?\)")
+_TILE_CAME_FROM_RE = re.compile(rf"\({_YEAR}(?:\s*,\s*{_YEAR})*\s*,\s*$")
+
+
+def year_list_tile(text: str, label: str) -> bool:
+    """Is `label`, somewhere in `text`, one tile of a narrative year list?
+
+    "Sen (1985, 1992)" is two works under two links, and the links TILE
+    the group — "Sen (1985" and "1992)" — because overlapping ones would
+    be a DOUBLED LINK (:func:`_per_year`). Each end tile holds one
+    bracket of the pair, which is also what a damaged span looks like,
+    and `audit_links` reported both halves of every such citation as
+    UNBALANCED SPAN on the output of `link_all` itself (review,
+    2026-12-20). The label cannot tell the two apart; what stands NEXT
+    to it can, and this reads that with the grammar's own year.
+
+    Middle tiles ("1990" of three) are balanced and never asked about.
+    """
+    found: list[int] = []
+    at = text.find(label) if label else -1
+    while at >= 0:
+        found.append(at)
+        at = text.find(label, at + 1)
+    first = _TILE_OPENS_RE.search(label)
+    if first is not None and "(" not in label[:first.start()] \
+            and ")" not in label:
+        return any(_TILE_GOES_ON_RE.match(text, at + len(label))
+                   for at in found)
+    if _TILE_CLOSES_RE.fullmatch(label):
+        return any(_TILE_CAME_FROM_RE.search(text[:at]) for at in found)
+    return False
+
+
 #: The in-text scanner, told what the reference list already knows.
 #:
 #: The grammar cannot read a surname of two capitalised words on its
