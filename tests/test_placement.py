@@ -3547,3 +3547,46 @@ def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
 
     assert spacing is not None
     assert spacing.get(NS + "before") == "160"
+
+
+PAGE_BREAKS = {
+    "a page break": '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    "a column break": '<w:p><w:r><w:br w:type="column"/></w:r></w:p>',
+    "pageBreakBefore": "<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>",
+}
+
+
+@pytest.mark.parametrize("breaker", PAGE_BREAKS.values(), ids=PAGE_BREAKS)
+def test_a_PAGE_BREAK_under_a_table_is_not_the_tables_to_take(breaker):
+    """A paragraph with no text under a table is a spacer, and travels.
+    One whose whole content is a page break is the author's, and says
+    where the next page starts: it went with the table to its mention,
+    and the page that followed the table's old place lost its break
+    (review, 2026-12-20)."""
+    out, rep = placement.place(parts(
+        P("Table 1 reports means.") + P("Other prose.")
+        + P("Table 1. Means") + TBL("a") + breaker + P("More prose.")),
+        fit=False, space=False)
+    xml = out["word/document.xml"].decode()
+
+    assert rep.placements[0].moved
+    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
+                          "tbl:a", "p:Other prose.", "p:", "p:More prose."]
+    mark = next(m for m in ('w:type="page"', 'w:type="column"',
+                            "pageBreakBefore") if m in breaker)
+    assert xml.index("Other prose.") < xml.index(mark) < xml.index("More")
+
+
+def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
+    """The spacer under a table is the block's, as it always was, and a
+    plain `w:br` is a line break: nothing about the page."""
+    out, _ = placement.place(parts(
+        P("Table 1 reports means.") + P("Other prose.")
+        + P("Table 1. Means") + TBL("a")
+        + "<w:p/>" + "<w:p><w:r><w:br/></w:r></w:p>"
+        + '<w:p><w:pPr><w:pageBreakBefore w:val="0"/></w:pPr></w:p>'
+        + P("More prose.")), fit=False, space=False)
+
+    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
+                          "tbl:a", "p:", "p:", "p:", "p:Other prose.",
+                          "p:More prose."]
