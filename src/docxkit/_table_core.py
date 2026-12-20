@@ -32,6 +32,7 @@ from ._xml import (
     grid_cols,
     live_properties,
     normalize_glyphs,
+    own_child,
     own_properties,
     set_run_property,
     set_run_text,
@@ -1359,6 +1360,20 @@ def _rows_replaced(xml: str, table: Table, rows: list[str]) -> str:
     return xml[:table.start] + body + xml[table.end:]
 
 
+def _merges_vertically(tr: str) -> bool:
+    """Does one of the row's OWN cells state a live ``w:vMerge``?
+
+    Read from each cell's own live properties (`_xml.own_child`), so
+    neither a nested table's merge nor the one a ``w:tcPrChange``
+    remembers is this row's.
+    """
+    for tc in cells_of(tr):
+        own = own_properties(tc.group(0), "tcPr")
+        if own is not None and own_child(own[2], "vMerge") is not None:
+            return True
+    return False
+
+
 def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
                  header: int = 1, last: Collection[str] = ()) -> str:
     """Permute a table's data rows by `key`, and PROVE nothing else moved.
@@ -1399,6 +1414,18 @@ def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
     row keeps the slot it has. `header` counts the rows the CALLER can
     see, which is the only reading that survives a deleted row above the
     header.
+
+    **Rows a vertical merge ties are not parted.** A ``w:vMerge`` cell
+    belongs with the rows above or below it, and a continuation cell is
+    empty, so a sort that moved "Poland" out from under "Europe" passed
+    the multiset gate with every group label now over the wrong rows.
+    A reorder that would move anything in a table whose movable rows
+    hold one is refused (review of 2026-12-20).
+
+    **A rule moves with its row.** Borders are cell properties, so the
+    closing rule under the last row, or the rule opening a panel, goes
+    wherever that row goes. Reorder first and rule afterwards
+    (:func:`booktabs`), or rule again.
     """
     table = _fresh(xml, table, "reorder_rows")
     body = xml[table.start:table.end]
@@ -1427,6 +1454,16 @@ def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
     tail = [i for i, c in enumerate(cells) if c and c[0] in last]
     order = [i for i in range(len(movable)) if i not in tail]
     order.sort(key=lambda i: key(cells[i]))
+    if [movable[i] for i in order + tail] != movable:
+        tied = next((slot for slot, tr in zip(slots, movable, strict=True)
+                     if _merges_vertically(tr)), None)
+        if tied is not None:
+            raise AnchorError(
+                f"reordering table {table.index} would part rows a "
+                f"vertical merge ties together: document row {tied} holds "
+                f"a w:vMerge cell, and the cell it continues (or the ones "
+                f"continuing it) would be left under another row. Unmerge "
+                f"the column, or reorder the groups by hand")
     rows = list(trs)
     for slot, i in zip(slots, order + tail, strict=True):
         rows[slot] = movable[i]
@@ -1498,12 +1535,19 @@ def clone_row(xml: str, table: Table, index: int, *, count: int = 1) -> str:
     count=4)`` is the block above spelled without counting the rows.
 
     Offsets move, so re-read the table before the next call — the
-    freshness guard says so if you forget.
+    freshness guard says so if you forget. A table with tracked changes
+    is refused, as :func:`set_row` refuses one.
     """
     table = _fresh(xml, table, "clone_row")
     if count < 1:
         raise AnchorError(f"clone_row: count must be at least 1, not {count}")
     body = xml[table.start:table.end]
+    # `index` counts `table.rows`, which is a VIEW, and is applied below
+    # to the document's rows: with a tracked-deleted row above it the
+    # row copied was not the row asked for, and the copy of a deleted
+    # row changes nothing a reader of the final text sees (review of
+    # 2026-12-20). The copy would also repeat the revision's `w:id`.
+    _refuse_revisions(body, table, "clone_row in")
     trs = [tr.group(0) for tr in rows_of(body)]
     index = _row_at(table, len(trs), index, "clone")
     rows = list(trs)

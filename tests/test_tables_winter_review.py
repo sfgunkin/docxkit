@@ -113,3 +113,65 @@ def test_render_value_called_directly_holds_the_same_line():
     assert tables._render_value("0.32**", math.nan) == ""
     with pytest.raises(ValueError, match="not a finite number"):
         tables._render_value("0.32**", math.inf)
+
+
+# --- tables-2: rows tied by a vertical merge do not move apart --------------
+
+RESTART, CONTINUE = '<w:vMerge w:val="restart"/>', "<w:vMerge/>"
+REGIONS = doc(tbl(
+    tr(tc("Region"), tc("Country"), tc("AFI")),
+    tr(tc("Europe", RESTART), tc("Albania"), tc("0.1")),
+    tr(tc("", CONTINUE), tc("Poland"), tc("0.3")),
+    tr(tc("Asia", RESTART), tc("China"), tc("0.4")),
+    tr(tc("", CONTINUE), tc("Nepal"), tc("0.2"))))
+
+
+def test_reorder_rows_REFUSES_to_part_rows_a_vertical_merge_ties():
+    """Sorted by value, "Poland" left "Europe" and its continuation cell
+    hung under whatever row came to stand above it — and the multiset
+    gate passed, because a continuation cell is empty in every order."""
+    table = only(REGIONS)
+    assert table.grid_rows(REGIONS)[2] == ["Europe", "Poland", "0.3"]
+
+    with pytest.raises(AnchorError, match="row 1 holds a w:vMerge"):
+        tables.reorder_rows(REGIONS, table, key=lambda c: float(c[2]))
+
+
+def test_reorder_rows_that_moves_nothing_is_not_a_refusal():
+    """The rows are already in country order: nothing is parted."""
+    out = tables.reorder_rows(REGIONS, only(REGIONS), key=lambda c: 0)
+
+    assert out == REGIONS
+
+
+def test_reorder_rows_still_sorts_under_a_merged_HEADER():
+    """A stub cell merged down a two-row header ties header rows, and
+    those stay put: the data rows below it sort as they always did."""
+    xml = doc(tbl(
+        tr(tc("Country", RESTART), tc("AFI"), tc("Gap")),
+        tr(tc("", CONTINUE), tc("(1)"), tc("(2)")),
+        tr(tc("Poland"), tc("0.3"), tc("1")),
+        tr(tc("Albania"), tc("0.1"), tc("2"))))
+
+    out = tables.reorder_rows(xml, only(xml), key=lambda c: c[0], header=2)
+
+    assert [row[0] for row in only(out).rows] == ["Country", "", "Albania",
+                                                 "Poland"]
+
+
+# --- tables-3: a row index on a redline is not a row of the view ------------
+
+def test_clone_row_REFUSES_a_table_with_tracked_changes():
+    """`index` was applied to the document's rows while `Table.rows`
+    counts the view's: with a deleted row above it, the row asked for
+    was not the row copied — the DELETED one was, so the final view did
+    not change at all and the original view gained a row."""
+    deleted = '<w:del w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"/>'
+    xml = doc(tbl(tr(tc("Country"), tc("AFI")),
+                  tr(tc("Albania"), tc("0.1"), trpr=deleted),
+                  tr(tc("Bosnia"), tc("0.2")), grid=2))
+    table = only(xml)
+    assert table.rows[1] == ["Bosnia", "0.2"]
+
+    with pytest.raises(AnchorError, match="tracked changes"):
+        tables.clone_row(xml, table, 1)
