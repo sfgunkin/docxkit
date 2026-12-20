@@ -723,6 +723,17 @@ globals at call time; a split that moved `build` into a half would have
 moved that seam with it, test by test. One seam did move — `BuildReport`
 reads the clock from `_tracked_report.time` — and one test names it.
 
+`hygiene.py` followed on 2026-12-20, cut by AREA rather than by layer:
+`_hygiene_parts` at the bottom (stripping, pruning, and the helpers the
+rest share), then five siblings that read it and not each other —
+`_hygiene_furniture`, `_hygiene_settings`, `_hygiene_comments`,
+`_hygiene_typography`, `_hygiene_maths`. Nothing stayed in the facade.
+The suite rebinds three names on it (`restore_parts`,
+`furniture_changes`, `restore_math_glyphs`), and each is read by
+`tracked` as `_hygiene.<name>`, so the fakes still land; no half calls
+any of the three by name, and `tests/test_parts_gaps.py` holds that. A
+test that rebinds a hygiene name some HALF reads must name the half.
+
 Two things made the split safe to take, and both are worth reusing:
 
 * **Characterization tests first.** The eleven that existed are what

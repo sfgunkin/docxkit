@@ -344,6 +344,81 @@ def test_remap_leaves_unmapped_ids_alone():
 # ---------------------------------------------------------------- hygiene ---
 
 
+# `hygiene.py` was one file of 2,331 lines until 2026-12-20 and is a
+# facade over six halves since. The import path is the API the papers
+# build against, and `tracked`, `cli`, the oracles and this suite reach
+# its private helpers through it too.
+
+#: Everything the module's namespace held the day before the split, bar
+#: the standard library: what it defined and what it had imported from
+#: `_xml`, `package` and `errors`.
+_HYGIENE_NAMES = """
+    CARRIED_PROPERTIES COMMENTS COMMENT_RANGE_START_RE
+    COMMENT_REFERENCE_RE CORE_PART CUSTOM_XML DOCUMENT Furniture
+    MATH_DOWNGRADES NOTE_LEADS PARA_RE P_TAG_RE PackageError Parts
+    SmartenReport SpacingReport T_PARTS_RE _AFTER_TRACK _BEFORE_TRACK
+    _CLOSING_SINGLE_RE _COMMENT_RE _CONTENT_TYPES _CORE_CT _CORE_REL_TYPE
+    _DOC_RELS _ELISION_RE _EMPTY_CORE _FALLBACK_CLOSE _FALLBACK_OPEN_RE
+    _HDR_FTR_RE _ID_RE _MARK_RPR_RE _MATH_T_RE _OBJECTS _OMATH_RE
+    _ON_OFF_FALSE _OPENS_AFTER _PKG_RELS _REVISION_VIEW_RE
+    _SECTION_DEFAULTS _SECTION_PROPS _SECT_REF_RE _SETTINGS
+    _SPACING_OPEN_RE _TRACK
+    _TRACK_ANY_RE _TRACK_ON_RE _VIEW_RE _WT_RE _append_before_close
+    _as_utf8 _balanced_end _comment_counts _comment_key _comment_note
+    _comment_paragraphs _declared_before _declined _dedupe_comment_keys
+    _downgraded _drop_comment_anchors _drop_fallbacks _first_opens
+    _free_rid _furniture_map _furniture_print _inherited
+    _is_equation_carrier _is_heading _is_note _is_rels _joined _live_ppr
+    _opens_a_quote _own_children _own_elements _own_spacing _page_switches
+    _part_of_rid _prints_of _put_back _reached _references
+    _restore_by_equation _restore_section_references _rid_for
+    _section_bound _section_refs _section_spans _set_before _smarten_para
+    _source_type _switched_on _typed_ref _unambiguous _unrename_furniture
+    carry_properties core_property dedupe_comments element_spans escape
+    furniture furniture_changes furniture_pages furniture_slots
+    hidden_markup keep_tracking live_properties live_section
+    mask_volatile_fields next_rid own_properties prune_media relationships
+    rels_name renumbered_furniture restore_math_glyphs restore_parts
+    section_properties set_core_property set_para_property show_markup
+    smarten smarten_parts strip_parts table_spacing target_of text_parts
+    unrenumber_furniture visible_text
+""".split()  # noqa: SIM905  a list of 130 literals reads worse
+
+_HYGIENE_HALVES = ("_hygiene_parts", "_hygiene_furniture",
+                   "_hygiene_settings", "_hygiene_comments",
+                   "_hygiene_typography", "_hygiene_maths")
+
+
+def test_the_hygiene_facade_still_offers_every_name():
+    import docxkit.hygiene as H
+    assert len(_HYGIENE_NAMES) == 130
+    gone = [n for n in (*_HYGIENE_NAMES, *H.__all__) if not hasattr(H, n)]
+    assert not gone, f"{gone} vanished from the facade"
+
+
+def test_a_name_REBOUND_on_the_hygiene_facade_has_no_caller_in_a_half():
+    """The suite rebinds three functions on `docxkit.hygiene` to fake a
+    stage of `tracked.build`, which reads each as `_hygiene.<name>` and
+    so sees the fake. A half that called one of them by its own name
+    would go on calling the real one — and nothing would say so. None
+    does; this holds that, and it is the condition for moving any of
+    the three out of the half its callers are in."""
+    import ast
+    from pathlib import Path
+
+    import docxkit
+    rebound = {"restore_parts", "furniture_changes", "restore_math_glyphs"}
+    src = Path(docxkit.__file__).parent
+    read = 0
+    for half in _HYGIENE_HALVES:
+        tree = ast.parse((src / f"{half}.py").read_text(encoding="utf-8"))
+        names = [n.id for n in ast.walk(tree) if isinstance(n, ast.Name)]
+        read += len(names)
+        assert not rebound & set(names), (
+            f"{half} calls {sorted(rebound & set(names))} by name")
+    assert read > 2000, f"only {read} names — is the walk reading?"
+
+
 def _with_custom_xml() -> dict[str, bytes]:
     parts = make_parts(para(run("body")))
     parts["customXml/item1.xml"] = b"<b:Sources/>"
