@@ -1476,3 +1476,32 @@ def test_m_nor_switched_OFF_is_a_variable_again():
     off = '<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>'
 
     assert face(off) == "i"
+
+
+# ------------------- the alignment point of an m:eqArr (review 12-20) ----
+
+def _eqarr(*lines: str) -> str:
+    return ("<m:eqArr>" + "".join(f"<m:e>{line}</m:e>" for line in lines)
+            + "</m:eqArr>")
+
+
+def test_the_ampersand_of_an_equation_array_is_its_ALIGNMENT_point():
+    r"""In an `m:eqArr` the `&` in a run's text is where the lines align
+    — what `aligned` spells `&`. It was escaped like any other
+    ampersand, `\&`, which prints a literal "&" in every line and
+    aligns nothing."""
+    arr = omath(_eqarr(mr("y&amp;=ax"), mr("z&amp;=bw")))
+
+    assert to_latex(arr) == r"\begin{aligned} y&=ax \\ z&=bw \end{aligned}"
+
+
+def test_an_ampersand_anywhere_ELSE_is_still_a_character():
+    r"""Outside an array, after one, and in the array's own `\text{}`
+    — where Word, too, reads it as the character."""
+    text = "<m:r><m:rPr><m:nor/></m:rPr><m:t>R&amp;D</m:t></m:r>"
+
+    assert to_latex(omath(mr("a&amp;b"))) == r"a\&b"
+    assert to_latex(omath(_eqarr(mr("y&amp;=x")) + mr("&amp;"))) == (
+        r"\begin{aligned} y&=x \end{aligned}\&")
+    assert to_latex(omath(_eqarr(mr("y&amp;=") + text))) == (
+        r"\begin{aligned} y&=\text{R\&D} \end{aligned}")

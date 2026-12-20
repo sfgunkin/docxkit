@@ -917,6 +917,19 @@ def _mval_or(el: _Element, path: str, default: str) -> str:
 class _Walker:
     def __init__(self) -> None:
         self.gaps: list[str] = []
+        #: how many `m:eqArr` the walk is inside: there, and only there,
+        #: an ampersand in a run's text is the ALIGNMENT point
+        self.aligning = 0
+
+    def text(self, raw: str) -> str:
+        """A text node's characters, escaped — but for the `&` of an
+        equation array, which is markup: where its lines align, what
+        `aligned` spells `&`. Escaped with the rest it printed a literal
+        ampersand in every line and aligned nothing (review,
+        2026-12-20)."""
+        if self.aligning:
+            return "&".join(_text(piece) for piece in raw.split("&"))
+        return _text(raw)
 
     def children(self, el: _Element) -> str:
         return "".join(self.walk(child) for child in el)
@@ -937,7 +950,7 @@ class _Walker:
             # FINAL view (insertions kept, deletions dropped) rather than
             # silently losing whatever sat inside the wrapper
             if name == "t":
-                return _text(el.text or "")
+                return self.text(el.text or "")
             if name in ("ins", "moveTo", "r", "p", "smartTag"):
                 return self.children(el)
             return ""              # del/moveFrom, bookmarks, proofErr...
@@ -951,7 +964,7 @@ class _Walker:
 
     # --- leaves ------------------------------------------------------------
     def e_t(self, el: _Element) -> str:
-        return _text(el.text or "")
+        return self.text(el.text or "")
 
     def e_r(self, el: _Element) -> str:
         # Through the walker, not `findall("m:t")`: an edited equation
@@ -962,8 +975,14 @@ class _Walker:
         # symbol it had was inside a revision. The walker already knows
         # to keep an insertion and drop a deletion; this now asks it,
         # rather than deciding the same question a second way.
-        body = self.children(el)
         rpr = el.find(f"{{{M_NS}}}rPr")
+        normal = rpr is not None and rpr.find(f"{{{M_NS}}}nor") is not None
+        # normal text is read as characters, an ampersand among them
+        aligning = self.aligning
+        if normal:
+            self.aligning = 0
+        body = self.children(el)
+        self.aligning = aligning
         upright = rpr is not None and (
             rpr.find(f"{{{M_NS}}}nor") is not None
             or _mval(el, "rPr/sty") == "p")
@@ -1093,7 +1112,9 @@ class _Walker:
         return rf"\begin{{matrix}} {body} \end{{matrix}}"
 
     def e_eqArr(self, el: _Element) -> str:
+        self.aligning += 1
         lines = [self.children(e) for e in el.findall(f"{{{M_NS}}}e")]
+        self.aligning -= 1
         body = r" \\ ".join(lines)
         return rf"\begin{{aligned}} {body} \end{{aligned}}"
 
