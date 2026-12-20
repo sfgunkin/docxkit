@@ -1255,6 +1255,59 @@ def link_rest(parts: Parts, *,
     return report
 
 
+def _less_scaffolding(xml: str) -> str:
+    """`xml` without the runs that hold a field marker or instruction."""
+    return RUN_RE.sub(
+        lambda rm: ("" if ("<w:fldChar" in rm.group(0)
+                           or "<w:instrText" in rm.group(0))
+                    else rm.group(0)), xml)
+
+
+def _unwrap_field_links(xml: str,
+                        anchor_re: re.Pattern[str]) -> tuple[str, int]:
+    """One pass of :func:`unlink_by_anchor` over the FIELD form.
+
+    Each matching field is widened to whole runs; its own scaffolding
+    goes — the runs up to and including its ``separate``, and the run of
+    its ``end`` — and what it SHOWED stays exactly as it was.
+
+    Paired by depth (:func:`_xml.fields`), and the result kept whole,
+    because a label can hold a field of its own: a linked caption number
+    is a SEQ inside the HYPERLINK. Read begin-to-first-end, the link
+    stopped at the SEQ's ``end``; every marker and instruction in that
+    span was dropped, so the number went static and the HYPERLINK's own
+    ``end`` was left in the paragraph with no ``begin`` (review,
+    2026-12-20).
+    """
+    from ._xml import INSTR_ANCHOR_RE, fields
+    from .edit import _drop_link_style
+    close = "</w:r>"
+    out: list[str] = []
+    pos = n = 0
+    for f in fields(xml):
+        am = INSTR_ANCHOR_RE.search(f.instr)
+        if f.end < 0 or am is None or not anchor_re.search(am.group(1)):
+            continue
+        s = run_open_before(xml, f.start)
+        e = xml.find(close, f.end)
+        if s < 0 or e < 0 or s < pos:      # the last: nested in one taken
+            continue
+        e += len(close)
+        shown = (e, e)                     # no result: all of it scaffolding
+        if f.result is not None:
+            end_at = xml.rindex("<w:fldChar", f.start, f.end)
+            first = xml.index(close, end_at - len(f.result)) + len(close)
+            shown = (first, max(first, run_open_before(xml, end_at)))
+        out.append(xml[pos:s])
+        out.append(_drop_link_style(
+            _less_scaffolding(xml[s:shown[0]]) + xml[shown[0]:shown[1]]
+            + _less_scaffolding(xml[shown[1]:e])))
+        pos = e
+        n += 1
+    out.append(xml[pos:])
+    return "".join(out), n
+
+
 def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     """Unwrap internal links whose anchor matches `pattern`; drop the
     matching bookmarks.
@@ -1279,13 +1332,7 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     formatting decision, not a linking one.
     """
     anchor_re = re.compile(pattern)
-    from ._xml import (
-        _FIELD_RE,
-        _HYPERLINK_EL_RE,
-        _HYPERLINK_GHOST_RE,
-        INSTR_ANCHOR_RE,
-        INSTR_RE,
-    )
+    from ._xml import _HYPERLINK_EL_RE, _HYPERLINK_GHOST_RE
     from .edit import _drop_link_style
     unwrapped = 0
 
@@ -1307,31 +1354,12 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     xml = _HYPERLINK_EL_RE.sub(_unwrap, xml)
     xml = _HYPERLINK_GHOST_RE.sub(_drop_ghost, xml)
 
-    # field form: widen each matching span to whole runs, then drop the
-    # scaffolding runs (fldChar, instrText) and keep the label runs
-    out: list[str] = []
-    pos = 0
-    for m in _FIELD_RE.finditer(xml):
-        instr = html.unescape("".join(INSTR_RE.findall(m.group(1))))
-        am = INSTR_ANCHOR_RE.search(instr)
-        if am is None or not anchor_re.search(am.group(1)):
-            continue
-        s = run_open_before(xml, m.start())
-        e = xml.find("</w:r>", m.end())
-        if s < 0 or e < 0 or s < pos:      # pragma: no cover - defensive
-            continue
-        e += len("</w:r>")
-        span = RUN_RE.sub(
-            lambda rm: ("" if ("<w:fldChar" in rm.group(0)
-                               or "<w:instrText" in rm.group(0))
-                        else rm.group(0)),
-            xml[s:e])
-        out.append(xml[pos:s])
-        out.append(_drop_link_style(span))
-        pos = e
-        unwrapped += 1
-    out.append(xml[pos:])
-    xml = "".join(out)
+    # The field form, a pass at a time: a matching link inside another
+    # matching link's label overlaps it, and is taken on the next pass.
+    n = -1
+    while n:
+        xml, n = _unwrap_field_links(xml, anchor_re)
+        unwrapped += n
 
     removed = 0
     for bm in list(re.finditer(
