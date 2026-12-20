@@ -1558,3 +1558,138 @@ def test_the_number_cell_of_a_grid_is_read_the_same_way():
     assert display_equations(document(vehicle("(0.21)"))) == []
     out, n = number_displays(document(vehicle("(3a)")))
     assert n == 1 and "<w:t>(3a)</w:t>" in out
+
+
+# --- a bracketed STATISTIC in a table is not a number (review, 12-20) ----
+#
+# The widened forms are also how a regression table prints a t-ratio:
+# with them read in every table, the row [ln(w)] [0.52] [(2.10)] was an
+# equation vehicle, its label a display equation "left inline", and
+# `house.apply` rewrote the spacing above the table (review of the fix,
+# 2026-12-20). In a table they count only in the shape `number_displays`
+# itself writes: ONE row, the number in the LAST cell, and nothing in
+# the others but the maths and empty spacers.
+
+STATISTICS = ["(1.25)", "(2.10)", "(12.34)", "(1a)", "(N-1)", "(2b)"]
+
+
+def _cells(*cells: str) -> str:
+    return "<w:tr>" + "".join(f"<w:tc>{c}</w:tc>" for c in cells) + "</w:tr>"
+
+
+def _regression(label: str) -> str:
+    symbol = para(omath(mr("ln(w)")))
+    return (para(run("The estimates follow."))
+            + "<w:tbl>"
+            + _cells(para(run("Variable")), para(run("Coef.")),
+                     para(run("t")))
+            + _cells(symbol, para(run("0.52")), para(run(label)))
+            + _cells(para(run("N")), para(run("100")), para(run("")))
+            + "</w:tbl>")
+
+
+@pytest.mark.parametrize("label", STATISTICS)
+def test_a_statistic_in_a_REGRESSION_table_numbers_no_equation(label):
+    from docxkit.equations import inline_display, number_displays
+
+    xml = document(_regression(label))
+
+    assert display_equations(xml) == []
+    assert inline_display(xml) == []
+    assert number_displays(xml) == (xml, 0)
+
+
+@pytest.mark.parametrize("label", STATISTICS)
+def test_house_apply_leaves_such_a_table_and_its_lead_in_alone(label):
+    from conftest import make_parts
+
+    from docxkit import house
+
+    parts = make_parts(_regression(label))
+    before = parts["word/document.xml"]
+
+    report = house.apply(parts)
+
+    assert parts["word/document.xml"] == before
+    assert report.lead_ins == 0
+
+
+@pytest.mark.parametrize("row", [
+    # one row, and something else in it than the maths
+    _cells(para(omath(mr("ln(w)"))), para(run("0.52")), para(run("(2.10)"))),
+    _cells(para(omath(mr("y=ax")), run(" where a is the slope")),
+           para(run("(2.1)"))),
+    # the number is not in the LAST cell
+    _cells(para(run("(2.1)")), para(omath(mr("y=ax")))),
+    # no maths at all
+    _cells(para(run("")), para(run("(2.1)"))),
+], ids=["a coefficient beside it", "prose beside the maths",
+        "number first", "no maths"])
+def test_a_ONE_ROW_table_that_is_not_the_grid_shape_is_no_vehicle(row):
+    xml = document("<w:tbl>" + row + "</w:tbl>")
+
+    assert display_equations(xml) == []
+
+
+def test_the_GRID_SHAPE_is_read_with_the_wide_number_statistic_or_not():
+    """The accepted residue: [maths] [(1.25)] in a one-row table is the
+    shape `number_displays` writes for equation (1.25), and the two
+    cannot be told apart — so it is an equation."""
+    from docxkit.equations import number_displays
+
+    for label in ("(1.25)", "(2.1)", "(3a)", "(A-1)"):
+        for spacer in ("", "<w:tc><w:p/></w:tc>"):
+            grid = ("<w:tbl><w:tr>" + spacer + "<w:tc>"
+                    + para(omath(mr("y=ax"))) + "</w:tc><w:tc>"
+                    + para(run(label)) + "</w:tc></w:tr></w:tbl>")
+            xml = document(grid)
+
+            assert len(display_equations(xml)) == 1, (label, spacer)
+            out, n = number_displays(xml)
+            assert n == 1 and f"<w:t>{label}</w:t>" in out
+
+
+def test_the_OLD_forms_number_a_row_of_any_table_as_they_always_did():
+    """(A2) and (A3) share a two-row vehicle in Aging_Well: per row, in
+    any table, for the forms read before the widening."""
+    two = ("<w:tbl>"
+           + _cells(para(omath(mr("a=b"))), para(run("(A2)")))
+           + _cells(para(omath(mr("c=d"))), para(run("(3)")))
+           + "</w:tbl>")
+
+    assert len(display_equations(document(two))) == 2
+
+
+# --- a YEAR after the maths is a citation's, not a number ----------------
+
+@pytest.mark.parametrize("label", ["(2020)", "(2020a)", "(1998)", "(1998b)"])
+def test_a_four_digit_YEAR_in_a_body_paragraph_is_not_a_number(label):
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
+
+    p = para(omath(mr("y=ax")), run(" " + label))
+
+    assert not EQ_NUMBER_RE.fullmatch(label)
+    assert not is_display(p)
+    assert number_displays(document(p)) == (document(p), 0)
+
+
+def test_a_number_of_three_or_five_digits_is_not_a_year():
+    from docxkit.equations import EQ_NUMBER_RE
+
+    assert EQ_NUMBER_RE.fullmatch("(202)")
+    assert EQ_NUMBER_RE.fullmatch("(20200)")
+    assert EQ_NUMBER_RE.fullmatch("(A.2020)")
+
+
+def test_a_statistic_BESIDE_the_maths_in_a_table_cell_is_not_its_number():
+    """The label and its t-ratio typed in one cell, in a row that also
+    holds a column's "(1)": the old forms are all a table reads."""
+    table = ("<w:tbl>"
+             + _cells(para(run("Variable")), para(run("(1)")))
+             + _cells(para(omath(mr("ln(w)")), run(" (2.10)")),
+                      para(run("(1)")))
+             + "</w:tbl>")
+    xml = document(table)
+
+    assert display_equations(xml) == []
+    assert display_equations(xml, in_tables=True) == []
