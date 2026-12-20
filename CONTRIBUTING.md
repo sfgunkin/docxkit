@@ -254,6 +254,19 @@ whole corpus, about six minutes for 3,198 documents. Run all three
 corpus gates before pushing: that day, a branch built without them
 carried a stale `consumers.txt` and three moved goldens to the push.
 
+Since 2026-12-20 the sweep REMEMBERS: a document whose bytes have not
+changed, under a package no file of which has changed, is not read
+again (300 documents: 44 s, then 4 s). The key is the document's bytes
+and one hash of the whole package, this tool, the interpreter and the
+installed distributions — so any edit under `src` empties it, and the
+chain after such an edit runs the corpus in full, as it must. Only a
+clean result is kept; a routine that raised, or a file that would not
+open, runs every time. The count line says how many were remembered
+(`SWEPT 3271 documents (3190 unchanged, from the cache)`), and
+`--findings` records are served the same way. `--no-cache`, or
+`DOCXKIT_SWEEP_CACHE=off`, runs everything; the cache is under
+`%LOCALAPPDATA%\docxkit\sweep-cache`, four code versions deep.
+
 The sweep runs the READERS. For a change to a WRITER — `set_cell`,
 `insert_before`, anything that edits a document — run the writers'
 oracle against the commit before it:

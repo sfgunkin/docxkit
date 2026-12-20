@@ -59,10 +59,13 @@ chain is the only place it can live.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import io
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -101,6 +104,148 @@ from docxkit.testing import read_bytes
 
 SKIP = re.compile(r"~\$|backup|_old|_pre_|\.tmp|userbackup|bak_",
                   re.IGNORECASE)
+
+
+# --- the cache: a document nobody changed, under code nobody changed ----
+#
+# The gate was 340 s of a 486 s chain on 2026-12-20 (3,271 documents),
+# and most runs of it re-read documents that had not changed with code
+# that had not changed either: a second chain after a test-only commit,
+# a push after the chain that preceded it. A result is kept under TWO
+# hashes and nothing else:
+#
+# * the document's BYTES — not its path, size or mtime. OneDrive rewrites
+#   mtimes and a paper is saved under the same name daily; the routines
+#   take the bytes and nothing else, so the bytes are the whole input;
+# * the CODE — every file of the package, this file, the interpreter and
+#   every installed distribution's version. Coarse on purpose: "which
+#   routine reads which module" is a claim nobody can keep true, and a
+#   cache keyed on it would answer for code it never ran. Any edit under
+#   `src` therefore empties the cache, which is right: a gate over
+#   changed code has to run.
+#
+# Only a CLEAN result is kept. A routine that raised, a file that would
+# not open, a zip that is not one: those run again every time, so a
+# failure is always a live one and a locked file is always re-tried.
+# The count line says how many came from the cache, because `ok` over
+# 3,000 documents read and `ok` over 3,000 remembered are different
+# sentences. `--no-cache` (or `DOCXKIT_SWEEP_CACHE=off`) runs everything.
+
+#: Where the cache lives, or `off`. Outside the tree: it is derived, it
+#: is large, and it describes manuscripts.
+CACHE_ENV = "DOCXKIT_SWEEP_CACHE"
+
+#: The parent's code signature, handed to the workers. Computed ONCE,
+#: before the pool starts: a worker that hashed the tree for itself
+#: could hash an edit made after the code it runs was imported.
+_SIGNATURE_ENV = "_DOCXKIT_SWEEP_SIGNATURE"
+
+#: How many code versions' results are kept. Each is a directory of one
+#: small file per document; a branch being worked on makes one per edit.
+KEEP_SIGNATURES = 4
+
+
+def cache_root() -> Path | None:
+    """The cache directory, or None when the cache is off."""
+    raw = os.environ.get(CACHE_ENV, "").strip()
+    if raw.lower() in {"off", "0", "no", "none"}:
+        return None
+    if raw:
+        return Path(raw)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "docxkit" / "sweep-cache"
+
+
+def code_signature(repo: Path | None = None) -> str:
+    """One hash of everything that decides a result but the document."""
+    repo = repo or Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256(sys.version.encode())
+    for dist in sorted(f"{d.metadata['Name']}=={d.version}"
+                       for d in importlib.metadata.distributions()):
+        digest.update(dist.encode())
+    package = repo / "src" / "docxkit"
+    files = sorted(p for p in package.rglob("*")
+                   if p.is_file() and "__pycache__" not in p.parts)
+    for path in [*files, Path(__file__).resolve()]:
+        digest.update(path.name.encode() if path.parent != package
+                      and package not in path.parents
+                      else path.relative_to(package).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()[:24]
+
+
+def _cache_file(kind: str, blob: bytes) -> Path | None:
+    root, signature = cache_root(), os.environ.get(_SIGNATURE_ENV, "")
+    if root is None or not signature:
+        return None
+    return (root / signature / kind
+            / f"{hashlib.sha256(blob).hexdigest()}.json")
+
+
+def cache_get(kind: str, blob: bytes) -> Any:
+    """What `kind` found in these bytes under this code, or None."""
+    path = _cache_file(kind, blob)
+    if path is None:
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["result"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # Absent, torn or foreign: the document simply runs.
+        return None
+
+
+def cache_put(kind: str, blob: bytes, result: object) -> bool:
+    """Keep `result`, if JSON hands back exactly what went in.
+
+    A row holding a tuple would come back a list, and the cached run
+    would then differ from the live one in a way nothing announces. Such
+    a result is not kept, and its document runs every time.
+    """
+    path = _cache_file(kind, blob)
+    if path is None:
+        return False
+    try:
+        text = json.dumps({"result": result}, ensure_ascii=False)
+        if json.loads(text)["result"] != result:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Written beside and renamed: two sessions on one corpus is the
+        # ordinary case, and a reader must never meet half a file.
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def cache_open(*, enabled: bool = True) -> str:
+    """Switch the cache on for this run and its workers; say where.
+
+    Returns the line to print. Older code versions' results are pruned
+    here, oldest first, down to :data:`KEEP_SIGNATURES`.
+    """
+    if not enabled:
+        os.environ[CACHE_ENV] = "off"
+    root = cache_root()
+    if root is None:
+        os.environ.pop(_SIGNATURE_ENV, None)
+        return "  (cache off: every document runs)"
+    signature = code_signature()
+    os.environ[_SIGNATURE_ENV] = signature
+    try:
+        (root / signature).mkdir(parents=True, exist_ok=True)
+        os.utime(root / signature)
+        kept = sorted((p for p in root.iterdir() if p.is_dir()),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in kept[KEEP_SIGNATURES:]:
+            shutil.rmtree(stale, ignore_errors=True)
+    except OSError as exc:
+        os.environ.pop(_SIGNATURE_ENV, None)
+        return f"  (cache unusable, every document runs: {exc})"
+    return f"  (cache: {root / signature})"
 
 
 Routine = Callable[[], object]
@@ -249,6 +394,22 @@ def _scope_size(raw: dict[str, bytes]) -> int:
 Swept = dict[str, Any]
 
 
+def _plain(value: object) -> object:
+    """A routine's result as JSON keeps it: a tuple is a list.
+
+    Applied to the LIVE result, not on the way into the cache, so a
+    document read and a document remembered hand back the same row.
+    `revisions.counts` and `wordcount.count` return tuples; unconverted,
+    :func:`cache_put` refused every row that held one, which was all of
+    them (2026-12-20: 300 documents, 0 kept).
+    """
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
+
+
 def _sweep_job(path: str) -> Swept:
     """Every routine over one document.
 
@@ -259,9 +420,14 @@ def _sweep_job(path: str) -> Swept:
     failures: list[tuple[str, str]] = []
     ms: dict[str, float] = {}
     swept: Swept = {"path": path, "opened": "ok", "why": "", "row": row,
-                    "failures": failures, "ms": ms}
+                    "failures": failures, "ms": ms, "cached": False}
     try:
-        calls = routines(read_bytes(path, skip_if_locked=False))
+        blob = read_bytes(path, skip_if_locked=False)
+        kept = cache_get("sweep", blob)
+        if isinstance(kept, dict):
+            swept.update(row=kept, cached=True)
+            return swept
+        calls = routines(blob)
     except zipfile.BadZipFile as exc:
         # Not a manuscript: a `.docx` with a zip header and no
         # central directory (`SPI_Case-Ezhik-PC.docx`, 2021) made
@@ -280,11 +446,13 @@ def _sweep_job(path: str) -> Swept:
     for name, call in calls.items():
         start = time.perf_counter()
         try:
-            row[name] = call()
+            row[name] = _plain(call())
         except Exception:
             failures.append((name, traceback.format_exc(limit=3)))
             row[name] = "FAIL"
         ms[name] = (time.perf_counter() - start) * 1000
+    if not failures:
+        cache_put("sweep", blob, row)
     return swept
 
 
@@ -322,6 +490,7 @@ def sweep(paths: list[Path], slow_ms: float, jobs: int = 1) -> int:
     anomalies: list[tuple[Path, str]] = []
     timings: dict[str, list[float]] = defaultdict(list)
     results: dict[Path, dict[str, object]] = {}
+    cached = 0
 
     try:
         for i, swept in enumerate(_swept(paths, jobs), 1):
@@ -342,11 +511,13 @@ def sweep(paths: list[Path], slow_ms: float, jobs: int = 1) -> int:
             for name, ms in swept["ms"].items():
                 timings[name].append(ms)
             results[path] = row
+            cached += bool(swept.get("cached"))
             print(f"  paras={row.get('text.final')}"
                   f" tbl={row.get('tables.read_all')}"
                   f" fig={row.get('figures.find_all')}"
                   f" eq={row.get('equations.all')}"
-                  f" cite={row.get('citations.find')}")
+                  f" cite={row.get('citations.find')}"
+                  + ("  (cached)" if swept.get("cached") else ""))
             anomalies.extend((path, a) for a in check(row))
     except BrokenProcessPool as exc:
         # A worker died outright — a crash below Python, or the OS
@@ -358,7 +529,8 @@ def sweep(paths: list[Path], slow_ms: float, jobs: int = 1) -> int:
               f"killed it.")
         return 1
 
-    report(failures, skipped, anomalies, timings, results, slow_ms=slow_ms)
+    report(failures, skipped, anomalies, timings, results, slow_ms=slow_ms,
+           cached=cached)
     return 1 if failures else 0
 
 
@@ -387,12 +559,15 @@ def check(row: dict[str, object]) -> list[str]:
 
 
 def report(failures, skipped, anomalies, timings, results, *,
-           slow_ms) -> None:
+           slow_ms, cached: int = 0) -> None:
     # The skip count is on the SAME line as the sweep count, so "swept
     # 300, skipped 1" and "swept 1, skipped 300" cannot read alike — a
     # skip path in a gate is the S3 shape, and the count is what keeps
     # it honest.
+    # And so is the cache count: unchanged documents under unchanged code
+    # were REMEMBERED, not read, and the line a gate shows has to say so.
     print(f"\n{'=' * 72}\nSWEPT {len(results)} documents"
+          + (f" ({cached} unchanged, from the cache)" if cached else "")
           + (f", SKIPPED {len(skipped)} not a document" if skipped else ""))
     for path in skipped:
         print(f"  skipped: {path.name} (not a zip — a .docx with no "
@@ -518,9 +693,15 @@ def _findings_job(path: str) -> tuple[str, dict[str, list[list[str]]] | str]:
     Module level, so a worker process can import it by name.
     """
     try:
-        return path, findings_of(read_bytes(path, skip_if_locked=False))
+        blob = read_bytes(path, skip_if_locked=False)
+        kept = cache_get("findings", blob)
+        if isinstance(kept, dict):
+            return path, kept
+        found = findings_of(blob)
     except Exception as exc:          # recorded, and diffed
         return path, f"ERROR {type(exc).__name__}: {exc}"
+    cache_put("findings", blob, found)
+    return path, found
 
 
 def record_findings(paths: list[Path], out: Path, jobs: int, *,
@@ -760,6 +941,10 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                     help="worker processes, for the sweep and --findings "
                          f"alike (1 = serial; default {DEFAULT_JOBS})")
+    ap.add_argument("--no-cache", action="store_true",
+                    help="run every document, and keep no result: the "
+                         "cache holds what unchanged documents gave under "
+                         f"unchanged code (or set {CACHE_ENV}=off)")
     args = ap.parse_args()
 
     if args.diff and len(args.diff) > 2:
@@ -809,6 +994,7 @@ def main() -> int:
     chosen = sample(paths, limit)
     if len(chosen) < len(paths):
         print(f"  ({len(chosen)} of {len(paths)} documents, strided)")
+    print(cache_open(enabled=not args.no_cache))
     if args.findings:
         # Read BEFORE the run: a bad path should cost a second, not the
         # ten minutes of a corpus.

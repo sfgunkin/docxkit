@@ -21,6 +21,7 @@ import multiprocessing
 import os
 import pathlib
 import pickle
+import re
 import sys
 import time
 import zipfile
@@ -54,6 +55,24 @@ def _importable_by_name(monkeypatch):
     below failed on exactly that the day the pool became the default."""
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
     monkeypatch.setitem(sys.modules, "sweep", SWEEP)
+
+
+@pytest.fixture(autouse=True)
+def _no_cache_but_the_tests_own(monkeypatch):
+    """Every test here runs with the result cache OFF unless it asks for
+    one (`_cache`): the default cache is the developer's real one, and a
+    test that read it would pass or fail by what was swept yesterday.
+    Both variables go through `monkeypatch`, so what `cache_open` writes
+    into the environment is taken back out."""
+    monkeypatch.setenv(SWEEP.CACHE_ENV, "off")
+    monkeypatch.setenv(SWEEP._SIGNATURE_ENV, "")
+
+
+@pytest.fixture
+def _cache(monkeypatch, tmp_path_factory):
+    where = tmp_path_factory.mktemp("sweep-cache")
+    monkeypatch.setenv(SWEEP.CACHE_ENV, str(where))
+    return where
 
 
 # --- where the corpus is ------------------------------------------------
@@ -655,3 +674,205 @@ def test_a_diff_that_cannot_mean_anything_is_refused(monkeypatch, argv):
     with pytest.raises(SystemExit) as exc:
         SWEEP.main()
     assert exc.value.code == 2
+
+
+# --- the cache: unchanged documents under unchanged code ----------------
+
+def _run(monkeypatch, capsys, *argv: str) -> tuple[int, str]:
+    monkeypatch.setattr("sys.argv", ["sweep.py", *argv])
+    capsys.readouterr()
+    code = SWEEP.main()
+    return code, capsys.readouterr().out
+
+
+def _marked_off(out: str) -> tuple[list[str], str]:
+    """A run's lines and verdict with the cache's own words taken out."""
+    lines, verdict = _verdict(out.replace("  (cached)", ""))
+    return lines, re.sub(r" \(\d+ unchanged, from the cache\)", "", verdict)
+
+
+@pytest.mark.parametrize("jobs", ["1", "3"])
+def test_a_second_sweep_REMEMBERS_and_says_how_many(monkeypatch, capsys,
+                                                    tmp_path, _cache, jobs):
+    """Three documents and one that is not a zip, swept twice under one
+    code version: the second run reads none of the three, says so on the
+    count line, and otherwise says what the first said. The one that is
+    not a document is skipped LIVE both times."""
+    for i, text in enumerate(["seven", "five", "three"]):
+        _docx(tmp_path / f"p{i}.docx", f"a paragraph numbered {text}")
+    (tmp_path / "p3.docx").write_bytes(b"PK\x03\x04 and no central directory")
+
+    code, first = _run(monkeypatch, capsys, str(tmp_path), "--jobs", jobs)
+    assert code == 0 and "(cached)" not in first
+    assert "SWEPT 3 documents, SKIPPED 1 not a document" in first
+
+    code, second = _run(monkeypatch, capsys, str(tmp_path), "--jobs", jobs)
+    assert code == 0
+    assert ("SWEPT 3 documents (3 unchanged, from the cache), "
+            "SKIPPED 1 not a document") in second
+    assert second.count("  (cached)") == 3
+    assert _marked_off(second) == _marked_off(first)
+
+
+def test_a_document_that_CHANGED_is_read_again(monkeypatch, capsys,
+                                               tmp_path, _cache):
+    for i, text in enumerate(["seven", "five", "three"]):
+        _docx(tmp_path / f"p{i}.docx", f"a paragraph numbered {text}")
+    _run(monkeypatch, capsys, str(tmp_path), "--jobs", "1")
+
+    _docx(tmp_path / "p1.docx", "the author saved it again")
+    _, out = _run(monkeypatch, capsys, str(tmp_path), "--jobs", "1")
+
+    assert "(2 unchanged, from the cache)" in out
+    lines = [ln for ln in out.splitlines() if ln.startswith("[")]
+    assert ["(cached)" in ln for ln in lines] == [True, False, True]
+
+
+def test_the_same_bytes_under_ANOTHER_name_are_the_same_document(
+        monkeypatch, capsys, tmp_path, _cache):
+    """Keyed on the bytes: a copy is remembered, and reported under its
+    own name."""
+    _docx(tmp_path / "a.docx", "one paragraph")
+    _run(monkeypatch, capsys, str(tmp_path), "--jobs", "1")
+    (tmp_path / "b.docx").write_bytes((tmp_path / "a.docx").read_bytes())
+
+    _, out = _run(monkeypatch, capsys, str(tmp_path), "--jobs", "1")
+
+    assert "(2 unchanged, from the cache)" in out
+    assert [ln.split()[2] for ln in out.splitlines()
+            if ln.startswith("[")] == ["a.docx", "b.docx"]
+
+
+def test_a_FAILURE_is_never_remembered(monkeypatch, tmp_path, _cache):
+    """A routine that raised runs again on every sweep: a failure read
+    out of a cache is one nobody can reproduce by fixing the code."""
+    _docx(tmp_path / "p.docx", "prose")
+    calls: list[int] = []
+
+    def broken() -> object:
+        calls.append(1)
+        raise ValueError("the routine's own fault")
+
+    monkeypatch.setattr(SWEEP, "routines", lambda blob: {
+        "first": lambda: 3, "broken": broken})
+    print(SWEEP.cache_open())
+
+    for _ in range(2):
+        swept = SWEEP._sweep_job(str(tmp_path / "p.docx"))
+        assert not swept["cached"]
+        assert [name for name, _ in swept["failures"]] == ["broken"]
+    assert len(calls) == 2
+
+
+def test_a_row_comes_back_EXACTLY_as_it_went(monkeypatch, tmp_path, _cache):
+    """`wordcount.count` and `revisions.counts` return tuples, and JSON
+    has none. The live row is made plain first, so read and remembered
+    are equal — and a result JSON would alter is not kept at all."""
+    _docx(tmp_path / "p.docx", "prose")
+    monkeypatch.setattr(SWEEP, "routines", lambda blob: {
+        "counts": lambda: (3, (5, 7)), "names": lambda: {"a": ("b",)}})
+    SWEEP.cache_open()
+
+    live = SWEEP._sweep_job(str(tmp_path / "p.docx"))
+    kept = SWEEP._sweep_job(str(tmp_path / "p.docx"))
+
+    assert live["row"] == {"counts": [3, [5, 7]], "names": {"a": ["b"]}}
+    assert not live["cached"] and kept["cached"]
+    assert kept["row"] == live["row"]
+    blob = (tmp_path / "p.docx").read_bytes()
+    assert not SWEEP.cache_put("other", blob, {"a": (1, 2)})
+    assert not SWEEP.cache_put("other", blob, {3: "an int key"})
+    assert SWEEP.cache_get("other", blob) is None
+
+
+def test_no_cache_runs_everything_and_keeps_nothing(monkeypatch, capsys,
+                                                    tmp_path, _cache):
+    _docx(tmp_path / "p.docx", "prose")
+
+    for _ in range(2):
+        _, out = _run(monkeypatch, capsys, str(tmp_path), "--jobs", "1",
+                      "--no-cache")
+        assert "cache off" in out and "from the cache" not in out
+        # `--no-cache` wrote `off` into the environment; the next run of
+        # this loop is a new process in life, and a new setting here.
+        monkeypatch.setenv(SWEEP.CACHE_ENV, str(_cache))
+    assert not any(_cache.rglob("*.json"))
+
+
+def test_the_code_signature_moves_with_ANY_file_of_the_package(tmp_path):
+    """Coarse on purpose: one hash of the whole package, so no edit can
+    be answered for by a result made before it."""
+    package = tmp_path / "src" / "docxkit"
+    (package / "revision").mkdir(parents=True)
+    (package / "edit.py").write_text("A = 3\n", encoding="utf-8")
+    (package / "revision" / "_losses.py").write_text("B = 5\n",
+                                                     encoding="utf-8")
+    (package / "data.xsl").write_text("<x/>", encoding="utf-8")
+    was = SWEEP.code_signature(tmp_path)
+    assert SWEEP.code_signature(tmp_path) == was
+
+    seen = {was}
+    for name, text in [("revision/_losses.py", "B = 7\n"),
+                       ("data.xsl", "<y/>"), ("new.py", "")]:
+        (package / name).write_text(text, encoding="utf-8")
+        seen.add(SWEEP.code_signature(tmp_path))
+    assert len(seen) == 4
+
+    (package / "edit.py").rename(package / "edit2.py")
+    assert SWEEP.code_signature(tmp_path) not in seen
+
+
+def test_results_under_ANOTHER_code_version_are_not_read(monkeypatch,
+                                                        tmp_path, _cache):
+    _docx(tmp_path / "p.docx", "prose")
+    SWEEP.cache_open()
+    assert not SWEEP._sweep_job(str(tmp_path / "p.docx"))["cached"]
+    assert SWEEP._sweep_job(str(tmp_path / "p.docx"))["cached"]
+
+    monkeypatch.setenv(SWEEP._SIGNATURE_ENV, "an-edit-later")
+
+    assert not SWEEP._sweep_job(str(tmp_path / "p.docx"))["cached"]
+
+
+def test_old_code_versions_are_PRUNED_oldest_first(monkeypatch, _cache):
+    for age, name in enumerate(["v7", "v5", "v3", "v2", "v1"]):
+        (_cache / name).mkdir()
+        when = 1_000_000 - age * 100
+        os.utime(_cache / name, (when, when))
+    monkeypatch.setattr(SWEEP, "code_signature", lambda: "now")
+
+    SWEEP.cache_open()
+
+    assert SWEEP.KEEP_SIGNATURES == 4
+    assert sorted(p.name for p in _cache.iterdir()) == [
+        "now", "v3", "v5", "v7"]
+
+
+def test_a_torn_cache_file_is_a_document_that_RUNS(tmp_path, _cache):
+    _docx(tmp_path / "p.docx", "prose")
+    SWEEP.cache_open()
+    SWEEP._sweep_job(str(tmp_path / "p.docx"))
+    (kept,) = _cache.rglob("*.json")
+    kept.write_text('{"result": {"text.fin', encoding="utf-8")
+
+    assert not SWEEP._sweep_job(str(tmp_path / "p.docx"))["cached"]
+    assert SWEEP._sweep_job(str(tmp_path / "p.docx"))["cached"]
+
+
+def test_findings_are_remembered_the_same_way(monkeypatch, tmp_path, _cache):
+    _docx(tmp_path / "p.docx", "prose")
+    calls: list[int] = []
+    real = SWEEP.findings_of
+
+    def counted(blob: bytes) -> object:
+        calls.append(1)
+        return real(blob)
+
+    monkeypatch.setattr(SWEEP, "findings_of", counted)
+    SWEEP.cache_open()
+
+    first = SWEEP._findings_job(str(tmp_path / "p.docx"))
+    second = SWEEP._findings_job(str(tmp_path / "p.docx"))
+
+    assert first == second and isinstance(first[1], dict)
+    assert len(calls) == 1
