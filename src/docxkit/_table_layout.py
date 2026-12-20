@@ -30,6 +30,7 @@ from ._table_core import (
     _fresh,
     _Span,
     cells_of,
+    decimal_mark,
     rows_of,
 )
 from ._xml import (
@@ -964,6 +965,17 @@ _DECIMAL_CELL_RE = re.compile(
     r"(?P<tail>\s*\*{0,3}\s*)"
     r"(?P<close>[)\]]?)$")
 _GROUPED_RE = re.compile(r"[,  ]")
+#: The same cell in a table whose decimal mark is the COMMA: ``0,31``,
+#: ``1 234,5``. There a comma never groups — spaces do — and exactly one
+#: is the mark. Tried only where :func:`decimal_mark` says the table is
+#: written that way, so ``1,234`` beside ``0.25`` stays a count.
+_DECIMAL_COMMA_CELL_RE = re.compile(
+    r"^(?P<open>[(\[]?\s*)"
+    r"(?P<sign>[-−+]?)"
+    r"(?P<num>\d[\d \u00a0]*,\d+)"
+    r"(?P<tail>\s*\*{0,3}\s*)"
+    r"(?P<close>[)\]]?)$")
+_SPACE_GROUPED_RE = re.compile(r"[ \u00a0]")
 
 
 class DecimalsReport(NamedTuple):
@@ -999,13 +1011,23 @@ def _regroup(digits: str, sep: str) -> str:
     return sep.join(reversed(out))
 
 
-def _to_places(text: str, places: int) -> tuple[str, bool]:
+def _to_places(text: str, places: int, *,
+               comma: bool = False) -> tuple[str, bool]:
     """`text` at exactly `places` decimals, and whether it sat on a
     midpoint. Quantized as a DECIMAL, never a float: `round(2.675, 2)`
     is 2.67 because the binary value is under the midpoint, and a table
-    of estimates is the last place to explain that."""
-    sep = next((c for c in text if _GROUPED_RE.match(c)), "")
-    plain = _GROUPED_RE.sub("", text)
+    of estimates is the last place to explain that.
+
+    `comma`: the decimal mark of `text` is a comma (and only spaces
+    group). It is written back with the mark it came with."""
+    grouped = _SPACE_GROUPED_RE if comma else _GROUPED_RE
+    sep = next((c for c in text if grouped.match(c)), "")
+    plain = grouped.sub("", text)
+    if comma:
+        out, midpoint = _to_places(plain.replace(",", "."), places)
+        whole, _, rest = out.partition(".")
+        return (_regroup(whole, sep) if sep else whole) + (
+            "," + rest if rest else ""), midpoint
     frac = plain.split(".")[1]
     midpoint = (len(frac) > places and frac[places] == "5"
                 and set(frac[places + 1:]) <= {"0"})
@@ -1026,11 +1048,14 @@ def set_decimals(xml: str, table: Table, places: int, *,
 
     A cell is rewritten only if it is a single number that ALREADY
     carries a decimal point, so years, counts, cluster totals and every
-    em dash are left as they are. Brackets, parentheses, the sign
-    character as written (ASCII hyphen or U+2212) and trailing
-    significance stars are all preserved: only the digits are replaced,
-    through a run-aware edit, so stars raised to superscript stay in
-    their own run.
+    em dash are left as they are. In a table written with a decimal
+    COMMA (:func:`decimal_mark` — a Russian table's ``0,31``) the comma
+    is that point, and is what is written back; until 2026-12-20 such a
+    table came back untouched with nothing reported. Brackets,
+    parentheses, the sign character as written (ASCII hyphen or U+2212)
+    and trailing significance stars are all preserved: only the digits
+    are replaced, through a run-aware edit, so stars raised to
+    superscript stay in their own run.
 
     `columns` restricts the rewrite to those GRID column indices.
 
@@ -1061,14 +1086,23 @@ def set_decimals(xml: str, table: Table, places: int, *,
     # report of (0, 0), and one whose grid was a column short had its
     # coefficients rounded and the standard errors beside them left
     # (review of 2026-12-20).
-    for tr, tc, col, _span in _cell_walk(body, None):
+    cells = list(_cell_walk(body, None))
+    # The mark the TABLE is written in, read as `parse_number` and
+    # `update` read it. Asked of each cell alone, "1,234" is a count in
+    # one table and 1.234 in another.
+    comma_table = decimal_mark(
+        _cell_text(tc.group(0)) for _, tc, _, _ in cells) == ","
+    for tr, tc, col, _span in cells:
         if wanted is not None and col not in wanted:
             continue
         cell = tc.group(0)
         m = _DECIMAL_CELL_RE.match(_cell_text(cell).strip())
+        comma = m is None and comma_table
+        if comma:
+            m = _DECIMAL_COMMA_CELL_RE.match(_cell_text(cell).strip())
         if m is None:
             continue
-        new, midpoint = _to_places(m.group("num"), places)
+        new, midpoint = _to_places(m.group("num"), places, comma=comma)
         if new == m.group("num"):
             unchanged += 1
             continue

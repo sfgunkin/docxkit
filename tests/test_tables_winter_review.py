@@ -348,3 +348,48 @@ def test_set_decimals_by_column_needs_no_grid_either():
 
     assert only(out).rows[1] == ["Age", "0.12345", "0.05"]
     assert report.changed == 1
+
+
+# --- tables-7: and reads the decimal mark the table is written in -----------
+
+RUSSIAN = doc(tbl(tr(tc("Показатель"), tc("Коэф."), tc("N")),
+                  tr(tc("Возраст"), tc("0,02774"), tc("1 234,5")),
+                  tr(tc("Доход"), tc(p(r("−1,6601"), r("**", SUP))),
+                     tc("(0,0165)"))))
+
+
+def test_set_decimals_rounds_a_DECIMAL_COMMA_table():
+    """`parse_number` and `update` have read "0,31" as 0.31 since
+    2026-09-23. This asked for a point, found none in a Russian table,
+    and reported (0, 0) — nothing to do."""
+    assert tables.decimal_mark(c for row in only(RUSSIAN).rows
+                               for c in row) == ","
+
+    out, report = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3)
+
+    assert only(out).rows[1:] == [["Возраст", "0,028", "1 234,500"],
+                                  ["Доход", "−1,660**", "(0,017)"]]
+    assert runs_of(out, 2, 1) == [("−1,660", False), ("**", True)]
+    assert (report.changed, report.midpoints) == (4, ["(0,0165)"])
+
+
+def test_set_decimals_twice_on_a_decimal_comma_table_is_once():
+    once, _ = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3)
+
+    twice, report = tables.set_decimals(once, only(once), 3)
+
+    assert twice == once
+    assert (report.changed, report.unchanged) == (0, 4)
+
+
+def test_a_comma_in_a_decimal_POINT_table_is_still_not_a_decimal():
+    """"1,234" beside "0.25" is a count. It has no decimal point, so it
+    is left exactly as it was — the rule the comma reading must not
+    loosen."""
+    xml = doc(tbl(tr(tc("Var"), tc("Coef"), tc("N")),
+                  tr(tc("Age"), tc("0.2512"), tc("1,234"))))
+
+    out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert only(out).rows[1] == ["Age", "0.25", "1,234"]
+    assert report.changed == 1
