@@ -2534,6 +2534,38 @@ def test_a_manuscript_nothing_could_WRITE_is_as_it_was(project, monkeypatch):
     assert project.redlines() == []
 
 
+def test_a_manuscript_that_cannot_be_READ_BACK_is_not_called_as_it_was(
+        project, monkeypatch):
+    """"As it was" is a claim about bytes. Whatever refused the write
+    refuses the read as well, so nothing here can make it: the refusal
+    is the cautious one, and names the rescue."""
+    import shutil
+    real, real_sha, failed = shutil.copyfile, guard.sha256, []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst):
+            failed.append(dst)
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    def _sha256(path, *a, **k):
+        if failed and Path(path) == project.working:
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_sha(path, *a, **k)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    monkeypatch.setattr(guard, "sha256", _sha256)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    assert not isinstance(caught.value, DocumentLocked)
+    assert "is as it was" not in str(caught.value)
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+
+
 def test_a_REFUSED_rename_falls_back_to_the_copy_in_place(project,
                                                           monkeypatch):
     """OneDrive holds the manuscript for a moment and `os.replace` onto

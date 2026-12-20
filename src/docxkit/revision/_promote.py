@@ -376,9 +376,10 @@ def promote(paper: Paper, batch: str | Path | None = None,
                 f"whatever holds it and promote again — the manuscript is "
                 f"as it was, and {rescue.name} holds a copy of it.") from exc
         raise ProtocolError(
-            f"{live.name} could not be written ({exc.strerror}), and the "
-            f"write stopped part way: it is no longer the file it was, "
-            f"and it is not the batch. {rescue.name} in "
+            f"{live.name} could not be written ({exc.strerror}), and it no "
+            f"longer reads back as the file it was: a write that stopped "
+            f"part way leaves neither that file nor the batch. "
+            f"{rescue.name} in "
             f"{paper.rescue_dir.name}/ holds it as it was — copy that "
             f"over {live.name}, then promote again. Do not baseline it "
             f"as it stands.") from exc
