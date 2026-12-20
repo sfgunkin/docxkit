@@ -460,3 +460,48 @@ def test_keep_together_leaves_the_LAST_rows_empty_paragraph_as_written():
     out, _ = tables.keep_together(xml, only(xml))
 
     assert cell_xml(out, 1, 1) == "<w:tc><w:p/></w:tc>"
+
+
+# --- tables-9: the stars are where the TEXT says, not in the last run -------
+
+SPLIT_STARS = doc(tbl(
+    tr(tc("Var"), tc("Coef")),
+    tr(tc("Age"), tc(p(r("0.25**"), r("*")))),       # a star added later
+    tr(tc("Educ"), tc(p(r("0.10*"), r(" ")))),       # a run of one space
+    tr(tc("Inc"), tc(p(r("0.31"), r("*"), r("*")))), grid=2))
+
+
+def test_superscript_stars_raises_stars_Word_split_across_runs():
+    """Word starts a new run wherever an edit did. Only the LAST run was
+    read: "0.25**" + "*" came back two stars full size and one raised
+    (and counted as converted), and a trailing run of one space hid the
+    star before it altogether."""
+    out, count = tables.superscript_stars(SPLIT_STARS, only(SPLIT_STARS))
+
+    assert runs_of(out, 1, 1) == [("0.25", False), ("**", True), ("*", True)]
+    assert runs_of(out, 2, 1) == [("0.10", False), ("*", True), (" ", False)]
+    assert runs_of(out, 3, 1) == [("0.31", False), ("*", True), ("*", True)]
+    assert count == 3
+    assert [row[1] for row in only(out).rows] == [
+        row[1] for row in only(SPLIT_STARS).rows]
+
+
+def test_superscript_stars_over_split_runs_twice_is_once():
+    once, _ = tables.superscript_stars(SPLIT_STARS, only(SPLIT_STARS))
+
+    twice, count = tables.superscript_stars(once, only(once))
+
+    assert (twice, count) == (once, 0)
+
+
+def test_a_star_run_already_raised_is_left_and_the_one_before_it_is_not():
+    """Half converted — by the old pass, or by hand: the raised run is
+    not touched and the stars still full size beside the number are."""
+    xml = doc(tbl(tr(tc("Var"), tc("Coef")),
+                  tr(tc("Age"), tc(p(r("0.25**"), r("*", SUP)))), grid=2))
+
+    out, count = tables.superscript_stars(xml, only(xml))
+
+    assert runs_of(out, 1, 1) == [("0.25", False), ("**", True), ("*", True)]
+    assert count == 1
+    assert out.count(r("*", SUP)) == 1

@@ -1425,6 +1425,42 @@ def _run_superscripted(run_xml: str) -> str:
             + run_xml[m.end():])
 
 
+def _star_edits(cell: str) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` for each run of `cell` — a cell
+    whose text is a number and its stars — that holds stars not raised.
+
+    Walked from the END of the cell's text, over as many runs as the
+    stars occupy. Word starts a new run wherever an edit did, so
+    ``0.25**`` with a third star added later is two runs, and reading
+    only the last one raised that star and left two full size beside the
+    number — counted as a conversion; a trailing run of one space hid
+    the star before it and the cell was skipped (review of 2026-12-20).
+
+    The walk stops at the run where the number begins. A run that
+    already states a vertical alignment is passed over, not rewritten:
+    it is why a second pass finds nothing, and a subscript is not this
+    function's to undo.
+    """
+    runs = [(r, t.group(2)) for r in _RUN_RE.finditer(cell)
+            if (t := _RUN_T_RE.search(r.group(0))) and t.group(2)]
+    out: list[tuple[int, int, str]] = []
+    for r, text in reversed(runs):
+        if not text.strip():
+            continue                     # spaces after the stars
+        m = re.match(r"^(.*?)(\*+)$", text)
+        if m is None:
+            break                        # no stars end this run
+        head, stars = m.group(1), m.group(2)
+        own = own_properties(r.group(0), "rPr")
+        if own is None or "<w:vertAlign" not in live_properties(own[2]):
+            star_run = _run_superscripted(set_run_text(r.group(0), stars))
+            out.append((r.start(), r.end(), star_run if not head else
+                        set_run_text(r.group(0), head) + star_run))
+        if head:
+            break                        # the number: nothing before it
+    return out
+
+
 def superscript_stars(xml: str, table: Table) -> tuple[str, int]:
     """Raise the significance stars of `table`'s cells into superscript.
 
@@ -1455,27 +1491,10 @@ def superscript_stars(xml: str, table: Table) -> tuple[str, int]:
         for tc in cells_of(tr.group(0)):
             if not _STARRED_CELL_RE.match(_cell_text(tc.group(0))):
                 continue
-            last = None
-            for r in _RUN_RE.finditer(tc.group(0)):
-                t = _RUN_T_RE.search(r.group(0))
-                if t and t.group(2):
-                    last = r
-            if last is None:
-                continue
-            text = _RUN_T_RE.search(last.group(0)).group(2)  # type: ignore[union-attr]
-            m = re.match(r"^(.*?)(\*{1,3})$", text)
-            own = own_properties(last.group(0), "rPr")
-            raised = own is not None and "<w:vertAlign" in live_properties(
-                own[2])
-            if m is None or raised:
-                continue                 # stars already split and raised
-            head, stars = m.group(1), m.group(2)
-            star_run = _run_superscripted(set_run_text(last.group(0), stars))
-            new = star_run if not head \
-                else set_run_text(last.group(0), head) + star_run
-            at = tr.start() + tc.start() + last.start()
-            edits.append((at, at + len(last.group(0)), new))
-            count += 1
+            found = _star_edits(tc.group(0))
+            at = tr.start() + tc.start()
+            edits += [(at + s, at + e, new) for s, e, new in found]
+            count += bool(found)
     for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]
     return xml[:table.start] + body + xml[table.end:], count
