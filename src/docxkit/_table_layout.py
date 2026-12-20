@@ -506,12 +506,15 @@ def _const(text: str) -> Callable[[re.Match[str]], str]:
     return lambda _: text
 
 
-def _cell_walk(body: str, n: int) -> Iterable[
+def _cell_walk(body: str, n: int | None) -> Iterable[
         tuple[_Span, _Span, int, int]]:
     """(row, cell, first grid column, span) for every cell in `body`.
 
     Rows wider than the `n`-column grid are truncated — a malformed
     row's overflow cells are not mapped onto columns that do not exist.
+    That is for a caller that WRITES to the grid's columns; one that
+    only needs each cell and where it starts passes ``None`` and gets
+    them all.
 
     A row starts at its own ``w:gridBefore`` (`_xml.grid_before`), which
     is 0 for nearly every row and was taken to be 0 for all of them: a
@@ -521,7 +524,7 @@ def _cell_walk(body: str, n: int) -> Iterable[
     for tr in rows_of(body):
         c = grid_before(tr.group(0))
         for tc in cells_of(tr.group(0)):
-            if c >= n:
+            if n is not None and c >= n:
                 break
             k = cell_span(tc.group(0))
             yield tr, tc, c, k
@@ -1052,8 +1055,13 @@ def set_decimals(xml: str, table: Table, places: int, *,
     midpoints: list[str] = []
     typeset: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    n = len(grid_cols(body))
-    for tr, tc, col, _span in _cell_walk(body, n):
+    # EVERY cell, not the cells the declared grid covers: a column here
+    # is counted in spans, which a row states by itself. Truncated to
+    # `w:tblGrid`, a table with no grid came back untouched with a
+    # report of (0, 0), and one whose grid was a column short had its
+    # coefficients rounded and the standard errors beside them left
+    # (review of 2026-12-20).
+    for tr, tc, col, _span in _cell_walk(body, None):
         if wanted is not None and col not in wanted:
             continue
         cell = tc.group(0)

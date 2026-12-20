@@ -318,3 +318,33 @@ def test_regrid_REFUSES_a_table_with_such_a_row():
 
     with pytest.raises(AnchorError, match=r"row 2.*w:gridBefore"):
         tables.regrid(phantom, only(phantom))
+
+
+# --- tables-6: set_decimals reaches every cell, whatever the grid says ------
+
+ESTIMATES = (tr(tc("Var"), tc("Coef"), tc("SE")),
+             tr(tc("Age"), tc("0.12345"), tc("0.04711")))
+
+
+@pytest.mark.parametrize("grid", [None, 2, 3])
+def test_set_decimals_does_not_stop_where_the_tblGrid_stops(grid):
+    """The walk was truncated to the declared grid: with no `w:tblGrid`
+    nothing was rewritten and the report said (0, 0); with a grid one
+    column short the coefficient was rounded and the standard error
+    beside it was not — the mixed precision this function removes."""
+    xml = doc(tbl(*ESTIMATES, grid=grid))
+
+    out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert only(out).rows[1] == ["Age", "0.12", "0.05"]
+    assert (report.changed, report.unchanged) == (2, 0)
+
+
+def test_set_decimals_by_column_needs_no_grid_either():
+    """A column is counted in spans, which a row states by itself."""
+    xml = doc(tbl(*ESTIMATES, grid=None))
+
+    out, report = tables.set_decimals(xml, only(xml), 2, columns=[2])
+
+    assert only(out).rows[1] == ["Age", "0.12345", "0.05"]
+    assert report.changed == 1
