@@ -746,7 +746,17 @@ def test_what_the_harness_STARTED_ends_with_a_run_past_its_deadline(
     # worst; it was 8, which this test then spent in full on every run.
     assert mt.run(["-q", "-p", "no:cacheprovider", str(spawns)],
                   deadline=time.monotonic() + 3) == 1
-    assert not ms._alive(int(pid_file.read_text(encoding="utf-8")))
+    # Ending a job is a request, as `taskkill /F` is in the test of the
+    # real grandchild below: asked at once this failed once in each of
+    # two full `-n 8` runs on 2026-12-20 and passed alone both times.
+    # Which assertion failed was not recorded, so the cause is the
+    # likeliest one, not a measured one. Three seconds is to "ends with
+    # the run" what an instant was; a survivor sleeps for 120.
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    gone_by = time.monotonic() + 3
+    while ms._alive(pid) and time.monotonic() < gone_by:
+        time.sleep(0.1)
+    assert not ms._alive(pid)
 
 
 def test_a_run_with_NO_job_to_hold_it_goes_uncapped_and_still_reports(
