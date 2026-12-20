@@ -604,3 +604,64 @@ def test_set_result_still_adds_the_line_a_one_paragraph_cell_lacks():
     out = tables.set_result(xml, only(xml), 1, 1, "0.27", se="0.06")
 
     assert cell_lines(out, 1, 1) == [[("0.27", False)], [("(0.06)", False)]]
+
+
+# --- tables-12: the caption `house` keeps is the one `by_caption` finds -----
+
+SMALL = tbl(tr(tc("Country"), tc("AFI")), tr(tc("Poland"), tc("0.31")),
+            grid=2)
+
+
+def kept(xml: str) -> list[str]:
+    """The text of every paragraph above the table carrying keepNext."""
+    return [visible_text(m.group(0))
+            for m in PARA_RE.finditer(xml[:only(xml).start])
+            if "<w:keepNext/>" in m.group(0)]
+
+
+@pytest.mark.parametrize("writer", [tables.house, tables.keep_together])
+def test_a_caption_cross_referenced_in_prose_is_still_ONE_caption(writer):
+    """House style ends a sentence "… as shown in Table 3." above the
+    caption "Table 3. …", and `by_caption("Table 3.")` reads past it.
+    These two counted paragraphs CONTAINING the string, found two, and
+    refused the table `by_caption` had just handed them."""
+    xml = doc(p(r("The gap narrows, as shown in Table 3.")),
+              p(r("Table 3. Age-friendliness by country")), SMALL)
+
+    out, _ = writer(xml, tables.by_caption(xml, "Table 3."),
+                    caption="Table 3.")
+
+    assert kept(out) == ["Table 3. Age-friendliness by country"]
+
+
+def test_house_keeps_the_CAPTION_and_not_the_sentence_that_mentions_it():
+    """The silent half: the caption is written "Table 4: …", so the only
+    paragraph containing "Table 4." is the sentence — which got the
+    keepNext, with `report.caption` True and the caption left to part
+    from its table."""
+    xml = doc(p(r("Estimates are in Table 4.")),
+              p(r("Table 4: Robustness")), SMALL)
+
+    out, report = tables.house(xml, tables.by_caption(xml, "Table 4"),
+                               caption="Table 4.")
+
+    assert kept(out) == ["Table 4: Robustness"]
+    assert report.caption is True
+
+
+def test_a_caption_given_by_a_unique_part_of_its_text_is_found_as_before():
+    xml = doc(p(r("Table 3. Age-friendliness by country")), SMALL)
+
+    out, _ = tables.house(xml, only(xml), caption="friendliness by")
+
+    assert kept(out) == ["Table 3. Age-friendliness by country"]
+
+
+def test_two_captions_of_one_number_are_still_refused():
+    """A list of tables repeats the caption. Nothing says which is
+    meant, so the old refusal stands."""
+    xml = doc(p(r("Table 3. Age-friendliness by country")),
+              p(r("Table 3. Age-friendliness by country")), SMALL)
+
+    with pytest.raises(AnchorError, match="matched 2 paragraphs"):
+        tables.house(xml, only(xml), caption="Table 3.")

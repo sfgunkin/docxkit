@@ -507,6 +507,27 @@ def _opens_as_caption(text: str, caption: str) -> bool:
     return asked is None or (hit.group(1), hit.group(2)) == asked.groups()
 
 
+def _captions_named(xml: str, caption: str) -> list[re.Match[str]]:
+    """Every paragraph in caption FORM for the label and number
+    `caption` names — ``Table 4: Robustness`` for ``"Table 4."``.
+
+    Empty when `caption` does not read as a label and a number: then
+    there is nothing to compare, and the caller falls back to its own
+    rule. For a writer that must find THE caption paragraph and may not
+    take a sentence that mentions it (`_table_layout._keep_with_table`).
+    """
+    asked = _ASKED_RE.match(caption)
+    if asked is None:
+        return []
+    pattern = caption_re()
+    out = []
+    for m in PARA_RE.finditer(xml):
+        hit = pattern.match(visible_text(m.group(0)).strip())
+        if hit is not None and (hit.group(1), hit.group(2)) == asked.groups():
+            out.append(m)
+    return out
+
+
 @overload
 def by_caption(xml: str, caption: str, *, view: str = ...,
                required: Literal[True] = ...) -> Table: ...

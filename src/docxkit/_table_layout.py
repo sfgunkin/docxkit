@@ -27,6 +27,7 @@ from ._table_core import (
     _P_EMPTY_RE,
     _SPAN_RE,
     Table,
+    _captions_named,
     _cell_text,
     _fresh,
     _Span,
@@ -2341,9 +2342,23 @@ def _keep_with_table(xml: str, caption: str) -> tuple[str, bool]:
     `w:pPrChange` snapshot, a `w:pStyle` written with a closing tag, a
     `w:keepNext w:val="0"` given a second element beside it, and a
     `<w:pPr/>` written past rather than expanded.
+
+    **A paragraph that is THE caption wins over one that mentions it.**
+    The rule here was "exactly one paragraph contains the string", and
+    house style defeats it both ways: "… as shown in Table 3." above
+    "Table 3. …" is two, so the table `by_caption` had just returned was
+    refused; and with the caption written "Table 4: …", the only
+    paragraph containing "Table 4." is the sentence, which took the
+    `keepNext` and left the caption without one (review of 2026-12-20).
+    So when exactly one paragraph is in caption form for the label and
+    number asked (`_table_core._captions_named`), it is the caption.
+    Otherwise — a unique phrase from the caption, a custom label — the
+    containing rule decides, as before.
     """
-    hits = [m for m in PARA_RE.finditer(xml)
-            if caption in visible_text(m.group(0))]
+    hits = _captions_named(xml, caption)
+    if len(hits) != 1:
+        hits = [m for m in PARA_RE.finditer(xml)
+                if caption in visible_text(m.group(0))]
     if len(hits) != 1:
         raise AnchorError(
             f"house: caption {caption[:40]!r} matched {len(hits)} "
