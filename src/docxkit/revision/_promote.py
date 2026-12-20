@@ -477,7 +477,19 @@ def _land(batch: Path, live: Path) -> None:
     failing because the safer route is closed. An OSError from here is
     therefore the in-place copy's own, and the caller has to ask what
     it left (:func:`_holds`).
+
+    **A manuscript with another name is written in place from the
+    start** — a hard link, or a symlink. A rename puts a NEW file under
+    this name: the link's other name went on holding the manuscript
+    from before the promote, and a symlink would have become a plain
+    file beside its untouched target (recheck of 2026-12-20, P11).
+    For an ordinary file the rename also changes the file id and the
+    creation time, and that is accepted as it is: Word's own save does
+    the same.
     """
+    if live.is_symlink() or live.stat().st_nlink > 1:
+        shutil.copyfile(batch, live)
+        return
     staged = live.with_name(live.name + ".promoting")
     try:
         shutil.copyfile(batch, staged)

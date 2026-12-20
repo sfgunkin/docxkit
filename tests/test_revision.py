@@ -2583,6 +2583,75 @@ def test_a_REFUSED_rename_falls_back_to_the_copy_in_place(project,
             if "promoting" in p.name] == []
 
 
+def test_a_manuscript_with_a_SECOND_NAME_is_written_and_not_replaced(
+        project):
+    """Recheck of 2026-12-20 (P11). A rename puts a NEW file under the
+    manuscript's name, and a hard link's other name keeps the old one:
+    the two names parted, and the second went on holding the
+    manuscript from before the promote. Written in place, both names
+    are still one file and both hold the batch. The real link, no
+    stand-in."""
+    import os
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    twin = project.root / "the same file under another name.docx"
+    os.link(project.working, twin)
+
+    revision.promote(project)
+
+    assert twin.read_bytes() == project.batch.read_bytes()
+    assert os.path.samefile(twin, project.working)
+    assert os.stat(project.working).st_nlink == 2
+
+
+def test_a_manuscript_that_is_a_SYMLINK_is_written_through(project,
+                                                           monkeypatch):
+    """A rename would replace the LINK with a plain file and leave its
+    target the old manuscript. Creating one needs a privilege this
+    machine does not grant, so the link is stood in for and what is
+    pinned is the route: nothing is renamed over the manuscript."""
+    import os
+
+    real_replace, real_is_symlink, renamed = os.replace, Path.is_symlink, []
+
+    def _replace(src, dst, *a, **k):
+        renamed.append(Path(dst))
+        return real_replace(src, dst, *a, **k)
+
+    def _is_symlink(self):
+        return self == project.working or real_is_symlink(self)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(os, "replace", _replace)
+    monkeypatch.setattr(Path, "is_symlink", _is_symlink)
+
+    revision.promote(project)
+
+    assert project.working not in renamed
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    assert [p.name for p in project.working.parent.iterdir()
+            if "promoting" in p.name] == []
+
+
+def test_an_ORDINARY_manuscript_is_still_renamed_over(project, monkeypatch):
+    """The control for the two above: one name, no link, the staged
+    route — or the guard could simply have switched the staging off."""
+    import os
+
+    real_replace, renamed = os.replace, []
+
+    def _replace(src, dst, *a, **k):
+        renamed.append(Path(dst))
+        return real_replace(src, dst, *a, **k)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(os, "replace", _replace)
+
+    revision.promote(project)
+
+    assert project.working in renamed
+
+
 @pytest.mark.parametrize("below", [False, True])
 def test_a_STAGED_copy_that_is_not_the_batch_is_never_renamed(
         project, monkeypatch, below):
