@@ -1219,6 +1219,101 @@ Workaround: `test_annotate_adds_balloons_and_nothing_else` reads the
 number by the behaviour, not the sentence: equal to the generic balloons
 when there is a generic text, only non-negative when there is not.
 
+### S2 — an EXTERNAL hyperlink Word flattened is in no loss kind: `losses()` is `[]` and `baseline` passes
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (rev-4), on a document built by
+hand — not measured on a paper.** `_tracked_gates._links` reads internal
+links only, so a reference-list DOI link (`w:hyperlink r:id`) that comes
+back as plain text is reported nowhere by the gate: expected one loss
+and a refusal, actual `losses()` = `[]` and `baseline` goes through.
+Ingest's content layer does show it (`hyperlinks: built-only`), which
+is a line among many and refuses nothing.
+
+Repro: `D:/docxkit-winter-ref/review/revision/rev_4_5_unlisted_kinds.py`
+(6 DEFECT lines, still 6 after the review's fixes).
+
+**Not fixed, on purpose.** A new LOST kind is a new CHECK, and
+CONTRIBUTING's "Measure a proposed CHECK before writing it" applies:
+Word may rewrite or re-mint these relationships on an ordinary save,
+and a kind that fires on every hand-back teaches `--accept-loss`.
+The measurement needs real prev / hand-back pairs: count, per pair,
+external links by (resolved target, label) on each side, and read
+what a clean author save does to them before any refusal is written.
+Proposed shape if it survives: an `extlink` kind keyed by (target,
+label), the target resolved through the part's rels.
+
+### S2 — a caption's SEQ field typed over, and an equation retyped as text, pass the loss gate
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (rev-5), on documents built by
+hand — not measured on a paper.** Two shapes `losses()` answers `[]`
+for, and `baseline` passes:
+
+- a caption whose `SEQ` field came back as a typed number (the caption
+  no longer renumbers);
+- an `m:oMath` retyped as plain text. The glyph kind sees a downgrade
+  INSIDE maths that survived, and says nothing when the maths is gone.
+
+Ingest's content layer mentions each (`hyperlinks built-only '3'`,
+`formula: tokens`); the gate does not.
+
+Repro: `D:/docxkit-winter-ref/review/revision/rev_4_5_unlisted_kinds.py`.
+
+**Not fixed, on purpose**, for the reason in the entry above: both are
+new loss kinds. Measure first, on real prev / hand-back pairs — the
+count of `m:oMath` and of non-link fields (SEQ, the citation add-ins')
+per side, across ordinary author saves and across Compare, which is
+known to drop `oMathPara` and rename maths untracked. Proposed shape if
+it survives: report a DROP in either count as a loss, named by the
+caption or by the equation's joined text.
+
+### S2 — `keep_together` never sets `keepNext` on a table's LAST row, so nothing binds the notes under it
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (struct-11), in the XML only — the
+page was not rendered.** With a note in the block the last row's
+`keepNext` is `[False]`, and `placement.audit` reads rows `[:-1]` and
+reports nothing. Expected, if the house rule "notes never alone on the
+next sheet" is to hold from the XML: the last row keeps with the note.
+
+**Not fixed, on purpose: the author's call.** It would put `keepNext`
+on the last row of every table with notes in every paper, and whether
+Word then moves a whole table to keep a two-line note is a question for
+a render, not for a reading. The other half of struct-11 (clearing the
+flag left an empty `w:pPr`) is fixed in `41fbe13`.
+
+Repro: `D:/docxkit-winter-ref/review/structure/` (REPORT.md, item 11).
+
+### S2 — `reorder_rows` leaves a rule where it was: the row moves and its border does not
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (tables-2, the second half).** A
+mid-rule or the bottom rule is written on the row that carried it, so a
+reorder that moves that row moves the rule with it, and the table's
+last row can end without one. The vertical-merge half is fixed in
+`2648050` (a refusal); this half is documented in the docstring only.
+
+**Not fixed, on purpose.** Which rule belongs to the POSITION (the
+bottom rule) and which to the ROW (a panel's mid-rule) is a guess from
+the XML. A caller reorders, then calls `booktabs` again.
+
+### S4 — `link_all` advises a/b suffixes for two works that differ in their co-authors
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (cite, "noted").** "Acemoglu and
+Restrepo (2019)" and "Acemoglu and Autor (2019)" share a surname+year
+key: both are reported as matching 2 entries, the advice is a/b
+suffixes, and neither is linked. Author-date style does not suffix
+there — the co-author tells them apart. Expected: each linked to its
+own entry, by the co-author the citation names.
+
+**Not fixed: it follows from the surname+year key**, and a key that
+carries the second author changes every bookmark name the papers hold.
+Workaround: `aliases`.
+
+Repro: `D:/docxkit-winter-ref/review/cite/probe1.py` (B3b).
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
