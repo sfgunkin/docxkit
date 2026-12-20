@@ -117,6 +117,25 @@ def _flag_re(label: str, prefix: str) -> re.Pattern[str]:
         re.IGNORECASE)
 
 
+def _count_re(label: str, prefix: str) -> re.Pattern[str]:
+    """A mention followed by a COUNT, which `_CONTINUATION` reads as a
+    list: "In Table 3, 12 percent of households".
+
+    Narrow on purpose, because the two mistakes do not cost the same. A
+    list read as one mention is shifted in half — the labelled 3 moves
+    and the bare 4 stays — and nobody is told; a mention read as a list
+    is flagged and left for the author. So this claims only what cannot
+    be a list: the label as the caller spelled it, which is the
+    SINGULAR ("Tables 3, 12 …" stays a list, and so does every inflected
+    form, whose number this cannot tell), one integer after the comma,
+    and then a word that does not carry a list on ("Table 3, 4 and 5").
+    """
+    return re.compile(
+        rf"\b{re.escape(label)}\s+{re.escape(prefix)}\d+,\s*\d+\s+"
+        rf"(?!(?:and|or|to|through|и|или)\b)[^\W\d_]",
+        re.IGNORECASE)
+
+
 #: What a run child that is not `w:t` reads as when a MENTION is looked
 #: for: the whitespace, or the hyphen, a reader sees there. Read as
 #: nothing — which is `visible_text`'s reading, right for an anchor —
@@ -170,8 +189,13 @@ def _mention_text(para_xml: str) -> str:
 
 
 def _shift_in_para(para_xml: str, pattern: re.Pattern[str],
-                   remap_fn: Callable[[int], int]) -> tuple[str, int]:
+                   remap_fn: Callable[[int], int], *,
+                   count: re.Pattern[str] | None = None) -> tuple[str, int]:
     """Rewrite the DIGIT spans of qualifying mentions in one paragraph.
+
+    `count` is :func:`_count_re` for the label: a mention it matches is
+    one mention, whatever `_CONTINUATION` makes of the number after its
+    comma. Without it every such mention is a list, as it was.
 
     Matches are located in the paragraph's text as :func:`_reading`
     gives it and mapped back to the `w:t` nodes, so fragmentation does
@@ -191,7 +215,8 @@ def _shift_in_para(para_xml: str, pattern: re.Pattern[str],
         n = int(m.group(1))
         if remap_fn(n) == n:
             continue
-        if re.match(_CONTINUATION, visible[m.end():]):
+        if (re.match(_CONTINUATION, visible[m.end():])
+                and not (count and count.match(visible, m.start()))):
             continue                    # range/list: flagged by the caller
         hits.append((m.span(1), n))
     if not hits:
@@ -348,14 +373,16 @@ def _apply(xml: str, label: str, prefix: str,
     report = ShiftReport()
     mention = _mention_re(label, prefix)
     flag = _flag_re(label, prefix)
+    count = _count_re(label, prefix)
     out = []
     for p in paragraphs(xml):
         text = _mention_text(p.group(0))
-        if flag.search(text):
+        if any(not count.match(text, m.start()) for m in flag.finditer(text)):
             report.flagged.append(" ".join(text.split())[:80])
         if not mention.search(text):
             continue
-        new_para, n = _shift_in_para(p.group(0), mention, remap_fn)
+        new_para, n = _shift_in_para(p.group(0), mention, remap_fn,
+                                     count=count)
         if n:
             report.mentions += n
             out.append((p.start(), p.end(), new_para))

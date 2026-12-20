@@ -93,6 +93,54 @@ def test_a_PAGEREF_field_follows_the_bookmark_it_names(keyword):
     assert report.fields == 1, report
 
 
+# ------------------------------- a count after the comma is not a list --
+
+@pytest.mark.parametrize("sentence, shifted", [
+    ("In Table 3, 12 percent of households are poor.",
+     "In Table 4, 12 percent of households are poor."),
+    ("As shown in Table 3, 40 firms exit each year.",
+     "As shown in Table 4, 40 firms exit each year."),
+])
+def test_a_SINGULAR_label_then_a_comma_and_a_COUNT_is_one_mention(
+        sentence, shifted):
+    """Results prose puts a number after an exhibit mention all the
+    time. "Table 3, 12 percent" read as the list "Tables 3, 12", so the
+    mention was flagged and left on the old number."""
+    out, report = shift(doc(para(run(sentence))), "Table", frm=3)
+
+    assert shifted in out, out
+    assert report.flagged == [], report.flagged
+
+
+@pytest.mark.parametrize("sentence", [
+    "Tables 3, 4 and 5 report the rest.",      # a plural label is a list
+    "Table 3, 4 and 5 report the rest.",       # and so is one that goes on
+    "Table 3, 4, 5 report the rest.",
+    "Tables 3, 12 percent of which matter.",   # the plural decides
+    "See Table 3, 4.",                         # nothing counted after it
+    "Table 3–5 report the rest.",
+    "в таблицах 3, 12 процентов",               # an inflected label: unknown
+])
+def test_what_still_reads_as_a_list_is_flagged_and_left_alone(sentence):
+    xml = doc(para(run(sentence)))
+    out, report = shift(xml, "Table" if "Table" in sentence else "Таблица",
+                        frm=3)
+
+    assert out == xml
+    assert len(report.flagged) == 1, report.flagged
+
+
+def test_the_private_paragraph_shifter_keeps_its_three_argument_call():
+    """Two papers call `_shift_in_para(para, pattern, remap)`; without a
+    label it reads a comma and a number as a list, as it always has."""
+    from docxkit.renumber import _mention_re, _shift_in_para
+
+    p = para(run("In Table 3, 12 percent of households are poor."))
+    out, n = _shift_in_para(p, _mention_re("Table", ""), lambda k: k + 1)
+
+    assert (out, n) == (p, 0)
+
+
 def _package(body: str, footnote: str) -> dict[str, bytes]:
     return {"word/document.xml": doc(body).encode("utf-8"),
             "word/footnotes.xml": notes(
