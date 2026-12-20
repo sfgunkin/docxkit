@@ -1900,6 +1900,33 @@ def test_rescues_bare_prune_removes_all(monkeypatch, project, capsys):
     assert revision.rescues(project) == []
 
 
+def test_promote_SAYS_which_rescue_it_could_not_remove(monkeypatch, project,
+                                                       capsys):
+    """Exit 0 — the promote happened — and the copy that stayed is
+    named, so "keeping 5" is not read off a folder that holds seven."""
+    from pathlib import Path
+
+    from docxkit import revision
+    _seed(project, 6)
+    held = revision.rescues(project)[0]
+    real = Path.unlink
+
+    def _unlink(self, *a, **k):
+        if self == held:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    write(project.batch, make_parts(para(run("the batch"))))
+    code, _ = run_cli(monkeypatch, "revision", "promote",
+                      "--paper", str(project.root))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "pruned 1 older rescue(s)" in out
+    assert f"could not remove {held.name}" in out
+
+
 def test_promote_reports_what_it_pruned(monkeypatch, project, capsys):
     _seed(project, 6)
     write(project.batch, make_parts(para(run("the batch"))))

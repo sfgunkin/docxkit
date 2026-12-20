@@ -2414,6 +2414,9 @@ def cmd_revision_promote(args: argparse.Namespace) -> int:
     if report.pruned:
         print(f"pruned {len(report.pruned)} older rescue(s), keeping "
               f"{paper.rescue_keep}")
+    for path in report.unpruned:
+        print(f"could not remove {path.name} (something holds it): it "
+              f"stays, and the next promote tries again")
     print(f"\n{report.onto.name} is now a PROPOSAL. The author adjudicates "
           f"it in Word;\nthis tool never accepts on their behalf.")
     return 0

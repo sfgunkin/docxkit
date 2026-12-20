@@ -45,6 +45,9 @@ class PromoteReport:
     #: was removed. See `guard.carry` for what a stale one cost.
     stamp: Path | None = None
     pruned: tuple[Path, ...] = ()
+    #: Older rescues that were due to go and would not (something holds
+    #: them). A note for the reader and nothing more: see `_thin`.
+    unpruned: tuple[Path, ...] = ()
 
 
 def redline_path(paper: Paper, when: datetime | None = None) -> Path:
@@ -159,15 +162,41 @@ def prune_rescues(paper: Paper, keep: int | None = None, *,
     five of them is a folder with five undos in it, and thinning the
     stamped ones to make room would be this function deciding which of
     the author's copies matter.
+
+    What is returned is what WENT. A copy that would not go stays, is
+    not listed, and the next prune tries it again: see :func:`_thin`.
+    """
+    return _thin(paper, keep, protect=protect)[0]
+
+
+def _thin(paper: Paper, keep: int | None = None, *,
+          protect: Path | None = None) -> tuple[list[Path], list[Path]]:
+    """:func:`prune_rescues`, and the copies it could NOT remove.
+
+    A read-only copy is made writable first: `copy2` carried the bit
+    from a read-only manuscript into the rescue, and Windows refuses to
+    delete such a file. And a copy that still will not go is not an
+    error. This runs from `promote`'s last line, after the manuscript
+    has been replaced and the ledger written, so raising here reported
+    failure — "internal error", exit 70 — for a promote that had
+    happened, and again on every promote after it (review of
+    2026-12-20). An undo copy too many is the cheapest thing in this
+    module to be wrong about.
     """
     limit = paper.rescue_keep if keep is None else keep
     limit = max(0, limit)
     ours = [p for p in rescues(paper) if _stamp_of(p, "rescue") is not None]
     surplus = len(rescues(paper)) - limit
     doomed = [p for p in ours[:max(0, surplus)] if p != protect]
+    gone: list[Path] = []
     for path in doomed:
-        path.unlink()
-    return doomed
+        package._clear_readonly(path)
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        gone.append(path)
+    return gone, [p for p in doomed if p not in gone]
 
 
 @_timing.timed("promote")
@@ -290,6 +319,9 @@ def promote(paper: Paper, batch: str | Path | None = None,
         raise ProtocolError(
             f"the rescue copy did not land: {rescue} — refusing to "
             f"overwrite {live.name} with nothing to undo it")
+    # `copy2` brought the manuscript's READ-ONLY bit along, and the copy
+    # is one this tool has to delete later (see `_thin`).
+    package._clear_readonly(rescue)
 
     # Keep the redline BEFORE the batch stops being a separate file.
     # `promote` is the last moment the markup exists anywhere: the
@@ -359,10 +391,10 @@ def promote(paper: Paper, batch: str | Path | None = None,
     # only after the promote has landed: a prune that ran first could
     # delete the one copy this promote was about to need. Redlines are
     # not pruned at all — see `Paper.redline_dir`.
+    gone, stuck = _thin(paper, protect=rescue)
     return PromoteReport(promoted=batch, onto=live, rescue=rescue,
                          redline=redline, stamp=stamp,
-                         pruned=tuple(prune_rescues(paper,
-                                                    protect=rescue)))
+                         pruned=tuple(gone), unpruned=tuple(stuck))
 
 
 # ------------------------------------------------------------- withdraw

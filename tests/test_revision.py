@@ -2781,6 +2781,86 @@ def test_a_negative_keep_does_not_delete_the_newest(project):
     assert revision.rescues(project) == []
 
 
+# --- a rescue that will not go (review of 2026-12-20) ---
+#
+# `copy2` carries the READ-ONLY bit, and `promote` clears it on the
+# manuscript before it writes: so a read-only manuscript left a
+# read-only rescue, and the first promote that had to prune it raised
+# PermissionError out of its own `return` — the manuscript replaced, the
+# ledger written, and the CLI saying "internal error", exit 70, for a
+# promote that had happened. Every promote after it went the same way.
+
+def _keeping_one(project):
+    project.config.write_text(
+        project.config.read_text(encoding="utf-8").replace(
+            "rescue_keep = 5", "rescue_keep = 1"), encoding="utf-8")
+    return revision.load_paper(project.root)
+
+
+def test_the_rescue_of_a_READ_ONLY_manuscript_can_be_pruned(project):
+    """The real attribute, no stand-in: three rounds keeping one rescue,
+    the manuscript read-only before each promote."""
+    import os
+    import stat
+
+    paper = _keeping_one(project)
+    reports = []
+    for word in ("first", "second", "third"):
+        write(paper.batch, make_parts(para(run(word))))
+        os.chmod(paper.working, stat.S_IREAD)
+        reports.append(revision.promote(paper))
+        revision.baseline(paper)
+
+    assert reports[1].pruned == (reports[0].rescue,)
+    assert reports[2].pruned == (reports[1].rescue,)
+    assert revision.rescues(paper) == [reports[2].rescue]
+    assert os.access(reports[2].rescue, os.W_OK), (
+        "the copy this promote left is read-only: the next cannot prune it")
+
+
+def test_prune_removes_a_rescue_that_is_READ_ONLY(project):
+    """One a version before the fix left behind, or OneDrive marked."""
+    import os
+    import stat
+
+    made = _seed_rescues(project, 3)
+    for path in made:
+        os.chmod(path, stat.S_IREAD)
+
+    assert revision.prune_rescues(project, keep=0) == made
+    assert revision.rescues(project) == []
+
+
+def test_a_rescue_that_will_NOT_go_does_not_fail_the_promote(
+        project, monkeypatch):
+    """Something holds an old copy. Thinning the folder is housekeeping,
+    and it runs after the manuscript has been replaced and the ledger
+    written: a promote that raised from it reported failure for work it
+    had done. The copy stays, is not reported gone, and is named."""
+    from docxkit.revision import _ledger
+
+    paper = _keeping_one(project)
+    (held,) = _seed_rescues(paper, 1)
+    real = Path.unlink
+
+    def _unlink(self, *a, **k):
+        if self == held:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    write(paper.batch, make_parts(para(run("the batch"))))
+
+    report = revision.promote(paper)
+
+    assert report.pruned == ()
+    assert report.unpruned == (held,)
+    assert held.exists()
+    assert _ledger.PROMOTED in _ledger.ledger_path(paper).read_text(
+        encoding="utf-8")
+    assert revision.prune_rescues(paper) == [], "reported gone, and is not"
+
+
 def test_promote_prunes_to_the_configured_depth(project):
     _seed_rescues(project, 6)
     write(project.batch, make_parts(para(run("the batch"))))
