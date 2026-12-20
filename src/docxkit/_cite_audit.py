@@ -1080,7 +1080,7 @@ def _mention_findings(parts: Parts, texts: list[str],
     issues: list[_Finding] = []
     unlinked = later = mentions = 0
     for i, text, para_xml in _mention_scan(parts, texts, paras, head_idx):
-        masked = masked_visible_text(para_xml)
+        masked = masked_visible_text(para_xml, links_only=True)
         for found in find_citations(text, surnames):
             c = resolve_lead(found, known=entry_keys, ignore=ignored)
             if c.surname.casefold() in ignored:

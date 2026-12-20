@@ -1332,19 +1332,37 @@ def wrap_visible_span(para_xml: str, at: int, end: int, anchor: str, *,
             + para_xml[last.end():])
 
 
-def masked_visible_text(para_xml: str) -> str:
+def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     """The paragraph's visible text with already-linked characters masked.
 
-    Characters inside a ``<w:hyperlink>`` element or a ``HYPERLINK`` field
-    span come back as ``\\x00``, so a scanner can find the occurrences of
-    a phrase that are still PLAIN — the only ones an every-mention pass
-    may touch. Same node walk as :func:`_xml.visible_text`, so offsets
-    line up with :func:`wrap_visible_span`.
+    Characters inside a ``<w:hyperlink>`` element or a field span come
+    back as ``\\x00``, so a scanner can find the occurrences of a phrase
+    that are still PLAIN — the only ones an every-mention pass may
+    touch. Same node walk as :func:`_xml.visible_text`, so offsets line
+    up with :func:`wrap_visible_span`.
+
+    EVERY field, because the question is where a link may be WRITTEN,
+    and the result of a TOC, a REF or a reference manager's field is not
+    such a place: its next update replaces what is there.
+
+    `links_only` asks the other question — is this character INSIDE a
+    link — and masks only the fields whose own instruction is a
+    HYPERLINK, read by depth (:func:`_xml.fields`) so one nested in
+    another field still counts and the field around it does not. The
+    audit needs that one: it read the builder's mask as "linked" and
+    counted every citation a reference manager holds as a linked
+    mention, "2 of 2, 0 unlinked" on a manuscript with no hyperlink in
+    it (review, 2026-12-20).
     """
-    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, T_RE
+    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, T_RE, _keyword, fields
     regions = [(m.start(), m.end())
                for m in _HYPERLINK_EL_RE.finditer(para_xml)]
-    regions += [(m.start(), m.end()) for m in _FIELD_RE.finditer(para_xml)]
+    if links_only:
+        regions += [(f.start, f.end) for f in fields(para_xml)
+                    if f.end > 0 and _keyword(f.instr) == "HYPERLINK"]
+    else:
+        regions += [(m.start(), m.end())
+                    for m in _FIELD_RE.finditer(para_xml)]
     out = []
     for tm in T_RE.finditer(para_xml):
         txt = html.unescape(tm.group(1))

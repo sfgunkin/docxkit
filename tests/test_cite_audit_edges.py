@@ -299,6 +299,89 @@ def test_an_acronym_of_a_work_NOT_linked_is_still_UNLINKED():
         "hyperlinked"], issues
 
 
+def test_a_citation_in_a_field_that_is_NOT_a_link_is_not_a_linked_one():
+    """"Masked" was read as "linked", and the mask covers EVERY field —
+    rightly, for the passes that ask where a link may be written. A
+    reference manager keeps each citation in a field of its own, so a
+    manuscript with live Zotero fields and not one hyperlink was audited
+    as "2 of 2 mentions linked, 0 unlinked"."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("As "), field("ADDIN ZOTERO_ITEM CSL_CITATION {}",
+                                 "Kanbur (2007)"),
+               run(" argues, and "), field("ADDIN EN.CITE", "(Lee 2011)"),
+               run(" agrees."))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J."))
+        + para(run("Lee, A. (2011). T. J.")))
+
+    issues, stats = audit_links(parts)
+
+    assert (stats["mentions"], stats["mentions_linked"],
+            stats["unlinked"]) == (2, 0, 2)
+    assert [i[:26] for i in issues if i.startswith("UNLINKED")] == [
+        'UNLINKED: "Kanbur (2007)" ', 'UNLINKED: "Lee 2011" (¶2) ']
+
+
+def test_a_citation_in_a_HYPERLINK_field_is_still_a_linked_one():
+    """The other direction, in the three shapes the instruction takes:
+    whole, split across runs the way Word splits it, and nested inside
+    the reference manager's own field."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    split = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             '<w:r><w:instrText xml:space="preserve"> HYPER</w:instrText>'
+             '</w:r><w:r><w:instrText xml:space="preserve">LINK \\l "Lee2011"'
+             ' </w:instrText></w:r>'
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+             + run("(Lee 2011)")
+             + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    nested = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+              '<w:r><w:instrText> ADDIN ZOTERO_ITEM </w:instrText></w:r>'
+              '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+              + field('HYPERLINK \\l "Sen1985"', "Sen (1985)")
+              + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("As "), field('HYPERLINK \\l "Kanbur2007"',
+                                 "Kanbur (2007)"),
+               run(" argues, "), split, run(" agrees and "), nested,
+               run(" too."))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J."))
+        + para(run("Lee, A. (2011). T. J."))
+        + para(run("Sen, A. (1985). T. J.")))
+
+    _, stats = audit_links(parts)
+
+    assert (stats["mentions"], stats["mentions_linked"],
+            stats["unlinked"]) == (3, 3, 0)
+
+
+def test_the_BUILDERS_mask_still_covers_every_field():
+    """`link_all`, `link_rest` and `crossrefs` ask the mask where a link
+    may be WRITTEN, and the result of a TOC, a REF or a reference
+    manager's field is not such a place: the field's next update
+    replaces it. That answer does not move."""
+    from conftest import field, para, run
+
+    from docxkit.citations import masked_visible_text
+
+    p = para(run("As "), field("ADDIN ZOTERO_ITEM", "Kanbur (2007)"),
+             run(" and "), field('HYPERLINK \\l "x"', "Lee"))
+
+    assert masked_visible_text(p) == (
+        "As " + "\x00" * 13 + " and " + "\x00" * 3)
+    assert masked_visible_text(p, links_only=True) == (
+        "As Kanbur (2007) and " + "\x00" * 3)
+
+
 # --- _span_findings ----------------------------------------------------------
 
 
