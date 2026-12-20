@@ -347,10 +347,11 @@ def _refuse_kanbur(monkeypatch) -> None:
     from docxkit import _cite_build
     real = _cite_build._link_first_plain
 
-    def refusing(para: str, cite: str, name: str) -> tuple[str, int]:
+    def refusing(para: str, cite: str, name: str,
+                 at: int) -> tuple[str, int]:
         if cite.startswith("Kanbur"):
             raise AnchorError(f"{cite!r} cannot be wrapped here")
-        return real(para, cite, name)
+        return real(para, cite, name, at)
     monkeypatch.setattr(_cite_build, "_link_first_plain", refusing)
 
 

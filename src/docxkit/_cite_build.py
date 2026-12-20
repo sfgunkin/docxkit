@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from ._cite_audit import _BOOKMARK_NAME_RE, _KEY_SHAPE_RE, _name_runs
 from ._cite_grammar import (
@@ -648,12 +649,39 @@ def _wanted(only: Collection[str] | None, entries: list[Reference],
                 | {s + r.year for s in _stems(r)}) & asked}
 
 
+class _Planned(NamedTuple):
+    """One mention the scan decided to wire, and WHERE it found it.
+
+    `at` is the mention's offset in the paragraph's visible text. The
+    plan carried the words alone until 2026-12-20, and the wiring looked
+    for them again: the first run of those characters is not the
+    citation the scan read when another work's citation ends in them —
+    "(Lee and Smith 2020)" ahead of "(Smith 2020)", "McDonald (2020)"
+    ahead of "Donald (2020)" — so the link and the `<Key>txt` bookmark
+    went on the tail of the other work, and the report said linked.
+    An offset survives the wiring of its neighbours: a wrap adds markup
+    and no visible character.
+
+    An EMPTY `cite` is the repair of a half-linked mention (see
+    :func:`_wire_mentions`): the link is there, so there is no place to
+    find, and `at` stays -1.
+    """
+
+    cite: str
+    name: str
+    at: int = -1
+
+
+#: paragraph index -> the mentions to wire in it, in reading order
+_Plan = dict[int, list[_Planned]]
+
+
 def _plan_notes(notes: dict[str, str],
                 scan: Callable[[list[re.Match[str]],
-                                dict[int, list[tuple[str, str]]],
+                                _Plan,
                                 tuple[int, int] | None], None],
                 ) -> tuple[dict[str, list[re.Match[str]]],
-                           dict[str, dict[int, list[tuple[str, str]]]]]:
+                           dict[str, _Plan]]:
     """Each note part's paragraphs, and the plan `scan` makes for them.
 
     No `skip`: a note holds mentions and never the reference block, so
@@ -662,7 +690,7 @@ def _plan_notes(notes: dict[str, str],
     """
     paras = {name: list(PARA_RE.finditer(xml)) if xml else []
              for name, xml in notes.items()}
-    plans: dict[str, dict[int, list[tuple[str, str]]]] = {
+    plans: dict[str, _Plan] = {
         name: {} for name, _ in _NOTE_PARTS}
     for name, _ in _NOTE_PARTS:
         scan(paras[name], plans[name], None)
@@ -671,7 +699,7 @@ def _plan_notes(notes: dict[str, str],
 
 def _rebuild_notes(notes: dict[str, str],
                    note_paras: dict[str, list[re.Match[str]]],
-                   note_plans: dict[str, dict[int, list[tuple[str, str]]]],
+                   note_plans: dict[str, _Plan],
                    rebuild: Callable[[int, str, str], str]) -> None:
     """Rewrite each note part bottom-up, from the plan made for it.
 
@@ -742,20 +770,26 @@ class _Mentions:
                               for ref in refs)
 
     def scan(self, matches: list[re.Match[str]],
-             into: dict[int, list[tuple[str, str]]],
+             into: _Plan,
              skip: tuple[int, int] | None) -> None:
         for i, m in enumerate(matches):
             if skip and skip[0] <= i <= skip[1]:
                 continue
             text = visible_text(m.group(0))
-            # What is already a link here, by the words it shows. A
-            # citation inside one must not be wrapped again: nesting is
-            # exactly the shape `audit_links` calls DOUBLED LINK, and
-            # the click goes to the OUTER link, so the new one is both
-            # invisible and wrong. The audit knows the defect; the
-            # writer should not be able to create it (AFI r4 batch 23,
-            # 33 of them in one pass).
-            labelled = [label for _a, label in internal_links(m.group(0))]
+            # What is already a link here, by WHERE it sits. A citation
+            # inside one must not be wrapped again: nesting is exactly
+            # the shape `audit_links` calls DOUBLED LINK, and the click
+            # goes to the OUTER link, so the new one is both invisible
+            # and wrong. The audit knows the defect; the writer should
+            # not be able to create it (AFI r4 batch 23, 33 of them in
+            # one pass).
+            #
+            # By place and not by the words a link shows: "Smith 2020"
+            # is a substring of the label "Lee and Smith 2020", and
+            # asked of the label a new "(Smith 2020)" beside that link
+            # was refused as nested, its key claimed, and the work left
+            # unlinked for good (review, 2026-12-20).
+            masked = masked_visible_text(m.group(0))
             for found in find_citations(text, self._surnames()):
                 c = resolve_lead(found, known=self.answers,
                                  ignore=self.ignored)
@@ -793,7 +827,7 @@ class _Mentions:
                 # is `already`, not a refusal. What is left here is a
                 # citation sitting inside SOMEBODY ELSE'S link.
                 cited = text[c.start:c.end]
-                if any(cited in label for label in labelled):
+                if "\x00" in masked[c.start:c.end]:
                     # HALF-LINKED, and not the same thing as skipped.
                     # `unmarked` says a link DEMANDS this work's in-text
                     # twin and no such bookmark exists — the state an
@@ -809,7 +843,7 @@ class _Mentions:
                     # `citations` reports BROKEN LINK, `link_all` reports
                     # a benign skip, and both exit 0 (Aging_Well, R11).
                     if name in self.unmarked:
-                        into.setdefault(i, []).append(("", name))
+                        into.setdefault(i, []).append(_Planned("", name))
                         continue
                     self.report.skipped.append(
                         f"{cited!r} (\u00b6{i + 1}) is already inside a "
@@ -817,10 +851,11 @@ class _Mentions:
                         f"another, and the click goes to the outer one")
                     continue
                 c = extend_to_name(text, c, hits[0].surname)
-                into.setdefault(i, []).append((text[c.start:c.end], name))
+                into.setdefault(i, []).append(
+                    _Planned(text[c.start:c.end], name, c.start))
 
 
-def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
+def _wire_mentions(para: str, items: list[_Planned], *, at: str,
                    twin_name: dict[str, str], bids: Iterator[int],
                    report: LinkAllReport) -> str:
     """Wire this paragraph's planned mentions, and say which kind each was.
@@ -840,11 +875,11 @@ def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
     and something that already pointed somewhere can be followed back
     again.
     """
-    for cite, name in items:
+    for cite, name, found_at in items:
         repeats = 0
         try:
             if cite:
-                para, repeats = _link_first_plain(para, cite, name)
+                para, repeats = _link_first_plain(para, cite, name, found_at)
             para = wrap_link_in_bookmark(
                 para, name, twin_name[name], next(bids),
                 which="first" if repeats else "only")
@@ -858,8 +893,9 @@ def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
     return para
 
 
-def _link_first_plain(para: str, cite: str, name: str) -> tuple[str, int]:
-    """Link the FIRST plain occurrence of `cite`; say how many follow it.
+def _link_first_plain(para: str, cite: str, name: str,
+                      at: int) -> tuple[str, int]:
+    """Link the plain `cite` the scan found at `at`; say how many follow.
 
     A first mention is not ambiguous because the paragraph repeats it:
     the first in document order is the first mention. Refusing it, as a
@@ -867,13 +903,19 @@ def _link_first_plain(para: str, cite: str, name: str) -> tuple[str, int]:
     for it was then removed as dangling — a reworded introduction that
     named "Lokshin (2026)" twice lost its link both ways
     (LFP_Inflows_ECA, 2026-11-12). The repeats are `link_rest`'s.
+
+    AT THE OFFSET, not at the first run of the same characters: see
+    :class:`_Planned`. What stands there must still be the citation and
+    still be plain — anything else means the paragraph is not the one
+    the scan read, and a link written on a guess is the defect.
     """
     plain = masked_visible_text(para)
-    first = plain.find(cite)
-    if first < 0:
-        return link_in_para(para, cite, name), 0    # says why it cannot
-    return (wrap_visible_span(para, first, first + len(cite), name),
-            plain.count(cite) - 1)
+    end = at + len(cite)
+    if at < 0 or plain[at:end] != cite:
+        raise AnchorError(
+            f"link_all: {cite!r} is not plain text at offset {at} of "
+            f"({visible_text(para)[:40]!r})")
+    return wrap_visible_span(para, at, end, name), plain.count(cite, end)
 
 
 def link_all(parts: Parts, *,
@@ -983,7 +1025,7 @@ def link_all(parts: Parts, *,
     head_idx = min(r.index for r in entries)
     last_idx = max(r.index for r in entries)
     claimed: set[str] = set()
-    plan: dict[int, list[tuple[str, str]]] = {}       # para -> [(cite, name)]
+    plan: _Plan = {}       # para -> [(cite, name)]
     by_label = {label: name for name, label in _NOTE_PARTS}
 
     # A work whose in-text twin is DEMANDED by a link and does not

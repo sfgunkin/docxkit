@@ -537,3 +537,92 @@ def test_the_HALF_LINKED_line_is_printed_only_when_something_WAS_repaired():
     assert LinkAllReport(repaired=["Kanbur2007 @ ¶1"]).format() == (
         counts + "\n  half-linked, bookmark rebuilt under the surviving "
         "link: Kanbur2007 @ ¶1")
+
+
+# ------------------------------------- the review of 2026-12-20, cite-N --
+
+def _shown(parts: dict[str, bytes], part: str = "word/document.xml"
+           ) -> list[str]:
+    """Each paragraph as a reader of the apparatus sees it: an element
+    link as ``[[anchor: label]]`` and a bookmark's start as ``{name}``.
+
+    WHERE a link sits is the question in the tests below, and a list of
+    (anchor, label) pairs cannot ask it: "Smith 2020" is the label
+    whichever "Smith 2020" in the paragraph it was written on.
+    """
+    import re
+
+    from docxkit._xml import PARA_RE
+    xml = parts[part].decode("utf-8")
+    xml = re.sub(r'<w:hyperlink w:anchor="([^"]+)">(.*?)</w:hyperlink>',
+                 lambda m: (f"<w:r><w:t>[[{m.group(1)}: </w:t></w:r>"
+                            f"{m.group(2)}<w:r><w:t>]]</w:t></w:r>"),
+                 xml, flags=re.DOTALL)
+    xml = re.sub(r'<w:bookmarkStart[^>]*w:name="([^"]+)"[^>]*/>',
+                 lambda m: f"<w:r><w:t>{{{m.group(1)}}}</w:t></w:r>", xml)
+    return [_visible(m.group(0)) for m in PARA_RE.finditer(xml)]
+
+
+def test_a_first_mention_is_wired_WHERE_the_scan_found_it():
+    """The scan finds a citation at an offset and the wiring looked for
+    its TEXT again, so the link went on the first run of those
+    characters — here the tail of another work's citation, repeated
+    plain because its own first mention is a paragraph up. "(Lee and
+    Smith 2020)" came out half blue and pointing at Smith's entry, the
+    report said linked 2, and the audit had nothing to say.
+    """
+    parts = make_parts(
+        para(run("First, (Lee and Smith 2020) is discussed."))
+        + para(run("Later (Lee and Smith 2020) again, and then "
+                   "(Smith 2020) alone."))
+        + para(run("References"))
+        + para(run("Lee, A. and B. Smith. (2020). Title one. Journal."))
+        + para(run("Smith, B. (2020). Title two. Journal.")))
+
+    report = link_all(parts)
+
+    assert _shown(parts)[1] == (
+        "Later (Lee and Smith 2020) again, and then "
+        "({Smith2020txt}[[Smith2020: Smith 2020]]) alone."), report.format()
+
+
+def test_a_surname_that_ENDS_another_is_not_linked_inside_it():
+    """The same defect with no co-author in it: "Donald (2020)" is the
+    last thirteen characters of "McDonald (2020)"."""
+    parts = make_parts(
+        para(run("First, McDonald (2020) is discussed."))
+        + para(run("Later McDonald (2020) again, and then Donald (2020) "
+                   "alone."))
+        + para(run("References"))
+        + para(run("Donald, A. (2020). Title one. Journal."))
+        + para(run("McDonald, B. (2020). Title two. Journal.")))
+
+    link_all(parts)
+
+    assert _shown(parts)[1] == (
+        "Later McDonald (2020) again, and then "
+        "{Donald2020txt}[[Donald2020: Donald (2020)]] alone.")
+
+
+def test_NESTING_is_judged_by_where_the_citation_SITS_not_by_its_words():
+    """"Smith 2020" is inside the LABEL "Lee and Smith 2020" as a string
+    and inside no link as a citation. Read as text, the new mention was
+    refused as nested, its key was claimed, and the work was never linked
+    anywhere."""
+    lee = ('<w:hyperlink w:anchor="Lee2020">'
+           "<w:r><w:t>Lee and Smith 2020</w:t></w:r></w:hyperlink>")
+    entry = ('<w:p><w:bookmarkStart w:id="4" w:name="Lee2020"/>'
+             '<w:bookmarkEnd w:id="4"/>'
+             + run("Lee, A. and B. Smith. (2020). Title one. Journal.")
+             + "</w:p>")
+    parts = make_parts(
+        para(run("As ("), lee, run(") show, and (Smith 2020) alone."))
+        + para(run("References")) + entry
+        + para(run("Smith, B. (2020). Title two. Journal.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Smith2020 @ ¶1"], report.format()
+    assert _shown(parts)[0] == (
+        "As ([[Lee2020: Lee and Smith 2020]]) show, and "
+        "({Smith2020txt}[[Smith2020: Smith 2020]]) alone.")
