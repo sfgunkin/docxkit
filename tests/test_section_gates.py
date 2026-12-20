@@ -14,7 +14,7 @@ compared section properties at all.
 from __future__ import annotations
 
 import pytest
-from conftest import make_parts, para, run
+from conftest import PAST_THE_INT_CACHE, make_parts, para, run
 
 from docxkit._tracked_gates import (
     reject_causes,
@@ -117,6 +117,56 @@ def test_section_changes_names_the_section_and_the_switch():
     assert section_changes(base, base) == []
     two = make_parts(para(f"<w:pPr>{_sect(PG)}</w:pPr>") + _sect(PG))
     assert section_changes(base, two) == []      # the counts say that
+
+
+def _sections(*lives: str) -> dict[str, bytes]:
+    """One section per entry: all but the last close in a paragraph's
+    properties, the last is the body's own."""
+    *inner, last = lives
+    return make_parts("".join(para(f"<w:pPr>{_sect(s)}</w:pPr>")
+                              for s in inner)
+                      + para(run("Text.")) + _sect(last))
+
+
+def test_each_changed_section_is_named_by_ITS_number_and_every_change():
+    """Five sections; the second turned landscape, the third gained a
+    first page and the fourth lost one. Each line names its own section
+    — the second AND the third, because `at + 1` is also `at << 1` at
+    the second and `at | 1` at the third — and every property that
+    moved: one both sides state (the width), one only the view states
+    (the orientation), one only the base states (the fourth's switch)."""
+    base = _sections(PG + MAR, PG + MAR, PG + MAR, PG + MAR + TITLE,
+                     PG + MAR)
+    view = _sections(PG + MAR, LANDSCAPE + MAR, PG + MAR + TITLE, PG + MAR,
+                     PG + MAR)
+
+    assert section_changes(base, view) == [
+        "section properties: section 2 of 5: pgSz h 16838 -> 11906, "
+        "pgSz orient (none) -> landscape, pgSz w 11906 -> 16838",
+        "section properties: section 3 of 5: titlePg (none) -> on",
+        "section properties: section 4 of 5: titlePg on -> (none)"]
+
+
+def test_a_section_MORE_or_FEWER_is_left_to_the_counts_either_way():
+    """Compared by position, so a view that does not line up is not
+    compared at all — whichever side is the longer."""
+    three = _sections(PG + MAR, LANDSCAPE + MAR, PG + MAR)
+    five = _sections(PG + MAR, PG + MAR, PG + MAR, PG + MAR, PG + MAR + TITLE)
+
+    assert section_changes(three, five) == []
+    assert section_changes(five, three) == []
+
+
+def test_two_documents_of_the_SAME_many_sections_are_compared():
+    """Past the small-int cache two equal counts are two objects: the
+    same number of sections must still read as the same number."""
+    many = PAST_THE_INT_CACHE
+    base = _sections(*[PG + MAR] * many)
+    view = _sections(*[PG + MAR] * (many - 1), PG + MAR + TITLE)
+
+    assert section_changes(base, view) == [
+        f"section properties: section {many} of {many}: "
+        "titlePg (none) -> on"]
 
 
 def test_the_reject_judge_refuses_and_NAMES_the_titlePg_workaround():
