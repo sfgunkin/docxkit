@@ -1314,6 +1314,43 @@ Workaround: `aliases`.
 
 Repro: `D:/docxkit-winter-ref/review/cite/probe1.py` (B3b).
 
+### S2 — `placement.place` takes the page break under a table with it
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (struct-6); a fix was made and
+withdrawn the same day.** When `place` moves a table up to its mention,
+a paragraph directly under the table that holds only a page break
+travels with it, so the page that followed the table's old position
+loses its break.
+
+**The fix (`0be782c`, leave the break behind) was reverted in
+`072011a`.** In the house layout — exhibits at the end, separated by
+page-break paragraphs — it left every break behind, and three stood in
+a row at the tail, which is how blank sheets are made. Whether the
+break belongs to the table or to the page after it cannot be told from
+the XML: it needs a Word render of both outcomes. The reviewer's cases
+are pinned at the pre-fix outcome, and are in
+`D:/docxkit-winter-ref/recheck/structure/t_place.py` (`pb_between`).
+
+### S2 — a range opened above a caption and closed beyond the block is stretched or inverted when the table moves
+<!-- status: open -->
+
+**Found by the review of 2026-12-20 (struct-12); a fix was made and
+withdrawn the same day.** A body-level `bookmarkStart` or
+`commentRangeStart` directly above a caption travels with the table
+even when its end lies outside the block, so the range is stretched
+when the table moves up and inverted when it moves down.
+
+**The fix (`bd14b4c`, leave such a start behind) was reverted in
+`3ba3730`.** When the end sits in the next table's caption and that
+table moves too, the start left behind ends up after its end; and a
+block already under its anchor was moved out of the range that
+enclosed it. Which order Word tolerates, and what the range should
+cover afterwards, needs a Word render. Cases:
+`D:/docxkit-winter-ref/recheck/structure/t_place.py`
+(`range_end_in_next_caption`, `beyond_range_block_in_place`,
+`own_range_end_after_pb`).
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
