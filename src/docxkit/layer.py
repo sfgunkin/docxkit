@@ -328,16 +328,16 @@ class Layer:
         lean = lean_left and at > 0
         (r, s, _e), look = self._point(para, at, lean)
         if lean and s == at:            # after maths: before all of the run
-            before, after = "", r.group(0)
+            left, right = "", r.group(0)
         else:
-            before, after = split_run(r.group(0), at - s)
-            text_end = before.rfind("</w:t>")
+            left, right = split_run(r.group(0), at - s)
+            text_end = left.rfind("</w:t>")
             if lean and text_end >= 0:
-                before, after = _shed(before, after,
-                                      text_end + len("</w:t>"))
-        out = ((before if run_holds_content(before) else "")
+                left, right = _shed(left, right,
+                                    text_end + len("</w:t>"))
+        out = ((left if run_holds_content(left) else "")
                + self._mark("ins") + self._run(look, new)
-               + "</w:ins>" + after)
+               + "</w:ins>" + right)
         return para[:r.start()] + out + para[r.end():]
 
     def _replaced(self, para: str, at: int, end: int, new: str) -> str:
@@ -349,19 +349,19 @@ class Layer:
         for k, (r, s, e) in enumerate(covered):
             # a later run starts INSIDE the span, so what leads it goes
             # with the words on both sides of it
-            before, rest = (split_run(r.group(0), max(at, s) - s) if not k
-                            else ("", r.group(0)))
-            mid, after = split_run(rest, min(end, e) - max(at, s))
+            left, rest = (split_run(r.group(0), max(at, s) - s) if not k
+                          else ("", r.group(0)))
+            mid, right = split_run(rest, min(end, e) - max(at, s))
             if r is last:
                 glyphs = _EDGE_GLYPHS_RE.search(mid)
                 if glyphs is not None:
-                    mid, after = _shed(mid, after, glyphs.start())
+                    mid, right = _shed(mid, right, glyphs.start())
                 if _EDGE_MARK_RE.search(mid):
                     raise LayerError(
                         f"{visible_text(para)[at:end]!r}: a tab or a break "
                         f"ends the deleted span, and would go with it; end "
                         f"the edit before it")
-            seg = before if run_holds_content(before) else ""
+            seg = left if run_holds_content(left) else ""
             # a run that prints nothing is no deletion: an empty `w:del`
             # was written for it, and counted as a mark
             seg += self._deleted(mid) if _printed(mid) else mid
@@ -369,8 +369,8 @@ class Layer:
                 if new:
                     seg += (self._mark("ins") + self._run(first.group(0), new)
                             + "</w:ins>")
-                if run_holds_content(after):
-                    seg += after
+                if run_holds_content(right):
+                    seg += right
             segments.append(seg)
         # what stood BETWEEN the covered runs (bookmarks, proofErr) stays
         between = [para[a.end():b.start()] for (a, _s, _e), (b, _t, _u)
@@ -416,7 +416,7 @@ class Layer:
         for tok in a:
             off.append(off[-1] + len(tok))
         marks, next_id = self.marks, self._next
-        before = dict(self.parts)
+        was = dict(self.parts)
         try:
             for i1, i2, j1, j2 in reversed(_phrases(a, b)):
                 # words added in FRONT of the text lead it; elsewhere they
@@ -424,7 +424,7 @@ class Layer:
                 self._edit(name, start, base + off[i1], base + off[i2],
                            "".join(b[j1:j2]), lean_left=i1 > 0)
         except LayerError:
-            self.parts, self.marks, self._next = before, marks, next_id
+            self.parts, self.marks, self._next = was, marks, next_id
             raise
 
     def insert_paragraphs(self, texts: Sequence[str], *,
