@@ -105,36 +105,47 @@ def _doubled_links(para_xml: str) -> list[tuple[str, str]]:
     inside a field's result (the WHO-2019 back-link nested inside a
     dead absolute-URL field Word had written around it). Same-target
     nesting is form churn caught mid-flight and stays quiet.
+
+    A field's target is read at its ``separate``, from the WHOLE
+    instruction: Word splits one across runs wherever it likes, and
+    read a `w:instrText` at a time ``HYPER`` + ``LINK "X"`` was no
+    link (the nesting went unseen) and ``HYPERLINK "F`` +
+    ``insel2023"`` was a link to ``HYPERLINK "F`` (review,
+    2026-12-20). Nothing can nest in a field before its result starts.
     """
     out: list[tuple[str, str]] = []
-    stack: list[list[str]] = []      # open links: [kind, target-or-""]
+    # open links: [kind, target-or-"", the instruction read so far]
+    stack: list[list[str]] = []
 
     def newly_known(inner: str) -> None:
-        for _kind, target in stack:
+        for _kind, target, _said in stack:
             if target and target != inner:
                 out.append((target, inner))
 
     for m in _LINK_TOKEN_RE.finditer(para_xml):
         fld, instr, el_anchor = m.group(1), m.group(2), m.group(3)
+        open_fields = [f for f in stack if f[0] == "field"]
         if fld == "begin":
-            stack.append(["field", ""])
+            stack.append(["field", "", ""])
         elif fld == "end":
             for i in range(len(stack) - 1, -1, -1):
                 if stack[i][0] == "field":
                     del stack[i]
                     break
-        elif instr is not None and "HYPERLINK" in instr:
-            am = re.search(r'HYPERLINK\s+(?:\\l\s+)?"([^"]+)"',
-                           html.unescape(instr))
-            target = am.group(1) if am else instr.strip()
-            open_fields = [f for f in stack if f[0] == "field"]
+        elif instr is not None:
             if open_fields:
+                open_fields[-1][2] += html.unescape(instr)
+        elif fld == "separate":
+            said = open_fields[-1][2] if open_fields else ""
+            if "HYPERLINK" in said:
+                am = re.search(r'HYPERLINK\s+(?:\\l\s+)?"([^"]+)"', said)
+                target = am.group(1) if am else said.strip()
                 newly_known(target)
                 open_fields[-1][1] = target
         elif el_anchor is not None:
             inner = html.unescape(el_anchor)
             newly_known(inner)
-            stack.append(["element", inner])
+            stack.append(["element", inner, ""])
         elif fld is None and instr is None and el_anchor is None:
             for i in range(len(stack) - 1, -1, -1):   # </w:hyperlink>
                 if stack[i][0] == "element":

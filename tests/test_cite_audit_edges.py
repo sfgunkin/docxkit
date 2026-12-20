@@ -162,6 +162,44 @@ def test_doubled_links_tolerates_a_field_or_link_CLOSED_from_elsewhere():
     assert _doubled_links("<w:p></w:hyperlink></w:p>") == []
 
 
+@pytest.mark.parametrize("pieces", [
+    [' HYPERLINK \\l "Finsel2023" '],
+    [" HYPER", 'LINK \\l "Finsel2023" '],        # the keyword cut
+    [' HYPERLINK \\l "F', 'insel2023" '],        # the name cut
+    [" HYPERLINK ", "\\l ", '"Finsel', '2023"', " \\h "],
+])
+def test_doubled_links_reads_an_instruction_Word_SPLIT_across_runs(pieces):
+    """The outer field's target was read from ONE `w:instrText`. Word
+    splits an instruction wherever it likes, and with the keyword cut
+    the nesting was not seen at all, while with the name cut the pair
+    was reported under a target of `HYPERLINK \\l "F`."""
+    xml = ('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+           + "".join(f'<w:r><w:instrText xml:space="preserve">{s}'
+                     "</w:instrText></w:r>" for s in pieces)
+           + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+           + '<w:r><w:t>Finsel et al. 2023; </w:t></w:r>'
+           + '<w:hyperlink w:anchor="Wohrmann2018"><w:r><w:t>W</w:t></w:r>'
+           + "</w:hyperlink>"
+           + '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+
+    assert _doubled_links(xml) == [("Finsel2023", "Wohrmann2018")]
+
+
+def test_doubled_links_gives_each_NESTED_field_its_own_instruction():
+    """Two fields open, and the inner one's pieces are not the outer's."""
+    def begin(*pieces: str) -> str:
+        return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                + "".join(f"<w:r><w:instrText>{s}</w:instrText></w:r>"
+                          for s in pieces)
+                + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>')
+
+    end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    xml = ("<w:p>" + begin(" HYPER", 'LINK \\l "Outer2020" ')
+           + begin(" HYPERLINK \\l ", '"Inner2019" ') + end + end + "</w:p>")
+
+    assert _doubled_links(xml) == [("Outer2020", "Inner2019")]
+
+
 def test_name_runs_start_AFRESH_after_the_year():
     assert "worldbank" in _name_runs("ref_2020_world_bank")
 
