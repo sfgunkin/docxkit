@@ -13,7 +13,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import NamedTuple
@@ -511,13 +511,22 @@ def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
     otherwise the last name stands alone, which is how it was read
     before "и" joined anything.
 
-    EXACT comes first. If the last name written is, to the letter, the
-    surname an entry of that year is filed under (`leads`), the old
-    reading finds that entry and it stands: nothing is joined. That is
-    what keeps "Иванов и Петрова (2021)" for "Петрова, А. (2021)" when
-    the list also holds Иванов and Петров's joint paper, whose
-    co-author in the genitive is spelt the same (second re-check,
-    2026-12-20).
+    EXACT comes first, and in this order. The names as an entry spells
+    them, to the letter, are that entry's. Failing that, a last name
+    that is to the letter the surname an entry of that year is filed
+    under (`leads`) is the old reading, and it stands: nothing is
+    joined. That is what keeps "Иванов и Петрова (2021)" for "Петрова,
+    А. (2021)" when the list also holds Иванов and Петров's joint
+    paper, whose co-author in the genitive is spelt the same (second
+    re-check, 2026-12-20). Only then are the names tried as CASE forms
+    of an entry's (:func:`_same_russian_name`).
+
+    A TAIL of the chain is enough for a join: in "По данным Росстат,
+    Иванов и Сидоров (2020)" the comma has made the sentence's own noun
+    the chain's head, and the list joins only the two after it. Whether
+    that head goes is :func:`resolve_lead`'s question, asked of the
+    whole chain and on evidence — cut here to "Сидоров (2020)", it
+    never was asked.
     """
     joins = list(_RU_JOIN_RE.finditer(authors))
     if not joins:
@@ -525,21 +534,26 @@ def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
     said = [n for n in (_POSSESSIVE_RE.sub("", p.strip())
                         for p in _CHAIN_SPLIT_RE.split(authors)) if n]
     cited = {y[:4] for y in _YEAR_RE.findall(years)}
+    chains = [c for c in known.chains if c[0] in cited]
+    if _listed_together(said, chains, str.__eq__):
+        return 0
     if any((year, said[-1]) in known.leads for year in cited):
         return joins[-1].end()
-    # A TAIL of the chain is enough: in "По данным Росстат, Иванов и
-    # Сидоров (2020)" the comma has made the sentence's own noun the
-    # chain's head, and the list joins only the two after it. Whether
-    # that head goes is `resolve_lead`'s question, asked of the whole
-    # chain and on evidence — cut here to "Сидоров (2020)", it never
-    # was (second re-check, 2026-12-20).
-    for tail in (said[k:] for k in range(len(said) - 1)):
-        for year, first, co in known.chains:
-            if year in cited and _same_russian_name(tail[0], first) and all(
-                    any(_same_russian_name(n, c) for c in co)
-                    for n in tail[1:]):
-                return 0
+    if _listed_together(said, chains, _same_russian_name):
+        return 0
     return joins[-1].end()
+
+
+def _listed_together(said: Sequence[str],
+                     chains: Iterable[tuple[str, str, frozenset[str]]],
+                     same: Callable[[str, str], bool]) -> bool:
+    """Does an entry have these names — or the last few of them — as its
+    first author and co-authors, by the given test of sameness?"""
+    return any(
+        same(tail[0], first)
+        and all(any(same(n, c) for c in co) for n in tail[1:])
+        for _, first, co in chains
+        for tail in (said[k:] for k in range(len(said) - 1)))
 
 
 def key_for(surname: str, year: str) -> str:

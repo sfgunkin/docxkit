@@ -449,8 +449,8 @@ _PETROVA = "Петрова, А. (2021). Другая работа. Москва.
     ("Иначе считают Иванов и Петрова (2021), см. текст.",
      ["Иванов, И., и Петров, П. (2021). Статья. Журнал.", _PETROVA],
      "Петрова"),
-    ("Иванов и Петров (2021) показали.",
-     [_IVANOV_PETROV, "Петров, П. (2021). Соло. Журнал."], "Петров"),
+    ("По Иванову и Петрову (2021), рост замедлился.",
+     [_IVANOV_PETROV, "Петрову, П. (2021). Соло. Журнал."], "Петрову"),
     # another PERSON, whose name merely starts the same way
     ("Это отмечают Белов и Сидоров (2020) в обзоре.",
      ["Беляев, А., и Сидоров, С. (2020). Статья. Журнал."], "Сидоров"),
@@ -482,6 +482,29 @@ def test_the_joiner_does_not_join_a_name_to_a_DIFFERENT_person(
         [r for r in refs if r is not None]))
 
     assert found.authors == authors
+
+
+def test_a_pair_an_entry_wrote_TO_THE_LETTER_is_that_entrys():
+    """Both readings can be exact: the list holds Сидоров and Петров's
+    joint paper of 2019 and Петров's own of that year. Then the two
+    names written together, each as the entry spells it, are the joint
+    paper — the reading with more of the sentence behind it — and
+    Петров alone is his own."""
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Длинный вводный абзац, чтобы аудит не принял его за "
+                 "титульный блок статьи: в нём достаточно обычных слов."))
+        + para(run("Сидоров и Петров (2019) спорят, а Петров (2019) нет."))
+        + para(run("Литература"))
+        + para(run("Петров, П. (2019). Соло. Журнал."))
+        + para(run("Сидоров, С., и Петров, П. (2019). Статья. Журнал.")))
+
+    report = link_all(parts, heading="Литература")
+
+    assert sorted(report.linked) == [
+        "Petrov2019 @ ¶2", "Sidorov2019 @ ¶2"], report.format()
+    assert audit_links(parts, heading="Литература")[0] == []
 
 
 @pytest.mark.parametrize(("said", "filed"), [
