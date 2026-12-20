@@ -224,6 +224,45 @@ def test_clone_row_refuses_an_INSERTED_row_anywhere_too():
         tables.clone_row(xml, only(xml), -1)
 
 
+def gone(text: str, mark: str = "cellDel") -> str:
+    return tc(text, f'<w:{mark} w:id="9" {WHO}/>')
+
+
+@pytest.mark.parametrize("dead", [
+    # a w:tblPrEx stands before the row's w:trPr
+    "<w:tr><w:tblPrEx><w:tblCellMar/></w:tblPrEx><w:trPr>"
+    f'<w:del w:id="1" {WHO}/></w:trPr>{tc("x")}{tc("Albania")}</w:tr>',
+    # no row-level mark at all: every cell is deleted, or inserted
+    tr(gone("x"), gone("Albania")),
+    tr(gone("x", "cellIns"), gone("Albania", "cellIns")),
+])
+def test_clone_row_SEES_a_tracked_row_however_it_is_marked(dead):
+    """`_tracked_row` read `w:trPr` as the row's first child and nothing
+    else. Behind a `w:tblPrEx`, or with the deletion recorded cell by
+    cell, the row was not seen, the index drifted, and "Bosnia" was
+    copied for "Croatia" with no error (second recheck, 2026-12-20)."""
+    xml = doc(tbl(tr(tc("Region"), tc("Country")), dead,
+                  tr(tc("b"), tc("Bosnia")), tr(tc("c"), tc("Croatia")),
+                  grid=2))
+
+    with pytest.raises(AnchorError, match="row 1 is a tracked"):
+        tables.clone_row(xml, only(xml), -1)
+
+
+def test_ONE_deleted_cell_does_not_make_its_row_a_tracked_row():
+    """A column being deleted marks one cell in every row. No row is
+    gone, so no index drifts; only copying such a row is refused."""
+    xml = doc(tbl(tr(tc("Region"), tc("Country")),
+                  tr(tc("b"), gone("Bosnia")), tr(tc("c"), tc("Croatia")),
+                  grid=2))
+
+    out = tables.clone_row(xml, only(xml), -1)
+
+    assert out.count("Croatia") == 2
+    with pytest.raises(AnchorError, match="row 1 holds tracked changes"):
+        tables.clone_row(xml, only(xml), 1)
+
+
 @pytest.mark.parametrize("cell", [tc("b", RESIZED), tc(p(TYPED))])
 def test_clone_row_takes_a_table_whose_redline_is_in_ANOTHER_row(cell):
     """The refusal argues from two things: a tracked row makes the index

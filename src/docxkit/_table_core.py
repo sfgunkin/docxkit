@@ -1501,10 +1501,32 @@ def _tracked_row(tr: str) -> bool:
 
     Word records that as ``w:ins`` or ``w:del`` in the row's own
     ``w:trPr``; a view then shows one row fewer than the document has.
+    Two shapes hid such a row from the first version of this, and the
+    wrong row was then copied without an error (second recheck of
+    2026-12-20):
+
+    - ``CT_Row`` is ``(tblPrEx, trPr, cells)``, so ``w:trPr`` is not
+      always the first child. It is looked for ahead of the first cell,
+      as `_xml.grid_before` looks.
+    - The deletion may be recorded cell by cell — ``w:cellDel`` in
+      every ``w:tcPr`` and nothing on the row. A row ALL of whose cells
+      are deleted, or all inserted, is one too. One such cell is a
+      column changing, and no row comes or goes.
     """
-    own = own_properties(tr, "trPr")
-    return own is not None and any(
-        own_child(own[2], mark) is not None for mark in ("ins", "del"))
+    found = list(cells_of(tr))
+    cells = [tc.group(0) for tc in found]
+    spans = element_spans(tr[:found[0].start()] if found else tr, "trPr")
+    if spans:
+        s, e = spans[0]
+        head = tr[s:e]
+        inner = "" if head.endswith("/>") else head[
+            head.index(">") + 1:-len("</w:trPr>")]
+        if any(own_child(inner, mark) is not None for mark in ("ins", "del")):
+            return True
+    props = [own_properties(tc, "tcPr") for tc in cells]
+    return bool(cells) and any(
+        all(pr is not None and own_child(pr[2], mark) is not None
+            for pr in props) for mark in ("cellDel", "cellIns"))
 
 
 def _vmerges(tr: str) -> dict[int, bool]:
