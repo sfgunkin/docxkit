@@ -723,6 +723,18 @@ globals at call time; a split that moved `build` into a half would have
 moved that seam with it, test by test. One seam did move — `BuildReport`
 reads the clock from `_tracked_report.time` — and one test names it.
 
+`cli.py` followed on 2026-12-20, by the `tracked` recipe again. The
+command handlers moved, whole, to six halves cut along the groups
+`build_parser` already had: `_cli_common` (the one read, `_package`, and
+the one save, `_save`), then `_cli_audit`, `_cli_reading`,
+`_cli_typesetting`, `_cli_word` and `_cli_revision`. The parser and
+`main` stayed, and every name is still `docxkit.cli.<name>`. Three
+handlers stayed with them for the reason `build` did — `cmd_house`,
+`cmd_locate` and `cmd_revision_ship` each read a name the suite rebinds
+on `cli` (`_save`, `_package`, `cmd_revision_build`). No seam moved. A
+NEW test that rebinds a name under any other handler has to name the
+half that reads it, as `revision`'s do.
+
 Two things made the split safe to take, and both are worth reusing:
 
 * **Characterization tests first.** The eleven that existed are what

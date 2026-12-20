@@ -239,7 +239,17 @@ max-complexity = 20
 # which findings break a caller — and that must not need griffe installed
 # to collect. The gate itself still fails loudly when griffe is missing.
 "tools/api_check.py" = ["PLC0415"]
-"src/docxkit/cli.py" = ["PLC0415"]
+# cli.py IS a facade since 2026-12-20 (see citations.py): the handlers
+# moved to the six `_cli_*` halves, and every line of its `_cli_*`
+# import block is a deliberate re-export. The halves defer each
+# command's engine exactly as the one file did.
+"src/docxkit/cli.py" = ["PLC0415", "PLC0414"]
+"src/docxkit/_cli_common.py" = ["PLC0415"]
+"src/docxkit/_cli_audit.py" = ["PLC0415"]
+"src/docxkit/_cli_reading.py" = ["PLC0415"]
+"src/docxkit/_cli_typesetting.py" = ["PLC0415"]
+"src/docxkit/_cli_word.py" = ["PLC0415"]
+"src/docxkit/_cli_revision.py" = ["PLC0415"]
 # The glyph table is *about* look-alike characters; flagging them is noise.
 "src/docxkit/_xml.py" = ["RUF001"]
 # These modules parse the very glyphs Word emits (typographic minus,
