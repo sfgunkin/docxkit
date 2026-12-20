@@ -21,7 +21,7 @@ from conftest import NS
 from lxml import etree
 
 pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from docxkit import crossrefs, hygiene, tables
@@ -149,10 +149,16 @@ def test_a_mutator_run_twice_is_a_mutator_run_once(name, fn, xml):
 
 @SETTINGS
 @given(xml=document_xml())
+# Hypothesis's own shrunk counter-example (2026-12-20, 3000 examples):
+# smarten's third rule writes an OPENING ‘ (49678f0), and this property
+# predated it — its table knew ’ “ ” only, so it went red on correct
+# output whenever a random seed drew the shape. Pinned so every run asks.
+@example(xml=f"<w:document {NS}><w:body><w:p><w:r><w:t>'X0'</w:t></w:r>"
+             "</w:p></w:body></w:document>")
 def test_smarten_only_ever_rewrites_quotes(xml):
     out, _ = hygiene.smarten(xml)
     parses(out)
-    plain = str.maketrans({"’": "'", "“": '"', "”": '"'})
+    plain = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
     assert visible_text(out).translate(plain) == \
         visible_text(xml).translate(plain)
 
