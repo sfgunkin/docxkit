@@ -3552,37 +3552,49 @@ def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
     assert spacing.get(NS + "before") == "160"
 
 
-PAGE_BREAKS = {
-    "a page break": '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
-    "a column break": '<w:p><w:r><w:br w:type="column"/></w:r></w:p>',
-    "pageBreakBefore": "<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>",
-}
+# ------- a page break under a table: what `place` does TODAY (12-20) -----
+#
+# A paragraph with no text under a table is the block's, a page-break
+# paragraph included. Leaving the break behind (struct-6) was tried and
+# withdrawn the same day: these papers keep their exhibits at the end,
+# one to a page, with a page-break paragraph between them, and with the
+# breaks left behind three of them stood in a row at the tail — which
+# is how blank sheets are made. Whether the break belongs to the table
+# or to the page after it needs a render to say. This pins the outcome
+# as it was before the attempt.
+
+PAGE_BREAK = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
 
-@pytest.mark.parametrize("breaker", PAGE_BREAKS.values(), ids=PAGE_BREAKS)
-def test_a_PAGE_BREAK_under_a_table_is_not_the_tables_to_take(breaker):
-    """A paragraph with no text under a table is a spacer, and travels.
-    One whose whole content is a page break is the author's, and says
-    where the next page starts: it went with the table to its mention,
-    and the page that followed the table's old place lost its break
-    (review, 2026-12-20)."""
+def pages_of(out: dict[str, bytes]) -> list[str]:
+    """`order`, with each page-break paragraph shown as "PB"."""
+    body = body_of(out)
+    return ["PB" if el.find(f".//{NS}br[@{NS}type='page']") is not None
+            else text for el, text in zip(body, order(out), strict=True)]
+
+
+def test_the_PAGE_BREAK_under_an_exhibit_at_the_end_travels_with_it():
     out, rep = placement.place(parts(
-        P("Table 1 reports means.") + P("Other prose.")
-        + P("Table 1. Means") + TBL("a") + breaker + P("More prose.")),
-        fit=False, space=False)
-    xml = out["word/document.xml"].decode()
+        P("Table 1 reports means.") + P("Middle.")
+        + P("Table 2 reports medians.") + P("Conclusion.")
+        + PAGE_BREAK + P("Table 1. Means") + TBL("a") + P("Note: one.")
+        + PAGE_BREAK + P("Table 2. Medians") + TBL("b") + P("Note: two.")
+        + PAGE_BREAK + P("Appendix text.")), fit=False, space=False)
 
-    assert rep.placements[0].moved
-    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
-                          "tbl:a", "p:Other prose.", "p:", "p:More prose."]
-    mark = next(m for m in ('w:type="page"', 'w:type="column"',
-                            "pageBreakBefore") if m in breaker)
-    assert xml.index("Other prose.") < xml.index(mark) < xml.index("More")
+    assert [p.moved for p in rep.placements] == [True, True]
+    assert pages_of(out) == [
+        "p:Table 1 reports means.",
+        "p:Table 1. Means", "tbl:a", "p:Note: one.", "PB",
+        "p:Middle.", "p:Table 2 reports medians.",
+        "p:Table 2. Medians", "tbl:b", "p:Note: two.", "PB",
+        "p:Conclusion.", "PB", "p:Appendix text."]
+    # no two breaks stand together: no blank sheet
+    assert "PB PB" not in " ".join(pages_of(out))
 
 
-def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
-    """The spacer under a table is the block's, as it always was, and a
-    plain `w:br` is a line break: nothing about the page."""
+def test_an_EMPTY_paragraph_and_a_LINE_break_travel_with_the_table():
+    """The spacer under a table is the block's, and a plain `w:br` is a
+    line break: nothing about the page."""
     out, _ = placement.place(parts(
         P("Table 1 reports means.") + P("Other prose.")
         + P("Table 1. Means") + TBL("a")

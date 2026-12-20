@@ -335,15 +335,6 @@ def _closes_inside(kids: list[etree._Element], start: int, at: int) -> bool:
                for e in kids[start:at] for node in e.iter(opener))
 
 
-def _breaks_the_page(el: etree._Element) -> bool:
-    """Does this paragraph start a new page or column — a `w:br` of that
-    type in it, or `w:pageBreakBefore` switched on? A plain `w:br` is a
-    line break and says nothing about the page."""
-    return (_has(el.find(W + "pPr"), "pageBreakBefore")
-            or any(br.get(W + "type") in ("page", "column")
-                   for br in el.iter(W + "br")))
-
-
 def _blocks(body: etree._Element, caption: re.Pattern[str],
             note: re.Pattern[str] = NOTE
             ) -> dict[Label, list[etree._Element]]:
@@ -428,12 +419,6 @@ def _blocks(body: etree._Element, caption: re.Pattern[str],
                 # next block begins with it (`exhibits` reads a caption
                 # first, and a note only after)
                 if txt and (caption.match(txt) or not note.match(txt)):
-                    break
-                # a spacer travels; the author's PAGE BREAK does not — it
-                # says where the next page starts, and taken along it left
-                # that page without one and put one under the table's
-                # new place (review, 2026-12-20)
-                if not txt and _breaks_the_page(under):
                     break
             block.append(under)
             k += 1
