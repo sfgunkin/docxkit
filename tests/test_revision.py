@@ -19,6 +19,7 @@ import contextlib
 import json
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -4517,6 +4518,61 @@ def test_the_CODE_POINTS_are_printed_only_for_a_short_run():
     assert "U+0061 U+0062 U+0063 U+0064" in four
     assert "U+0077" in four, "and for the batch's side too"
     assert "U+" not in five
+
+
+def test_one_glyph_among_REPEATS_is_one_run_at_the_glyph():
+    """`abcdabcd` -> `abceabcd`: read whole, difflib's longest block is
+    the first `abcd` against the SECOND, and the answer was an insertion
+    at 0 and a deletion at 4 — true, and not where the glyph is. Only
+    the span between the first and the last difference is read now."""
+    (run,) = glyph_runs("abcdabcd", "abceabcd")
+
+    assert run.startswith("at 3: 'd'") and "-> 'e'" in run
+    assert run.endswith("after ...abc")
+
+
+def test_two_changes_far_apart_keep_their_OWN_offsets_and_leads():
+    """The offsets are from the start of the stream, not of the span
+    that was read, and the lead is cut from the stream too."""
+    was = "x" * 30 + "A" + "y" * 50 + "B" + "z" * 70
+    now = "x" * 30 + "C" + "y" * 50 + "D" + "z" * 70
+
+    first, second = glyph_runs(was, now)
+
+    assert first.startswith("at 30: 'A'") and "-> 'C'" in first
+    assert first.endswith("...xxxxxxxxxxxxxxxxxxxxxxxx")
+    assert second.startswith("at 81: 'B'") and "-> 'D'" in second
+    assert second.endswith("...yyyyyyyyyyyyyyyyyyyyyyyy")
+
+
+@pytest.mark.parametrize(("was", "now", "at"), [
+    ("aaa", "aaaaa", 3),          # the ends overlap: all of it is head
+    ("aaaaa", "aaa", 3),
+    ("abc", "xabc", 0),
+    ("abc", "abcx", 3),
+])
+def test_a_stream_that_is_the_other_with_MORE_is_one_run(was, now, at):
+    """Head and tail may not overlap: `aaa` against `aaaaa` is three
+    characters of head and none of tail, not three of each."""
+    (run,) = glyph_runs(was, now)
+
+    assert run.startswith(f"at {at}: ")
+    assert ("'' ->" in run) == (len(now) > len(was))
+
+
+def test_one_glyph_in_a_LONG_stream_does_not_cost_the_stream_squared():
+    """53k characters and one flattened minus took 36-39 s when both
+    streams were handed to the matcher whole. A bound a slow machine
+    passes a hundred times over; the old code fails it by minutes."""
+    was = "".join(f"paragraph {i} of the text, x − y. " for i in range(1700))
+    at = was.index("−", len(was) // 2)
+    now = was[:at] + "-" + was[at + 1:]
+    start = time.perf_counter()
+
+    (run,) = glyph_runs(was, now)
+
+    assert time.perf_counter() - start < 3
+    assert run.startswith(f"at {at}: ") and "U+2212" in run
 
 
 def test_nothing_is_spelled_out_for_a_run_with_no_characters():

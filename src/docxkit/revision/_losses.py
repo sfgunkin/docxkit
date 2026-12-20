@@ -1388,14 +1388,37 @@ def glyph_runs(before: str, after: str, *, limit: int = 6,
 
     `limit` runs, because a batch that really did lose a paragraph would
     otherwise print the paragraph; the count of the rest is kept.
+
+    Only what lies BETWEEN the first and the last difference is diffed.
+    The matcher is quadratic in what it is given, and given both whole
+    streams one changed glyph cost 0.19 s at 4.4k characters, 3.6 s at
+    17.7k and 36-39 s at 53k (review of 2026-12-20, rev-12). The shared
+    start and end are cut off first and the offsets counted from the
+    start of the stream as before. Where the text repeats beside the
+    change this DESCRIBES it differently, and shorter: `abcdabcd` ->
+    `abceabcd` was an insertion of `abce` at 0 and a deletion of `abcd`
+    at 4, because difflib takes the longest block first and the longest
+    lay on another diagonal; it is now `at 3: 'd' -> 'e'`. Whether there
+    is a difference is the gate's own comparison and does not pass
+    through here. The author took the shorter reading on 2026-12-20.
     """
     if before == after:
         return []
     out: list[str] = []
-    blocks = SequenceMatcher(None, before, after,
+    most = min(len(before), len(after))
+    head = 0
+    while head < most and before[head] == after[head]:
+        head += 1
+    tail = 0
+    while (tail < most - head
+           and before[len(before) - 1 - tail] == after[len(after) - 1 - tail]):
+        tail += 1
+    blocks = SequenceMatcher(None, before[head:len(before) - tail],
+                             after[head:len(after) - tail],
                              autojunk=False).get_opcodes()
-    changed = [op for op in blocks if op[0] != "equal"]
-    for _tag, i1, i2, j1, j2 in changed[:limit]:
+    changed = [(op[1] + head, op[2] + head, op[3] + head, op[4] + head)
+               for op in blocks if op[0] != "equal"]
+    for i1, i2, j1, j2 in changed[:limit]:
         lead = before[max(0, i1 - context):i1].replace("\n", " ")
         out.append(f"at {i1}: {_shown(before[i1:i2])} -> "
                    f"{_shown(after[j1:j2])}   after ...{lead}")
