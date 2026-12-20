@@ -527,10 +527,18 @@ def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
     cited = {y[:4] for y in _YEAR_RE.findall(years)}
     if any((year, said[-1]) in known.leads for year in cited):
         return joins[-1].end()
-    for year, first, co in known.chains:
-        if year in cited and _same_russian_name(said[0], first) and all(
-                any(_same_russian_name(n, c) for c in co) for n in said[1:]):
-            return 0
+    # A TAIL of the chain is enough: in "По данным Росстат, Иванов и
+    # Сидоров (2020)" the comma has made the sentence's own noun the
+    # chain's head, and the list joins only the two after it. Whether
+    # that head goes is `resolve_lead`'s question, asked of the whole
+    # chain and on evidence — cut here to "Сидоров (2020)", it never
+    # was (second re-check, 2026-12-20).
+    for tail in (said[k:] for k in range(len(said) - 1)):
+        for year, first, co in known.chains:
+            if year in cited and _same_russian_name(tail[0], first) and all(
+                    any(_same_russian_name(n, c) for c in co)
+                    for n in tail[1:]):
+                return 0
     return joins[-1].end()
 
 

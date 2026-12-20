@@ -515,6 +515,32 @@ def test_a_DIFFERENT_suffix_is_a_different_name(said, filed):
     assert not _same_russian_name(said, filed)
 
 
+def test_a_head_before_a_listed_pair_is_left_for_resolve_lead():
+    """"По данным Росстат, Иванов и Сидоров (2020)" is the Russian twin
+    of "In the United Kingdom, Chan and Koo (2011)": the comma makes
+    the head part of the chain, the list does not join Росстат to
+    anybody, and the citation was cut to "Сидоров (2020)" before
+    `resolve_lead` could drop the head."""
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Длинный вводный абзац, чтобы аудит не принял его за "
+                 "титульный блок статьи: в нём достаточно обычных слов."))
+        + para(run("По данным Росстат, Иванов и Сидоров (2020) оценили "
+                   "рост, а Минфин, Росстат и Иванов (2020) — нет."))
+        + para(run("Литература"))
+        + para(run("Иванов, И., и Сидоров, С. (2020). Статья. Журнал.")))
+
+    report = link_all(parts, heading="Литература")
+
+    assert report.linked == ["Ivanov2020 @ ¶2"], report.format()
+    # the second chain ends in a pair nobody wrote: the last name alone
+    assert report.unmatched == []
+    issues, stats = audit_links(parts, heading="Литература")
+    assert issues == []
+    assert (stats["mentions"], stats["unlinked"]) == (2, 0)
+
+
 def test_a_Russian_chain_is_LINKED_to_the_entry_it_names():
     from docxkit.citations import audit_links, link_all
 
