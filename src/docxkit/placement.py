@@ -38,7 +38,7 @@ from __future__ import annotations
 import copy
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -576,6 +576,35 @@ def _anchor(body: etree._Element, number: Label, owned: set[int],
             if _label(m.group(1)) == number:
                 return el
     return None
+
+
+def _landing(anchor: etree._Element, number: Label,
+             blocks: Mapping[Label, list[etree._Element]],
+             anchor_of: Callable[[Label], etree._Element | None],
+             ) -> etree._Element:
+    """The element this block goes AFTER: its anchor, or the last element
+    of the blocks standing there that the same paragraph introduces.
+
+    Two tables first mentioned in one paragraph were each inserted
+    directly after it, in number order, so the second pushed the first
+    down: anchor, Table 2, Table 1, with no problem reported — and a
+    second run moved both again, two moves that cancelled (review,
+    2026-12-20). A block standing straight after the landing point is
+    stepped over when it is one of THIS anchor's and comes before this
+    one in the numbering, whether this call put it there or an earlier
+    one did. A table that only happens to stand there, introduced
+    somewhere else, holds no place.
+    """
+    at = anchor
+    mine = _label_order(number)
+    while True:
+        nxt = at.getnext()
+        ahead = next((b for n, b in blocks.items()
+                      if b[0] is nxt and _label_order(n) < mine
+                      and anchor_of(n) is anchor), None)
+        if ahead is None:
+            return at
+        at = ahead[-1]
 
 
 def _ppr(el: etree._Element) -> etree._Element:
@@ -1327,11 +1356,20 @@ def place(parts: Parts, *,
     # — a block this call is not placing is still an exhibit, and its
     # caption is still not a sentence.
     owned = {id(e) for b in blocks.values() for e in b}
+    # A move takes a block from one place between paragraphs of prose to
+    # another and reorders no prose, so a block's anchor is the same
+    # paragraph before and after any of them: found once.
+    found: dict[Label, etree._Element | None] = {}
+
+    def anchor_of(n: Label) -> etree._Element | None:
+        if n not in found:
+            found[n] = _anchor(body, n, owned, mention)
+        return found[n]
 
     for number in sorted(wanted, key=_label_order):
         block = blocks[number]
         pl = Placement(number=number, caption=_caption_of(block))
-        anchor = _anchor(body, number, owned, mention)
+        anchor = anchor_of(number)
         if anchor is None:
             report.problems.append(
                 f"table {number}: nothing in the prose mentions it"
@@ -1351,8 +1389,9 @@ def place(parts: Parts, *,
             # that stopped containing anything.
             ends = _section_ends(body)
             kids = list(body)
+            at = _landing(anchor, number, blocks, anchor_of)
             here = _section_of(ends, kids.index(block[0]))
-            there = _section_of(ends, kids.index(anchor))
+            there = _section_of(ends, kids.index(at))
             owns = any(list(e.iter(W + "sectPr")) for e in block)
             if owns:
                 report.problems.append(
@@ -1365,8 +1404,8 @@ def place(parts: Parts, *,
                     f"— left where it is, because the move would cross a "
                     f"section boundary")
             else:
-                already = anchor.getnext() is block[0]
-                joins = None if already else _would_join_tables(block, anchor)
+                already = at.getnext() is block[0]
+                joins = None if already else _would_join_tables(block, at)
                 if joins is not None:
                     report.problems.append(
                         f"table {number}: {joins} — left where it is, "
@@ -1374,12 +1413,21 @@ def place(parts: Parts, *,
                         f"between them as ONE table")
                 else:
                     if not already:
-                        at = anchor
                         for el in block:
                             at.addnext(el)
                             at = el
                         pl.moved = True
                     pl.anchor_text = _text(anchor).strip()[:70]
+        report.placements.append(pl)
+
+    # EVERY MOVE FIRST, THEN THE SPACING. The gap under a block is written
+    # on whatever follows it, and done block by block that was whatever
+    # followed it before the later blocks moved: a second table landing
+    # under the first left no gap between them, and one moved away left
+    # its gap on a paragraph no table stands above any more. A second run
+    # then wrote what the first should have.
+    for pl in report.placements:
+        block = blocks[pl.number]
         if fit:
             keep_together(block)
             pl.kept_together = True
@@ -1387,7 +1435,6 @@ def place(parts: Parts, *,
             space_block(block, _next_content(block[-1]),
                         gap_pt=gap_pt, caption_after_pt=caption_after_pt)
             pl.spaced = True
-        report.placements.append(pl)
 
     def freeze() -> None:
         parts[DOCUMENT] = etree.tostring(

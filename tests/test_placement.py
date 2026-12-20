@@ -3448,3 +3448,81 @@ def test_landscape_turns_an_exhibit_whose_caption_holds_a_TAB():
     made = placement.landscape(doc, "Table 2.")
 
     assert made.sections == 3
+
+
+TWO_AT_ONE = (P("Table 1 reports means, while Table 2 reports medians.")
+              + P("Other prose.")
+              + P("Table 1. Means") + TBL("a")
+              + P("Table 2. Medians") + TBL("b"))
+
+
+def test_two_tables_first_mentioned_in_ONE_paragraph_keep_their_order():
+    """Each block went in directly after the anchor, in number order, so
+    the second pushed the first down: anchor, Table 2, Table 1 — and no
+    problem reported. A block now lands after the blocks of the same
+    anchor that come before it."""
+    out, rep = placement.place(parts(TWO_AT_ONE))
+
+    assert rep.problems == [], rep.problems
+    assert order(out) == [
+        "p:Table 1 reports means, while",
+        "p:Table 1. Means", "tbl:a",
+        "p:Table 2. Medians", "tbl:b",
+        "p:Other prose."]
+
+
+def test_placing_two_tables_at_one_paragraph_TWICE_moves_nothing():
+    """The second run reported `moved` for both again — two moves that
+    cancelled, so the bytes agreed and the report did not."""
+    once, _ = placement.place(parts(TWO_AT_ONE))
+    twice, rep = placement.place(once)
+
+    assert [p.moved for p in rep.placements] == [False, False]
+    assert twice == once
+
+
+def test_a_table_placed_ALONE_lands_after_the_one_already_at_its_anchor():
+    """`only=[2]`: Table 1 already stands under the sentence that
+    introduces both, and Table 2 belongs after it, not between."""
+    out, rep = placement.place(parts(
+        P("Table 1 reports means, while Table 2 reports medians.")
+        + P("Table 1. Means") + TBL("a")
+        + P("Other prose.")
+        + P("Table 2. Medians") + TBL("b")), only=[2])
+
+    assert rep.problems == [], rep.problems
+    assert order(out)[:5] == [
+        "p:Table 1 reports means, while",
+        "p:Table 1. Means", "tbl:a",
+        "p:Table 2. Medians", "tbl:b"]
+
+
+def test_a_table_mentioned_FIRST_elsewhere_does_not_hold_the_place():
+    """Table 1 stands under the paragraph, and is introduced further up:
+    it is not one of this anchor's, so Table 2 goes straight after the
+    sentence that introduces it, as it always did."""
+    out, rep = placement.place(parts(
+        P("Table 1 comes first.")
+        + P("Table 2 reports medians.")
+        + P("Table 1. Means") + TBL("a")
+        + P("Table 2. Medians") + TBL("b")), only=[2])
+
+    assert order(out)[:4] == [
+        "p:Table 1 comes first.",
+        "p:Table 2 reports medians.",
+        "p:Table 2. Medians", "tbl:b"]
+    assert rep.placements[0].moved
+
+
+def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
+    """Spaced block by block, Table 1's gap went on "Other prose." — what
+    followed it before Table 2 landed between them — and nothing kept
+    Table 1 off Table 2's caption until a second run."""
+    out, _ = placement.place(parts(TWO_AT_ONE))
+    paras = body_of(out).findall(NS + "p")
+    second = next(p for p in paras
+                  if "Table 2. Medians" in "".join(p.itertext()))
+    spacing = second.find(f"{NS}pPr/{NS}spacing")
+
+    assert spacing is not None
+    assert spacing.get(NS + "before") == "160"
