@@ -985,6 +985,76 @@ def probe_placement(parts: Package) -> Answers:
     return out
 
 
+def probe_structure(parts: Package) -> Answers:
+    """The structure writers no probe ran until the winter review changed
+    them (2026-12-20): `sections.renumber`, `renumber.shift_parts` across
+    the notes, `equations.display` on every paragraph `inline_display`
+    lists, and `placement.exhibit_block` and `landscape` on the first
+    exhibits. Each answers with what it changed or the refusal it made."""
+    from lxml import etree  # noqa: PLC0415
+
+    from docxkit import (  # noqa: PLC0415
+        equations,
+        exhibits,
+        placement,
+        renumber,
+        sections,
+    )
+    out: Answers = {}
+    try:
+        done = sections.renumber(dict(parts))
+        out["sections"] = (f"{len(done.headings)} headings, "
+                           f"{len(done.mentions)} mentions")
+        for part, was, now in done.mentions:
+            out[f"section mention {part} {was}"[:120]] = now[:80]
+        out["sections sha"] = _sha(done.parts[DOCUMENT])
+    except Exception as exc:
+        out["sections"] = _refusal(exc)
+    if hasattr(renumber, "shift_parts"):
+        for label in ("Table", "Figure"):
+            moved = dict(parts)
+            try:
+                renumber.shift_parts(moved, label, frm=1, by=1)
+            except Exception as exc:
+                out[f"{label} parts"] = _refusal(exc)
+                continue
+            # silent where the notes hold nothing of it, so a base
+            # without the function answers alike there
+            for name in (FOOTNOTES, ENDNOTES):
+                if name in moved and moved[name] != parts[name]:
+                    out[f"{label} {name}"] = _sha(moved[name])
+    xml = parts[DOCUMENT].decode("utf-8")
+    for n, m in enumerate(equations.inline_display(xml)[:40]):
+        key = f"display {n} {_sha(m.group(0))[:8]}"
+        try:
+            out[key] = _sha(equations.display(m.group(0)))
+        except Exception as exc:
+            out[key] = _refusal(exc)
+    try:
+        body = etree.fromstring(parts[DOCUMENT]).find(_W + "body")
+        found = exhibits.exhibits(body) if body is not None else []
+    except Exception as exc:
+        found = []
+        out["exhibits"] = _refusal(exc)
+    for x in found[:8]:
+        key = f"block {x.caption}"[:100]
+        try:
+            block = placement.exhibit_block(dict(parts), x.caption[:40])
+            out[key] = (f"{len(block.elements)} elements, ends a section "
+                        f"{block.ends_a_section}")
+        except Exception as exc:
+            out[key] = _refusal(exc)
+    for x in found[:2]:
+        key = f"landscape {x.caption}"[:100]
+        copy = dict(parts)
+        try:
+            placement.landscape(copy, x.caption[:40])
+            out[key] = _sha(copy[DOCUMENT])
+        except Exception as exc:
+            out[key] = _refusal(exc)
+    return out
+
+
 def _on_document(probe: Callable[[str], Answers]
                  ) -> Callable[[Package], Answers]:
     """A probe of the body XML alone, given the package."""
@@ -1020,6 +1090,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "refstyle_layout": probe_refstyle_layout,
     "smarten": probe_smarten,
     "placement": probe_placement,
+    "structure": probe_structure,
 }
 
 

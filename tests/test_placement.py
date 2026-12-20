@@ -3549,7 +3549,7 @@ def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
     out, _ = placement.place(parts(TWO_AT_ONE))
     paras = body_of(out).findall(NS + "p")
     second = next(p for p in paras
-                  if "Table 2. Medians" in "".join(p.itertext()))
+                  if "Table 2. Medians" in placement.text_of(p))
     spacing = second.find(f"{NS}pPr/{NS}spacing")
 
     assert spacing is not None
@@ -3694,7 +3694,7 @@ THREE = (P("Table 1. A") + TBL("a") + P("Table 2. B") + TBL("b")
          + P("Table 3. C") + TBL("c") + P("Table 4. D") + TBL("d"))
 
 
-def _anchors(prose: str) -> dict:
+def _anchors(prose: str) -> dict[placement.Label, str]:
     _, rep = placement.place(parts(prose + THREE), fit=False, space=False)
     return {pl.number: pl.anchor_text for pl in rep.placements}
 
