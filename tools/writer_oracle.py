@@ -614,6 +614,52 @@ def probe_table_layout(parts: Package) -> Answers:
     return out
 
 
+def probe_table_values(parts: Package) -> Answers:
+    """`update`, `set_result`, `reorder_rows`, `superscript_stars` and
+    `drop_blank_rows` on every table. Since 2026-12-20, when the winter
+    review changed what each writes (a bracket and a plus sign kept, a
+    blank SE line refilled, vMerge rows refused, split stars raised, a
+    row of ticks kept) and `reach` found no oracle that ran them.
+
+    `update` is given each row's own numbers back, a row at a time, so
+    the answer is what the writer does to a cell it should leave alone;
+    a cell that is no number is given its text."""
+    from docxkit import tables  # noqa: PLC0415
+    xml = parts[DOCUMENT].decode("utf-8")
+    out: Answers = {}
+
+    def first_cell(cells: list[str]) -> str:
+        return cells[0].casefold()
+
+    def answer(key: str, t: Any, write: Callable[..., Any], *args: Any,
+               **kwargs: Any) -> None:
+        try:
+            new = write(xml, t, *args, **kwargs)
+        except Exception as exc:
+            out[key] = f"refused: {type(exc).__name__}: {str(exc)[:60]}"
+            return
+        if not isinstance(new, str):
+            new = new[0]                 # (xml, report)
+        out[key] = _sha(new[t.start:t.end + len(new) - len(xml)])
+
+    for t in tables.read_all(xml)[:12]:
+        name = f"table {t.index}"
+        for r, row in enumerate(t.rows[:8]):
+            if r == 0:
+                continue
+            values = [text if (n := tables.parse_number(text)) is None else n
+                      for text in row]
+            answer(f"{name} update row {r}", t, tables.update, [values],
+                   row0=r)
+            if len(row) > 1 and r < 4:
+                answer(f"{name} set_result row {r}", t, tables.set_result,
+                       r, 1, "0.123", stars="**", se="0.045")
+        answer(f"{name} reorder_rows", t, tables.reorder_rows, first_cell)
+        answer(f"{name} superscript_stars", t, tables.superscript_stars)
+        answer(f"{name} drop_blank_rows", t, tables.drop_blank_rows)
+    return out
+
+
 def probe_footnotes(parts: Package) -> Answers:
     """`footnotes.prune_orphans`, then `renumber.footnotes`."""
     from docxkit import footnotes, renumber  # noqa: PLC0415
@@ -1012,6 +1058,7 @@ PROBES: dict[str, Callable[[Package], Answers]] = {
     "builders": probe_builders,
     "house_apply": probe_house_apply,
     "table_layout": probe_table_layout,
+    "table_values": probe_table_values,
     "footnotes": probe_footnotes,
     "comments": probe_comments,
     "paragraphs": probe_paragraphs,

@@ -14,6 +14,8 @@ accepted or the original side.
 """
 from __future__ import annotations
 
+import math
+import numbers
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
@@ -28,9 +30,11 @@ from ._xml import (
     _own_children,
     cell_span,
     element_spans,
+    grid_before,
     grid_cols,
     live_properties,
     normalize_glyphs,
+    own_child,
     own_properties,
     set_run_property,
     set_run_text,
@@ -61,8 +65,18 @@ _SPAN_RE = re.compile(r'<w:gridSpan w:val="(\d+)"\s*/>')
 # the vertical half of the same story: a continuation cell carries no
 # text, so only the flag distinguishes "empty" from "merged upward"
 _VMERGE_RE = re.compile(r'<w:vMerge(?:\s+w:val="(\w+)")?\s*/>')
-# a leading signed number, tolerating the typographic minus and separators
-_NUM_RE = re.compile(r"[-−+]?\d[\d,  ]*(?:\.\d+)?")
+# A leading signed number, tolerating the typographic minus and
+# separators. A space (or U+00A0) joins digits only where it GROUPS
+# them: before exactly three. Any space used to, and `_cell_text` joins
+# a cell's paragraphs with one, so "125" over "45" read 12545 and
+# "2019 2020" read 20192020 (review of 2026-12-20). An integer may still
+# be FOLLOWED by spaces ("12 **"), as it always could. The second
+# branch is Stata's number with no leading zero, ".25", which was no
+# number at all. The alternation stays inside a group: `_STARS_RE` and
+# `_table_layout._STARRED_CELL_RE` build on this pattern.
+_NUM_RE = re.compile(
+    r"[-−+]?(?:\d(?:[\d,]|[ \u00a0](?=\d{3}(?!\d)))*"
+    r"(?:\.\d+|[ \u00a0]+)?|\.\d+)")
 # a picture: the OTHER thing a caption can name. `w:pict` is the VML
 # spelling Word still writes for a pasted image.
 _IMAGE_RE = re.compile(r"<w:drawing[ >]|<w:pict[ >]")
@@ -213,7 +227,11 @@ class Table:
         if row >= len(trs):
             raise AnchorError(f"table {self.index} has {len(trs)} rows, "
                               f"cannot read row {row}")
-        out, c = [], 0
+        # From the row's `w:gridBefore`, not from 0: a row can leave grid
+        # columns empty ahead of its first cell, and counted from 0 its
+        # cells were placed that many columns to the left of where they
+        # print (review of 2026-12-20).
+        out, c = [], grid_before(trs[row].group(0))
         for tc in cells_of(trs[row].group(0)):
             out.append(c)
             c += cell_span(tc.group(0))
@@ -242,14 +260,15 @@ class Table:
         width = len(grid_cols(body))
         rows = list(rows_of(body))
         if not width:                       # no tblGrid: take the widest row
-            width = max((sum(cell_span(tc.group(0))
-                             for tc in cells_of(tr.group(0)))
+            width = max((grid_before(tr.group(0))
+                         + sum(cell_span(tc.group(0))
+                               for tc in cells_of(tr.group(0)))
                          for tr in rows), default=0)
         carried: dict[int, str] = {}
         out: list[list[str]] = []
         for r, tr in enumerate(rows):
             row = [""] * width
-            col = 0
+            col = grid_before(tr.group(0))  # see `grid_columns`
             for tc, cell in zip(cells_of(tr.group(0)), self.rows[r],
                                 strict=True):
                 span = cell_span(tc.group(0))
@@ -497,6 +516,27 @@ def _opens_as_caption(text: str, caption: str) -> bool:
         return False
     asked = _ASKED_RE.match(caption)
     return asked is None or (hit.group(1), hit.group(2)) == asked.groups()
+
+
+def _captions_named(xml: str, caption: str) -> list[re.Match[str]]:
+    """Every paragraph in caption FORM for the label and number
+    `caption` names — ``Table 4: Robustness`` for ``"Table 4."``.
+
+    Empty when `caption` does not read as a label and a number: then
+    there is nothing to compare, and the caller falls back to its own
+    rule. For a writer that must find THE caption paragraph and may not
+    take a sentence that mentions it (`_table_layout._keep_with_table`).
+    """
+    asked = _ASKED_RE.match(caption)
+    if asked is None:
+        return []
+    pattern = caption_re()
+    out = []
+    for m in PARA_RE.finditer(xml):
+        hit = pattern.match(visible_text(m.group(0)).strip())
+        if hit is not None and (hit.group(1), hit.group(2)) == asked.groups():
+            out.append(m)
+    return out
 
 
 @overload
@@ -1097,14 +1137,49 @@ def _ensure_run(cell: str) -> str:
     return cell[:close] + run + cell[close:]
 
 
+def _keep_raised(para_xml: str, text: str, carried: str) -> str | None:
+    """`text` into the line with its raised marker left in its own run,
+    or None when the line is not that shape.
+
+    `carried` is what `update` kept from the old cell after its number.
+    When that is exactly what the line's superscript runs print — a note
+    marker, ``12.3`` with a raised ``a`` — the new number goes into the
+    plain run and those runs are not touched. Written through
+    `set_run_text` instead, the whole of ``12.4a`` landed in the plain
+    run and the marker's run was emptied: it printed full size, and the
+    cell read back right (review of 2026-12-20). Stars have had this
+    since `_fill_result`; nothing else that is raised did.
+    """
+    runs = _text_runs(para_xml)
+    at = next((i for i, m in enumerate(runs)
+               if not _is_superscript(m.group(0))), None)
+    if at is None:
+        return None
+    raised = [m for m in runs[at + 1:] if _is_superscript(m.group(0))]
+    marks = "".join(visible_text(m.group(0)) for m in raised)
+    if not marks or marks != carried.strip() or not text.endswith(marks):
+        return None
+    head = text[:len(text) - len(marks)]
+    out, last = [], 0
+    for i, m in enumerate(runs):
+        if m in raised:
+            continue
+        out += [para_xml[last:m.start()],
+                set_run_text(m.group(0), head if i == at else "")]
+        last = m.end()
+    return "".join(out) + para_xml[last:]
+
+
 def _write_text(cell: str, text: str, *, flatten: bool, raises: bool,
-                where: str) -> str:
+                where: str, carried: str = "") -> str:
     """One cell rewritten to `text` — the writer `set_cell`, `set_row` and
     `update` share (review of 2026-09-24: `c79bea3` fixed `set_cell` and
     left the other two writing every cell through `set_run_text`).
 
     `raises`: the table prints its stars as superscript, so a star run is
     cloned where the cell has none. See :func:`set_cell` for the rules.
+    `carried`: the suffix `update` kept from the old cell, so a raised
+    marker that is that suffix stays raised (:func:`_keep_raised`).
     """
     if text:
         cell = _ensure_run(cell)
@@ -1131,7 +1206,9 @@ def _write_text(cell: str, text: str, *, flatten: bool, raises: bool,
         # a line and blanked the one that printed — while the cell's text
         # read back right, so no gate saw it (BACKLOG S2, 2026-09-29). A
         # spacer below the line is left as it is too.
-        filled = set_run_text(target.group(0), text)
+        kept = _keep_raised(target.group(0), text, carried)
+        filled = kept if kept is not None else set_run_text(
+            target.group(0), text)
     else:
         filled = _fill_result(target.group(0), result.group(1),
                               result.group(2), clone=raises)
@@ -1245,6 +1322,11 @@ def _fill_se(para_xml: str, se: str) -> str:
     open_at = next((i for i, t in enumerate(texts) if "(" in t), None)
     close_at = next((i for i in reversed(range(len(texts)))
                      if ")" in texts[i]), None)
+    if not any(texts) and len(runs) > 2:
+        # A BLANK line of three runs or more is the house line emptied
+        # (`set_cell(flatten=True)` does it): the brackets went with
+        # the text, the roles did not — first, last, and between them.
+        open_at, close_at = 0, len(runs) - 1
     fill: dict[int, str]
     if open_at is not None and close_at is not None \
             and close_at - open_at > 1:
@@ -1271,8 +1353,10 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
     stars), so they print raised whatever the cell held before. With
     `se`, the second line gets it — "(", se, ")" across three runs, or
     "(se)" in one — and a cell with ONE line gains a second, in the first
-    line's paragraph and run properties. Without `se`, a second line is
-    left as it was.
+    line's paragraph and run properties — unless the paragraph below it
+    is there and blank (never filled, or emptied by ``flatten``), which
+    is then the SE line and is written into. Without `se`, a second
+    line is left as it was.
 
     Upstreamed from Misconceptions' `write_cell` (W7, 2026-09-24), which
     `set_cell` could not replace: it wrote Tables 4-6, B1 and B2 with the
@@ -1312,10 +1396,19 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
     if first is None:
         raise AnchorError(f"{where} has no run to write into")
     new_first = _fill_result(first.group(0), number, stars)
+    # The SE line: the second line that prints, or — in a cell with one
+    # printing line or none — the paragraph below the first that has a
+    # run to write into. That one is there and BLANK: a coefficient not
+    # estimated before, or an SE `flatten` emptied. Counting only lines
+    # that print, such a cell "had no second line", a new paragraph went
+    # in under the first and the blank one stayed below it: three
+    # paragraphs and a row one line taller (review of 2026-12-20).
+    second = lines[1] if len(lines) > 1 else next(
+        (m for m in PARA_RE.finditer(cell, first.end())
+         if _text_runs(m.group(0))), None)
     if se is None:
         new_tc = cell[:first.start()] + new_first + cell[first.end():]
-    elif len(lines) > 1:
-        second = lines[1]
+    elif second is not None:
         new_tc = (cell[:first.start()] + new_first
                   + cell[first.end():second.start()]
                   + _fill_se(second.group(0), se) + cell[second.end():])
@@ -1358,6 +1451,20 @@ def _rows_replaced(xml: str, table: Table, rows: list[str]) -> str:
     return xml[:table.start] + body + xml[table.end:]
 
 
+def _merges_vertically(tr: str) -> bool:
+    """Does one of the row's OWN cells state a live ``w:vMerge``?
+
+    Read from each cell's own live properties (`_xml.own_child`), so
+    neither a nested table's merge nor the one a ``w:tcPrChange``
+    remembers is this row's.
+    """
+    for tc in cells_of(tr):
+        own = own_properties(tc.group(0), "tcPr")
+        if own is not None and own_child(own[2], "vMerge") is not None:
+            return True
+    return False
+
+
 def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
                  header: int = 1, last: Collection[str] = ()) -> str:
     """Permute a table's data rows by `key`, and PROVE nothing else moved.
@@ -1398,6 +1505,18 @@ def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
     row keeps the slot it has. `header` counts the rows the CALLER can
     see, which is the only reading that survives a deleted row above the
     header.
+
+    **Rows a vertical merge ties are not parted.** A ``w:vMerge`` cell
+    belongs with the rows above or below it, and a continuation cell is
+    empty, so a sort that moved "Poland" out from under "Europe" passed
+    the multiset gate with every group label now over the wrong rows.
+    A reorder that would move anything in a table whose movable rows
+    hold one is refused (review of 2026-12-20).
+
+    **A rule moves with its row.** Borders are cell properties, so the
+    closing rule under the last row, or the rule opening a panel, goes
+    wherever that row goes. Reorder first and rule afterwards
+    (:func:`booktabs`), or rule again.
     """
     table = _fresh(xml, table, "reorder_rows")
     body = xml[table.start:table.end]
@@ -1426,6 +1545,16 @@ def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
     tail = [i for i, c in enumerate(cells) if c and c[0] in last]
     order = [i for i in range(len(movable)) if i not in tail]
     order.sort(key=lambda i: key(cells[i]))
+    if [movable[i] for i in order + tail] != movable:
+        tied = next((slot for slot, tr in zip(slots, movable, strict=True)
+                     if _merges_vertically(tr)), None)
+        if tied is not None:
+            raise AnchorError(
+                f"reordering table {table.index} would part rows a "
+                f"vertical merge ties together: document row {tied} holds "
+                f"a w:vMerge cell, and the cell it continues (or the ones "
+                f"continuing it) would be left under another row. Unmerge "
+                f"the column, or reorder the groups by hand")
     rows = list(trs)
     for slot, i in zip(slots, order + tail, strict=True):
         rows[slot] = movable[i]
@@ -1497,12 +1626,19 @@ def clone_row(xml: str, table: Table, index: int, *, count: int = 1) -> str:
     count=4)`` is the block above spelled without counting the rows.
 
     Offsets move, so re-read the table before the next call — the
-    freshness guard says so if you forget.
+    freshness guard says so if you forget. A table with tracked changes
+    is refused, as :func:`set_row` refuses one.
     """
     table = _fresh(xml, table, "clone_row")
     if count < 1:
         raise AnchorError(f"clone_row: count must be at least 1, not {count}")
     body = xml[table.start:table.end]
+    # `index` counts `table.rows`, which is a VIEW, and is applied below
+    # to the document's rows: with a tracked-deleted row above it the
+    # row copied was not the row asked for, and the copy of a deleted
+    # row changes nothing a reader of the final text sees (review of
+    # 2026-12-20). The copy would also repeat the revision's `w:id`.
+    _refuse_revisions(body, table, "clone_row in")
     trs = [tr.group(0) for tr in rows_of(body)]
     index = _row_at(table, len(trs), index, "clone")
     rows = list(trs)
@@ -1610,15 +1746,19 @@ def _render_value(old: str, value: object, *,
     """`value` as this cell prints it.
 
     A number takes the OLD text's printed shape — decimal places and
-    decimal mark, thousands separators, the typographic minus, and any
-    suffix after the number (significance stars, ``%``, a bracketed
-    standard error) — so a regenerated 0.3171 lands in a cell showing
-    "0.32**" as "0.32**", not as a 16-digit float that torpedoes the
-    layout, and in a cell showing "0,32**" as "0,32**". Strings are
-    written verbatim; None empties the cell. `decimal` settles a
+    decimal mark, thousands separators, the typographic minus, an
+    explicit plus sign, the bracket it opens with (``(0.047)``,
+    ``[0.038]``) and any suffix after the number (significance stars,
+    ``%``, a bracketed standard error) — so a regenerated 0.3171 lands
+    in a cell showing "0.32**" as "0.32**", not as a 16-digit float
+    that torpedoes the layout, and in a cell showing "0,32**" as
+    "0,32**". Strings are written verbatim; None empties the cell, and
+    so does NaN, which is how a DataFrame spells a missing value; an
+    infinity is refused (:func:`_missing_as_none`). `decimal` settles a
     ``1,234``-shaped old value, as in :func:`parse_number`.
     """
     _check_decimal(decimal)
+    value = _plain_number(value)
     if value is None:
         return ""
     if isinstance(value, str):
@@ -1626,8 +1766,12 @@ def _render_value(old: str, value: object, *,
     if not isinstance(value, int | float):
         raise TypeError(f"cell value must be str, number or None, "
                         f"not {type(value).__name__}")
-    old = old.strip()
-    shown = _leading(old)
+    if isinstance(value, float) and not math.isfinite(value):
+        # what `update` settles before it gets here, for a direct caller
+        if math.isnan(value):
+            return ""
+        raise ValueError(f"cell value {value!r} is not a finite number")
+    opened, shown, suffix = _shape(old)
     if not shown:
         # the old cell shows no number to copy the shape of
         return f"{value:g}"
@@ -1640,9 +1784,78 @@ def _render_value(old: str, value: object, *,
     text = f"{value:,.{decimals}f}" if group else f"{value:.{decimals}f}"
     # Python writes "," and "."; swap in the cell's own marks in one pass.
     text = text.translate({ord(","): group, ord("."): mark})
+    if not whole.lstrip("-−+") and abs(value) < 1:
+        # ".25": the cell prints no leading zero, so neither does this
+        text = text.replace("0" + mark, mark, 1)
     if "−" in shown:
         text = text.replace("-", "−")
-    return text + old[len(shown):]
+    if shown.startswith("+") and value > 0:
+        text = "+" + text
+    return opened + text + suffix
+
+
+#: The bracket a standard error, a p-value or a t-statistic opens with.
+_OPEN_BRACKET_RE = re.compile(r"[(\[]\s*")
+
+
+def _shape(old: str) -> tuple[str, str, str]:
+    """A cell's text as (opening bracket, number as printed, the rest).
+
+    The number is "" when the cell shows none, and then the other two
+    are too. The bracket is part of the shape: a standard error on its
+    own row is ``(0.047)``, which opens with no number at all, so it
+    was written by the no-shape fallback — ``0.0512`` for 0.0512,
+    brackets gone, at the float's own precision (review of 2026-12-20).
+    A bracket that opens no number, ``(a)``, is no shape.
+    """
+    old = old.strip()
+    opening = _OPEN_BRACKET_RE.match(old)
+    opened = opening.group(0) if opening else ""
+    shown = _leading(old[len(opened):])
+    if not shown:
+        return "", "", ""
+    return opened, shown, old[len(opened) + len(shown):]
+
+
+def _plain_number(value: object) -> object:
+    """A real number that is not Python's own ``int`` or ``float``, as one.
+
+    numpy's: ``df.values.tolist()`` converts a frame's cells, and that
+    was the only path that did — ``df.iloc[0, 1]``, ``arr.mean()`` and
+    any float32 column hand over ``np.int64`` and ``np.float32``, which
+    are neither, and each was a TypeError naming "int64" (review of
+    2026-12-20). Asked through the :mod:`numbers` tower, so numpy is not
+    imported and a ``Fraction`` is welcome too. Anything else comes
+    back as given, for the caller's own refusal.
+    """
+    if value is None or isinstance(value, str | int | float):
+        return value
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
+    return value
+
+
+def _missing_as_none(value: object, where: str) -> object:
+    """`value`, with NaN read as the missing value it is.
+
+    A DataFrame holds a missing value as NaN — `None` put into a float
+    column comes back as one — so NaN means what `None` means here: the
+    cell is emptied. Printed instead, the blank cell of a model without
+    that regressor read "nan", "0.32**" became "nan**", and a
+    regeneration from the same data reported a change (review of
+    2026-12-20). An infinity is nobody's missing value and no table
+    prints one, so it is refused, with the cell named.
+    """
+    value = _plain_number(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return None
+        raise AnchorError(
+            f"update: {where} was given {value!r}, which is not a finite "
+            f"number - pass None to empty the cell")
+    return value
 
 
 def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
@@ -1714,9 +1927,10 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             raise AnchorError(
                 f"row {row0 + i} of table {table.index} has {len(tcs)} "
                 f"cells; {len(incoming)} values at column {col0} overrun it")
-        for j, value in enumerate(incoming):
+        for j, given in enumerate(incoming):
             tc = tcs[col0 + j]
             old = _cell_text(tc.group(0))
+            value = _missing_as_none(given, f"row {row0 + i} col {col0 + j}")
             new = _render_value(old, value, decimal=mark)
             if new == old:
                 continue
@@ -1729,7 +1943,9 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             edits.append((tr.start() + tc.start(), tr.start() + tc.end(),
                           _write_text(tc.group(0), new, flatten=flatten,
                                       raises=raises,
-                                      where=f"row {row0 + i} col {col0 + j}")))
+                                      where=f"row {row0 + i} col {col0 + j}",
+                                      carried=_shape(old)[2] if isinstance(
+                                          value, int | float) else "")))
 
     for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]

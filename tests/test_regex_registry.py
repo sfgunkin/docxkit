@@ -1608,6 +1608,8 @@ LONGER_NAMES: dict[str, str] = {
     "w:del": "w:delInstrText w:delText",
     "w:document": "w:documentProtection",
     "w:drawing": "w:drawingGridHorizontalSpacing w:drawingGridVerticalSpacing",
+    "w:end": "w:endnote w:endnotePr w:endnoteRef w:endnoteReference "
+             "w:endnotes",
     "w:endnote": "w:endnotePr w:endnoteRef w:endnoteReference w:endnotes",
     "w:endnoteRef": "w:endnoteReference",
     "w:footnote": "w:footnotePr w:footnoteRef w:footnoteReference w:footnotes",

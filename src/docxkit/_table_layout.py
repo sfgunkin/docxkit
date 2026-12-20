@@ -24,12 +24,15 @@ from typing import NamedTuple
 
 from ._table_core import (
     _NUM_RE,
+    _P_EMPTY_RE,
     _SPAN_RE,
     Table,
+    _captions_named,
     _cell_text,
     _fresh,
     _Span,
     cells_of,
+    decimal_mark,
     rows_of,
 )
 from ._xml import (
@@ -41,6 +44,7 @@ from ._xml import (
     cell_span,
     element_spans,
     escape_attr,
+    grid_before,
     grid_cols,
     live_properties,
     matching_close,
@@ -505,17 +509,25 @@ def _const(text: str) -> Callable[[re.Match[str]], str]:
     return lambda _: text
 
 
-def _cell_walk(body: str, n: int) -> Iterable[
+def _cell_walk(body: str, n: int | None) -> Iterable[
         tuple[_Span, _Span, int, int]]:
     """(row, cell, first grid column, span) for every cell in `body`.
 
     Rows wider than the `n`-column grid are truncated — a malformed
     row's overflow cells are not mapped onto columns that do not exist.
+    That is for a caller that WRITES to the grid's columns; one that
+    only needs each cell and where it starts passes ``None`` and gets
+    them all.
+
+    A row starts at its own ``w:gridBefore`` (`_xml.grid_before`), which
+    is 0 for nearly every row and was taken to be 0 for all of them: a
+    row indented by one grid column had its cells measured, sized and
+    addressed one column to the left (review of 2026-12-20).
     """
     for tr in rows_of(body):
-        c = 0
+        c = grid_before(tr.group(0))
         for tc in cells_of(tr.group(0)):
-            if c >= n:
+            if n is not None and c >= n:
                 break
             k = cell_span(tc.group(0))
             yield tr, tc, c, k
@@ -955,6 +967,17 @@ _DECIMAL_CELL_RE = re.compile(
     r"(?P<tail>\s*\*{0,3}\s*)"
     r"(?P<close>[)\]]?)$")
 _GROUPED_RE = re.compile(r"[,  ]")
+#: The same cell in a table whose decimal mark is the COMMA: ``0,31``,
+#: ``1 234,5``. There a comma never groups — spaces do — and exactly one
+#: is the mark. Tried only where :func:`decimal_mark` says the table is
+#: written that way, so ``1,234`` beside ``0.25`` stays a count.
+_DECIMAL_COMMA_CELL_RE = re.compile(
+    r"^(?P<open>[(\[]?\s*)"
+    r"(?P<sign>[-−+]?)"
+    r"(?P<num>\d[\d \u00a0]*,\d+)"
+    r"(?P<tail>\s*\*{0,3}\s*)"
+    r"(?P<close>[)\]]?)$")
+_SPACE_GROUPED_RE = re.compile(r"[ \u00a0]")
 
 
 class DecimalsReport(NamedTuple):
@@ -990,13 +1013,23 @@ def _regroup(digits: str, sep: str) -> str:
     return sep.join(reversed(out))
 
 
-def _to_places(text: str, places: int) -> tuple[str, bool]:
+def _to_places(text: str, places: int, *,
+               comma: bool = False) -> tuple[str, bool]:
     """`text` at exactly `places` decimals, and whether it sat on a
     midpoint. Quantized as a DECIMAL, never a float: `round(2.675, 2)`
     is 2.67 because the binary value is under the midpoint, and a table
-    of estimates is the last place to explain that."""
-    sep = next((c for c in text if _GROUPED_RE.match(c)), "")
-    plain = _GROUPED_RE.sub("", text)
+    of estimates is the last place to explain that.
+
+    `comma`: the decimal mark of `text` is a comma (and only spaces
+    group). It is written back with the mark it came with."""
+    grouped = _SPACE_GROUPED_RE if comma else _GROUPED_RE
+    sep = next((c for c in text if grouped.match(c)), "")
+    plain = grouped.sub("", text)
+    if comma:
+        out, midpoint = _to_places(plain.replace(",", "."), places)
+        whole, _, rest = out.partition(".")
+        return (_regroup(whole, sep) if sep else whole) + (
+            "," + rest if rest else ""), midpoint
     frac = plain.split(".")[1]
     midpoint = (len(frac) > places and frac[places] == "5"
                 and set(frac[places + 1:]) <= {"0"})
@@ -1017,11 +1050,14 @@ def set_decimals(xml: str, table: Table, places: int, *,
 
     A cell is rewritten only if it is a single number that ALREADY
     carries a decimal point, so years, counts, cluster totals and every
-    em dash are left as they are. Brackets, parentheses, the sign
-    character as written (ASCII hyphen or U+2212) and trailing
-    significance stars are all preserved: only the digits are replaced,
-    through a run-aware edit, so stars raised to superscript stay in
-    their own run.
+    em dash are left as they are. In a table written with a decimal
+    COMMA (:func:`decimal_mark` — a Russian table's ``0,31``) the comma
+    is that point, and is what is written back; until 2026-12-20 such a
+    table came back untouched with nothing reported. Brackets,
+    parentheses, the sign character as written (ASCII hyphen or U+2212)
+    and trailing significance stars are all preserved: only the digits
+    are replaced, through a run-aware edit, so stars raised to
+    superscript stay in their own run.
 
     `columns` restricts the rewrite to those GRID column indices.
 
@@ -1046,15 +1082,29 @@ def set_decimals(xml: str, table: Table, places: int, *,
     midpoints: list[str] = []
     typeset: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    n = len(grid_cols(body))
-    for tr, tc, col, _span in _cell_walk(body, n):
+    # EVERY cell, not the cells the declared grid covers: a column here
+    # is counted in spans, which a row states by itself. Truncated to
+    # `w:tblGrid`, a table with no grid came back untouched with a
+    # report of (0, 0), and one whose grid was a column short had its
+    # coefficients rounded and the standard errors beside them left
+    # (review of 2026-12-20).
+    cells = list(_cell_walk(body, None))
+    # The mark the TABLE is written in, read as `parse_number` and
+    # `update` read it. Asked of each cell alone, "1,234" is a count in
+    # one table and 1.234 in another.
+    comma_table = decimal_mark(
+        _cell_text(tc.group(0)) for _, tc, _, _ in cells) == ","
+    for tr, tc, col, _span in cells:
         if wanted is not None and col not in wanted:
             continue
         cell = tc.group(0)
         m = _DECIMAL_CELL_RE.match(_cell_text(cell).strip())
+        comma = m is None and comma_table
+        if comma:
+            m = _DECIMAL_COMMA_CELL_RE.match(_cell_text(cell).strip())
         if m is None:
             continue
-        new, midpoint = _to_places(m.group("num"), places)
+        new, midpoint = _to_places(m.group("num"), places, comma=comma)
         if new == m.group("num"):
             unchanged += 1
             continue
@@ -1266,6 +1316,17 @@ def regrid(xml: str, table: Table) -> tuple[str, RegridReport]:
         raise AnchorError(f"table {table.index} has no tblGrid")
 
     n = len(grid)
+    offset = next((i for i, tr in enumerate(rows_of(body))
+                   if grid_before(tr.group(0))), None)
+    if offset is not None:
+        # Its spans say where its cells end only once the offset is
+        # added, and nothing below adds it: restated without it, the
+        # row would move left by the columns it skips.
+        raise AnchorError(
+            f"table {table.index}: row {offset} starts past the first "
+            f"grid column (w:gridBefore) - regrid reads every row from "
+            f"the left edge and would move it. Give the row a leading "
+            f"cell instead, then regrid")
     structs = _row_structure(body, n)
     canon = _canonical(structs)
     k = len(canon)
@@ -1365,6 +1426,42 @@ def _run_superscripted(run_xml: str) -> str:
             + run_xml[m.end():])
 
 
+def _star_edits(cell: str) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` for each run of `cell` — a cell
+    whose text is a number and its stars — that holds stars not raised.
+
+    Walked from the END of the cell's text, over as many runs as the
+    stars occupy. Word starts a new run wherever an edit did, so
+    ``0.25**`` with a third star added later is two runs, and reading
+    only the last one raised that star and left two full size beside the
+    number — counted as a conversion; a trailing run of one space hid
+    the star before it and the cell was skipped (review of 2026-12-20).
+
+    The walk stops at the run where the number begins. A run that
+    already states a vertical alignment is passed over, not rewritten:
+    it is why a second pass finds nothing, and a subscript is not this
+    function's to undo.
+    """
+    runs = [(r, t.group(2)) for r in _RUN_RE.finditer(cell)
+            if (t := _RUN_T_RE.search(r.group(0))) and t.group(2)]
+    out: list[tuple[int, int, str]] = []
+    for r, text in reversed(runs):
+        if not text.strip():
+            continue                     # spaces after the stars
+        m = re.match(r"^(.*?)(\*+)$", text)
+        if m is None:
+            break                        # no stars end this run
+        head, stars = m.group(1), m.group(2)
+        own = own_properties(r.group(0), "rPr")
+        if own is None or "<w:vertAlign" not in live_properties(own[2]):
+            star_run = _run_superscripted(set_run_text(r.group(0), stars))
+            out.append((r.start(), r.end(), star_run if not head else
+                        set_run_text(r.group(0), head) + star_run))
+        if head:
+            break                        # the number: nothing before it
+    return out
+
+
 def superscript_stars(xml: str, table: Table) -> tuple[str, int]:
     """Raise the significance stars of `table`'s cells into superscript.
 
@@ -1395,27 +1492,10 @@ def superscript_stars(xml: str, table: Table) -> tuple[str, int]:
         for tc in cells_of(tr.group(0)):
             if not _STARRED_CELL_RE.match(_cell_text(tc.group(0))):
                 continue
-            last = None
-            for r in _RUN_RE.finditer(tc.group(0)):
-                t = _RUN_T_RE.search(r.group(0))
-                if t and t.group(2):
-                    last = r
-            if last is None:
-                continue
-            text = _RUN_T_RE.search(last.group(0)).group(2)  # type: ignore[union-attr]
-            m = re.match(r"^(.*?)(\*{1,3})$", text)
-            own = own_properties(last.group(0), "rPr")
-            raised = own is not None and "<w:vertAlign" in live_properties(
-                own[2])
-            if m is None or raised:
-                continue                 # stars already split and raised
-            head, stars = m.group(1), m.group(2)
-            star_run = _run_superscripted(set_run_text(last.group(0), stars))
-            new = star_run if not head \
-                else set_run_text(last.group(0), head) + star_run
-            at = tr.start() + tc.start() + last.start()
-            edits.append((at, at + len(last.group(0)), new))
-            count += 1
+            found = _star_edits(tc.group(0))
+            at = tr.start() + tc.start()
+            edits += [(at + s, at + e, new) for s, e, new in found]
+            count += bool(found)
     for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]
     return xml[:table.start] + body + xml[table.end:], count
@@ -1469,7 +1549,12 @@ def bottom_border(xml: str, table: Table, *, val: str = "double",
             inner = re.sub(r"<w:bottom [^>]*/>", "",
                            existing.group(0)[len("<w:tcBorders>"):
                                              -len("</w:tcBorders>")])
-        new = _set_borders(cell, f"<w:tcBorders>{inner}{edge}</w:tcBorders>")
+        # In ITS slot among them (see `_SIDES`), not after them: appended,
+        # a boxed cell read top, left, right, bottom.
+        after = _AFTER_BOTTOM_RE.search(inner)
+        at = after.start() if after else len(inner)
+        new = _set_borders(
+            cell, f"<w:tcBorders>{inner[:at]}{edge}{inner[at:]}</w:tcBorders>")
         edits.append((last.start() + tc.start(),
                       last.start() + tc.end(), new))
     for start, end, replacement in sorted(edits, reverse=True):
@@ -1503,6 +1588,10 @@ def bottom_border(xml: str, table: Table, *, val: str = "double",
 #: and the repaired cells then failed `tracked.build`'s structure gate
 #: (ep3_sc, 358 cells).
 _SIDES = ("top", "left", "bottom", "right")
+#: What follows `w:bottom` in that sequence, for the writer that adds a
+#: bottom edge to the edges a cell already states (`bottom_border`).
+_AFTER_BOTTOM_RE = re.compile(
+    r"<w:(?:end|right|insideH|insideV|tl2br|tr2bl)\b")
 
 #: ``ST_Border``, the members a manuscript actually rules with. The check
 #: is not pedantry about the enumeration: `val` is interpolated straight
@@ -1557,6 +1646,21 @@ _STATS_RE = re.compile(
     re.IGNORECASE)
 
 
+def _paragraphs_open(xml: str) -> str:
+    """`xml` with each self-closing ``<w:p/>`` written open and shut.
+
+    For a writer about to set a property on EVERY paragraph of a cell or
+    a row. `PARA_RE` refuses a self-closing paragraph on purpose — its
+    close tag is somebody else's — and that is how an empty cell is
+    nearly always written (`_table_core._ensure_run` counts them). So
+    the paragraph-by-paragraph writers walked past exactly the cells
+    `house` documents its paragraph default as being FOR: a gap in a
+    column kept the document's face and spacing, got no ``keepNext``
+    and no alignment, and a value written into it later printed in the
+    wrong face (review of 2026-12-20). Attributes are kept. Call it only
+    on markup that is about to be rewritten: it respells the paragraph.
+    """
+    return _P_EMPTY_RE.sub(lambda m: f"<w:p{m.group(1)}></w:p>", xml)
 
 
 def _set_jc(para: str, val: str) -> str:
@@ -1566,6 +1670,7 @@ def _set_jc(para: str, val: str) -> str:
 
 def _align_cell(tc: str, val: str) -> str:
     """Every paragraph in the cell aligned `val`."""
+    tc = _paragraphs_open(tc)
     out, at = [], 0
     for m in PARA_RE.finditer(tc):
         out.append(tc[at:m.start()])
@@ -1867,7 +1972,10 @@ def _without_conditional_formats(body: str) -> str:
 #: embedded object renders nothing into `visible_text`, and a row holding
 #: one is not a spacer — this is the table-level form of the rule that a
 #: run with a `w:drawing` and no `w:t` is not an empty run.
-_ROW_CONTENT = ("<w:drawing", "<w:pict", "<w:object", "<w:sdt")
+#: `w:sym` is Insert > Symbol: a tick or a dagger with no `w:t`, so a
+#: "Country FE" row of ticks read as nothing and went with the spacers
+#: (review of 2026-12-20).
+_ROW_CONTENT = ("<w:drawing", "<w:pict", "<w:object", "<w:sdt", "<w:sym")
 
 
 def drop_blank_rows(xml: str, table: Table) -> tuple[str, list[int]]:
@@ -1887,9 +1995,10 @@ def drop_blank_rows(xml: str, table: Table) -> tuple[str, list[int]]:
     top would name row 0, which already carries the top rule.
 
     A row is blank only when it renders nothing at all. A row whose cells
-    hold an image, a shape or an embedded object carries no text and is
-    not a spacer, so it stays — the same rule that keeps a `w:drawing`
-    run from being swept up as an empty run.
+    hold an image, a shape, an embedded object or an inserted symbol (a
+    row of ticks) carries no text and is not a spacer, so it stays — the
+    same rule that keeps a `w:drawing` run from being swept up as an
+    empty run.
     """
     table = _fresh(xml, table, "drop_blank_rows")
     body = xml[table.start:table.end]
@@ -2183,6 +2292,7 @@ def _house_para(para: str, face: _Face) -> str:
 def _house_cell(tc: str, face: _Face, *, bold: bool) -> tuple[str, int, int]:
     """One cell's runs and paragraph defaults, set to the house face."""
     runs = paragraphs = 0
+    tc = _paragraphs_open(tc)
     out = tc
     for para in reversed(list(PARA_RE.finditer(tc))):
         new = para.group(0)
@@ -2236,9 +2346,23 @@ def _keep_with_table(xml: str, caption: str) -> tuple[str, bool]:
     `w:pPrChange` snapshot, a `w:pStyle` written with a closing tag, a
     `w:keepNext w:val="0"` given a second element beside it, and a
     `<w:pPr/>` written past rather than expanded.
+
+    **A paragraph that is THE caption wins over one that mentions it.**
+    The rule here was "exactly one paragraph contains the string", and
+    house style defeats it both ways: "… as shown in Table 3." above
+    "Table 3. …" is two, so the table `by_caption` had just returned was
+    refused; and with the caption written "Table 4: …", the only
+    paragraph containing "Table 4." is the sentence, which took the
+    `keepNext` and left the caption without one (review of 2026-12-20).
+    So when exactly one paragraph is in caption form for the label and
+    number asked (`_table_core._captions_named`), it is the caption.
+    Otherwise — a unique phrase from the caption, a custom label — the
+    containing rule decides, as before.
     """
-    hits = [m for m in PARA_RE.finditer(xml)
-            if caption in visible_text(m.group(0))]
+    hits = _captions_named(xml, caption)
+    if len(hits) != 1:
+        hits = [m for m in PARA_RE.finditer(xml)
+                if caption in visible_text(m.group(0))]
     if len(hits) != 1:
         raise AnchorError(
             f"house: caption {caption[:40]!r} matched {len(hits)} "
@@ -2279,7 +2403,7 @@ def keep_together(xml: str, table: Table, *,
             f"clean build together and rebuild the redline from it")
     changed = 0
     for tr in reversed(list(rows_of(body))[:-1]):
-        row = tr.group(0)
+        row = _paragraphs_open(tr.group(0))
         for p in reversed(list(PARA_RE.finditer(row))):
             new = set_para_property(p.group(0), "keepNext", "<w:keepNext/>")
             if new != p.group(0):

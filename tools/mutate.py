@@ -157,8 +157,9 @@ MUTATIONS = [
     Mutation("_table_layout.py", "the closing rule lands on the first row",
              "    last = trs[-1]", "    last = trs[0]"),
     Mutation("_table_layout.py", "already-raised stars are wrapped again",
-             "            if m is None or raised:",
-             "            if m is None:"),
+             "        if own is None or \"<w:vertAlign\" not in "
+             "live_properties(own[2]):",
+             "        if True:"),
     Mutation("_table_layout.py",
              "a cmidrule is drawn under every cell, not just the span",
              "            elif i in shape.group_rows and j in spanned:",
