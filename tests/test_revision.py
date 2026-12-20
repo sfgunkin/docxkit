@@ -5707,9 +5707,6 @@ def test_two_EQUAL_glyph_streams_report_nothing():
 # * `before == after` in `glyph_runs`, written `is`: it saves a difflib
 #   pass over two long strings and cannot change the answer, because
 #   equal strings produce no changed opcodes.
-# * `token == candidate` in `_names`, written `is`: the two `startswith`
-#   tests beside it answer True for equal strings, so the equality is
-#   redundant however it is spelled.
 # * `self.word_opened is not False` written `!=`. The field is a bool or
 #   None, and the two readings part company only on values (0, 0.0) that
 #   nothing puts there.
@@ -6824,6 +6821,116 @@ def test_a_loss_can_be_OKD_by_its_OWN_WORDS_alone():
 
     assert revision._names("Ref2 (a citation label)", loss)
     assert revision._names("link:Ref2 (a citation label)", loss)
+
+
+# --- what a token must NOT name (review of 2026-12-20) ---
+#
+# "A prefix is enough" was written for a note named by its first words.
+# Matched against the KEY it also meant `--accept-loss link`, and
+# `--accept-loss l`, named every lost link in the paper; and matched
+# against an anchor, that `Smith2020` named the lost `Smith2020a`.
+
+_SMITH = revision.Loss("link", "Smith2020 (Smith, 2020)")
+_SMITH_A = revision.Loss("link", "Smith2020a (Smith, 2020a)")
+
+
+@pytest.mark.parametrize("token", [
+    "link", "link:", "l", "li", "lin", "link: ", ""])
+def test_the_KIND_alone_names_no_loss(token):
+    """Nor any part of it. The help says "anchor, note text, or
+    kind:what": a kind with nothing after it is none of the three."""
+    assert not revision._names(token, _SMITH)
+    assert not revision._names(token, revision.Loss("bookmark", "link_1"))
+
+
+@pytest.mark.parametrize("token", ["foot", "footnote", "footnote:", "f"])
+def test_part_of_the_kind_names_no_NOTE_either(token):
+    assert not revision._names(
+        token, revision.Loss("footnote", "A pupil is counted once."))
+
+
+@pytest.mark.parametrize("token", [
+    "Smith2020", "link:Smith2020", "Smith2020 (Smith, 2020)",
+    "Smith2020 (Sm", "link:Smith2020 (Smith, 2020)",
+    "Smith2020 (Smith, 2020) and what the reader copied after it"])
+def test_an_anchor_named_WHOLE_names_its_link(token):
+    assert revision._names(token, _SMITH)
+    assert not revision._names(token, _SMITH_A), (
+        "and not the link to the anchor one letter longer")
+
+
+@pytest.mark.parametrize("token", [
+    "Smith", "Smith202", "S", "link:Smith", "link:S"])
+def test_PART_of_an_anchor_names_no_link(token):
+    assert not revision._names(token, _SMITH)
+    assert not revision._names(token, _SMITH_A)
+
+
+def test_a_BOOKMARK_is_named_by_its_whole_name_and_nothing_else():
+    """Either way round: `Lari2023` is not `Lari2023a`, whichever of
+    the two went."""
+    short, longer = (revision.Loss("bookmark", "Lari2023"),
+                     revision.Loss("bookmark", "Lari2023a"))
+
+    for token in ("Lari2023", "bookmark:Lari2023"):
+        assert revision._names(token, short)
+        assert not revision._names(token, longer)
+    for token in ("Lari2023a", "bookmark:Lari2023a"):
+        assert revision._names(token, longer)
+        assert not revision._names(token, short)
+    assert not revision._names("Lari", short)
+
+
+def test_Words_OWN_anchor_is_named_whole_like_any_other():
+    loss = revision.Loss("link", "<Word's own anchor> (Figure 4)")
+
+    assert revision._names("<Word's own anchor> (Figure 4)", loss)
+    assert revision._names("link:<Word's own anchor>", loss)
+    assert not revision._names("link:<Word", loss)
+
+
+@pytest.mark.parametrize("token", [
+    "A pupil", "footnote:A pupil", "A pupil is counted once.",
+    "footnote:A pupil is counted once.", "A pup",
+    "A pupil is counted once. And the words after the description"])
+def test_a_NOTE_is_still_named_by_any_prefix_of_its_text(token):
+    """Unchanged, and documented: the refusal prints a cut description
+    and the reader copies what they were shown, mid-word or not."""
+    assert revision._names(
+        token, revision.Loss("footnote", "A pupil is counted once."))
+
+
+def test_one_token_does_not_pass_the_OTHER_lost_link(project):
+    """End to end, through `baseline`: two links gone, one named."""
+    write(project.prev, make_parts(
+        para(run("As "), _linked("Smith2020", "Smith, 2020"), run(" and "),
+             _linked("Smith2020a", "Smith, 2020a"), run(" report."))))
+    write(project.working, make_parts(
+        para(run("As Smith, 2020 and Smith, 2020a report."))))
+
+    with pytest.raises(HandbackLoss) as caught:
+        revision.baseline(project, accept_loss=("Smith2020",))
+
+    assert "lost 1 thing(s)" in str(caught.value)
+    assert "Smith2020a (" in str(caught.value)
+    assert "an anchor is named whole" in str(caught.value)
+    for kind in ("link", "l"):
+        with pytest.raises(HandbackLoss, match="has NOT lost"):
+            revision.baseline(project, accept_loss=(kind,))
+
+
+def test_the_flag_printed_for_a_LONG_anchor_names_it_whole():
+    """The printed value is cut at sixty characters, and a token has to
+    cover the anchor: so the cut never falls inside one."""
+    from docxkit.revision._losses import _flag_value
+
+    anchor = "ref_" + "VeryLongCorporateAuthorName" * 3
+    loss = revision.Loss("link", f"{anchor} (Very Long, 2020)")
+
+    shown = _flag_value(loss, [loss]).strip("'")
+
+    assert revision._names(shown, loss)
+    assert shown.startswith(f"link:{anchor}")
 
 
 def test_a_row_level_DELETION_marker_does_not_swallow_the_link_after_it():

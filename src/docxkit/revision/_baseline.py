@@ -223,7 +223,8 @@ def baseline(paper: Paper, *, force: bool = False,
                 f"so a link Word ate becomes a link that was never there:"
                 f"\n  - {listed}\n"
                 f"{cause}, or name the deliberate ones with the flag shown "
-                f"above (a prefix is enough); a loss whose WORDS are gone "
+                f"above (the first words of a note are enough; an anchor is "
+                f"named whole); a loss whose WORDS are gone "
                 f"is usually an editorial cut, and nothing to repair.")
     saved: Path | None = None
     if repaired is not None:

@@ -1126,8 +1126,11 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     string at the curly apostrophe (Month_of_birth R41). The shortened
     prefix is used only while it names `loss` alone among `among`;
     otherwise the full key is printed as before, and the reader quotes it.
+
+    Sixty characters, or as many as it takes to hold the whole of a
+    link's anchor: :func:`_names` takes no part of one.
     """
-    key = loss.key[:60]
+    key = loss.key[:max(60, len(loss.kind) + 1 + len(_whole(loss)))]
     cut = next((i for i, c in enumerate(key) if c in _QUOTE_CHARS), len(key))
     if cut == len(key):
         return f"'{key}'"
@@ -1139,13 +1142,39 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
 
 
 def _names(token: str, loss: Loss) -> bool:
-    """Does `token` identify `loss`? Prefixes count, either way round."""
+    """Does `token` identify `loss`? Prefixes count, either way round.
+
+    Prefixes of what the loss IS — ``what``, with or without its
+    ``kind:`` in front — because the refusal prints a cut description
+    and a reader copies what they were shown. Not prefixes of the KIND,
+    and not part of a NAME (review of 2026-12-20). The match used to
+    run against the whole key, so ``--accept-loss link``, and ``l``,
+    named every lost link in the paper and the baseline went through;
+    and ``Smith2020`` named the lost link to ``Smith2020a`` beside its
+    own. A link is named by its anchor entire, with as much of the
+    label after it as the reader likes; a bookmark by its name and
+    nothing else. Text — a note, a comment, a glyph — has no such
+    boundary, and any prefix of it names it, as documented.
+    """
     token = token.strip()
-    for candidate in (loss.key, loss.what, f"{loss.kind}:{loss.what}"):
-        if token == candidate or candidate.startswith(token) \
-                or token.startswith(candidate):
+    head = f"{loss.kind}:"
+    whole = _whole(loss)
+    for said in {token, token.removeprefix(head).strip()}:
+        if not said or len(said) < len(whole):
+            continue
+        if loss.what.startswith(said):
+            return True
+        if said.startswith(loss.what) and loss.kind != "bookmark":
             return True
     return False
+
+
+def _whole(loss: Loss) -> str:
+    """The part of `loss.what` a token has to cover entire: a link's
+    anchor, a bookmark's name. Empty for a loss described by its text."""
+    if loss.kind == "link":
+        return loss.what.split(" (", 1)[0]
+    return loss.what if loss.kind == "bookmark" else ""
 
 
 def restored_bookmarks(baseline: Parts, clean: Parts,
