@@ -2608,6 +2608,26 @@ def test_redlines_is_empty_not_an_error_without_the_folder(project):
     assert revision.redlines(project) == []
 
 
+@pytest.mark.parametrize("name", ["Paper [v2]", "Draft [3] final"])
+def test_a_manuscript_named_with_GLOB_characters_keeps_its_redlines(
+        tmp_path, name):
+    """The manuscript keeps the author's own name, and the stem went
+    into a glob as it stood: `Paper [v2]_redline_*` reads `[v2]` as one
+    character of two, so the redline `promote` had just kept was listed
+    nowhere. `withdraw` then said nothing had been promoted, and
+    `verdict` logged "no batch to compare against" for a batch it had
+    put on the paper (review of 2026-12-20)."""
+    from conftest import revision_round
+
+    held = revision_round(tmp_path, name=name)
+    report = revision.promote(held.paper)
+
+    assert held.paper.redlines() == [report.redline]
+    assert revision.redlines(held.paper) == [report.redline]
+    held.hand_back(*held.proposed)
+    assert revision.verdict(held.paper).outcome == "accepted in full"
+
+
 def test_redlines_live_in_their_own_folder_under_build(project):
     write(project.batch, make_parts(para(run("the batch"))))
     report = revision.promote(project)
