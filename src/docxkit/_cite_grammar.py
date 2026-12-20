@@ -1354,7 +1354,7 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     mention, "2 of 2, 0 unlinked" on a manuscript with no hyperlink in
     it (review, 2026-12-20).
     """
-    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, T_RE, _keyword, fields
+    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, _keyword, fields
     regions = [(m.start(), m.end())
                for m in _HYPERLINK_EL_RE.finditer(para_xml)]
     if links_only:
@@ -1363,6 +1363,12 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     else:
         regions += [(m.start(), m.end())
                     for m in _FIELD_RE.finditer(para_xml)]
+    return _nul_inside(para_xml, regions)
+
+
+def _nul_inside(para_xml: str, regions: list[tuple[int, int]]) -> str:
+    """The visible text, a NUL for each character inside `regions`."""
+    from ._xml import T_RE
     out = []
     for tm in T_RE.finditer(para_xml):
         txt = html.unescape(tm.group(1))
@@ -1371,6 +1377,32 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
         else:
             out.append(txt)
     return "".join(out)
+
+
+#: A run of text the author MOVED away, tracked. The `(?<!/)>` keeps
+#: out the self-closing form, which marks a moved paragraph MARK from
+#: inside its `w:rPr`; `\b` keeps out `w:moveFromRangeStart`.
+_MOVED_AWAY_RE = re.compile(
+    r"<w:moveFrom\b[^>]*(?<!/)>.*?</w:moveFrom>", re.DOTALL)
+
+
+def _staying_text(para_xml: str) -> str:
+    """The visible text to look for MENTIONS in: what is moved away
+    comes back as NULs, at the same offsets.
+
+    A tracked deletion holds `w:delText`, which no reader returns. A
+    tracked MOVE's source holds ordinary `w:t` — Word shows it struck
+    through in green — so `visible_text` returns it, and it leaves the
+    document when the move is accepted just as a deletion does. The
+    scans read it as prose: `link_all` took the moved-away copy as a
+    work's first mention and put the link and the `<Key>txt` bookmark
+    there, leaving the copy that STAYS plain (review, 2026-12-20). A
+    citation cannot match across a NUL, so nothing in such a run is
+    found, claimed, linked or counted, and every offset still lines up
+    with :func:`wrap_visible_span`.
+    """
+    return _nul_inside(para_xml, [(m.start(), m.end())
+                                  for m in _MOVED_AWAY_RE.finditer(para_xml)])
 
 
 def _styled_run(run_xml: str, text: str, style: str) -> str:

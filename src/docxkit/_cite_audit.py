@@ -19,6 +19,7 @@ from ._cite_grammar import (
     IGNORED_LEADS,
     Reference,
     _answers,
+    _staying_text,
     _stems,
     citation_shape,
     find_citations,
@@ -858,14 +859,18 @@ def _mention_scan(parts: Parts, texts: list[str],
     is. `_NOTE_AT`'s sentinel stands in for the index, so `where()` says
     "fn" or "en" rather than a paragraph number a reader would go
     hunting for in the body.
+
+    The text is :func:`_cite_grammar._staying_text`: what a tracked move
+    is taking away is not a mention here, as it is not one to the
+    builder — a finding about it is one no pass could clear.
     """
     skip = _title_block(texts, paras)
-    scan = [(i, text, paras[i].group(0))
-            for i, text in enumerate(texts[:head_idx]) if i >= skip]
+    scan = [(i, _staying_text(paras[i].group(0)), paras[i].group(0))
+            for i in range(skip, len(texts[:head_idx]))]
     for part, at in _NOTE_AT.items():
         blob = parts.get(part)
         if blob:
-            scan += [(at, visible_text(m.group(0)), m.group(0))
+            scan += [(at, _staying_text(m.group(0)), m.group(0))
                      for m in PARA_RE.finditer(blob.decode("utf-8"))]
     return scan
 

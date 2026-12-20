@@ -22,6 +22,7 @@ from ._cite_grammar import (
     _answers,
     _ascii_stem,
     _reads_as_prose,
+    _staying_text,
     _stems,
     citations_clear_of,
     extend_to_name,
@@ -657,7 +658,8 @@ class _Mentions:
         for i, m in enumerate(matches):
             if skip and skip[0] <= i <= skip[1]:
                 continue
-            text = visible_text(m.group(0))
+            # Less what a tracked move is taking away: `_staying_text`.
+            text = _staying_text(m.group(0))
             # What is already a link here, by WHERE it sits. A citation
             # inside one must not be wrapped again: nesting is exactly
             # the shape `audit_links` calls DOUBLED LINK, and the click
@@ -1201,7 +1203,7 @@ def link_rest(parts: Parts, *,
                 continue
             para = matches[i].group(0)
             masked = masked_visible_text(para)
-            text = visible_text(para)
+            text = _staying_text(para)
             todo: list[tuple[int, int, str]] = []
             for found in citations_clear_of(text, masked, surnames):
                 c = resolve_lead(found, known=answers, ignore=ignored)

@@ -829,3 +829,78 @@ def test_a_refused_mention_does_not_undo_the_one_wired_BEFORE_it():
     assert _shown(parts)[0] == (
         "Kanbur (2007) and {Lee2011txt}[[Lee2011: Lee (2011)]] say so, "
         "and [[Kanbur2007: his 2007 paper]] says it again.")
+
+
+_REV = 'w:author="A" w:date="2026-01-01T00:00:00Z"'
+
+
+def _moved_from(text: str, rid: int = 900) -> str:
+    return f'<w:moveFrom w:id="{rid}" {_REV}>{run(text)}</w:moveFrom>'
+
+
+def _moved_to(text: str, rid: int = 901) -> str:
+    return f'<w:moveTo w:id="{rid}" {_REV}>{run(text)}</w:moveTo>'
+
+
+#: A sentence the author MOVED, tracked: the copy it left is `w:moveFrom`
+#: and goes when the move is accepted; the copy that stays is `w:moveTo`.
+_A_TRACKED_MOVE = (
+    para(run("Start. "), _moved_from("As Kanbur (2007) shows. "),
+         run("Middle."))
+    + para(_moved_to("As Kanbur (2007) shows. "), run("End.")))
+
+
+def test_the_FIRST_mention_is_not_the_copy_a_tracked_move_left_behind():
+    """A deleted run holds `w:delText` and no reader returns it; a
+    moved-away one holds `w:t`, so the scan read it, called it the
+    first mention, and put the link and the `<Key>txt` bookmark on text
+    that leaves the document when the move is accepted. The copy that
+    stays was the "later" mention, and plain."""
+    parts = make_parts(
+        _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Kanbur2007 @ ¶2"], report.format()
+    assert _shown(parts)[:2] == [
+        "Start. As Kanbur (2007) shows. Middle.",
+        "As {Kanbur2007txt}[[Kanbur2007: Kanbur (2007)]] shows. End."]
+
+
+def test_link_rest_does_not_link_the_moved_AWAY_copy_either():
+    parts = make_parts(
+        para(run("First, Kanbur (2007) says so."))
+        + _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert report.linked == ["Kanbur2007 @ ¶3"], (
+        report.format())
+    assert _shown(parts)[1:3] == [
+        "Start. As Kanbur (2007) shows. Middle.",
+        "As [[Kanbur2007: Kanbur (2007)]] shows. End."]
+
+
+def test_the_AUDIT_does_not_count_the_moved_away_copy_as_a_mention():
+    """…or the paper could not clear it: nothing will link text that is
+    on its way out, so a finding about it is one no pass can satisfy."""
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run("An opening paragraph long enough to be read as the "
+                 "paper's prose and not as part of its title block, which "
+                 "the audit skips."))
+        + _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts, later_mentions=True)
+
+    assert issues == []
+    assert (stats["mentions"], stats["mentions_linked"]) == (1, 1)
