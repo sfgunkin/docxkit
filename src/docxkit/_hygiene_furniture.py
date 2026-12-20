@@ -28,9 +28,11 @@ from ._hygiene_parts import (
 from ._rels import (
     _DOC_RELS,
     _ID_RE,
+    _REL_ID_RE,
     _free_rid,
     _is_rels,
     _references,
+    _rel_targets,
 )
 from ._xml import (
     DOCUMENT,
@@ -145,7 +147,7 @@ def restore_parts(parts: Parts, source: Parts,
             entry = src_rels[rel.start:rel.end]
             was = _ID_RE.search(entry)
             rid = _free_rid(rels, f"rId{was.group(1)}" if was else "")
-            entry = re.sub(r'\bId="[^"]*"', f'Id="{rid}"', entry)
+            entry = _REL_ID_RE.sub(f'Id="{rid}"', entry)
             rels = _append_before_close(
                 rels, "</Relationships>", entry)
             rid_for[part] = rid
@@ -225,8 +227,7 @@ def _furniture_map(parts: Parts) -> list[dict[tuple[str, str], str]]:
     """Each section's header and footer PARTS by ``(kind, type)``."""
     doc = parts.get(DOCUMENT, b"").decode("utf-8", "replace")
     rels = parts.get(_DOC_RELS, b"").decode("utf-8", "replace")
-    target = {rel.id: rel.part for rel in relationships(rels, _DOC_RELS)
-              if rel.part is not None}
+    target = _rel_targets(rels, _DOC_RELS)
     return [{key: target[rid] for key, (rid, _lo, _hi) in refs.items()
              if rid in target}
             for refs in _section_refs(doc)]
