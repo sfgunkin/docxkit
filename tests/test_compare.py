@@ -6448,6 +6448,285 @@ def test_a_drawing_whose_rId_the_rels_do_not_NAME_is_not_a_figure():
     assert _media_labels(parts) == {}
 
 
+# --- whose caption: the winter sweep, 2026-12-21 --------------------------
+#
+# `_owners` and `_orphans` arrived on 2026-12-11 with four tests, each a
+# paper whose figures start at one fixed paragraph. 52 mutants lived in
+# the two, most of them arithmetic on a paragraph INDEX that the one
+# position happened to satisfy: `lo - 1` against `lo & 1` and `lo >> 1`,
+# `hi + 1` against `hi ^ 1`. The tests below state what a reader relies
+# on — which caption a picture is reported under — over papers that
+# differ in where their figures sit, and in the ordinary furniture the
+# four did not carry: a spacer, a logo, a table pasted as a picture.
+
+
+def _named(layout: list[str | int]) -> list[str]:
+    """The caption each picture of `layout` is reported under, in
+    document order (`_figure_rows` says what a layout is)."""
+    from docxkit._compare_read import _media_labels
+
+    labels = _media_labels(_figure_rows(layout))
+    return [labels[f"word/media/image{n}.png"]
+            for n in layout if isinstance(n, int)]
+
+
+def _three_figures(side: str, rows: int, lead: int
+                   ) -> tuple[list[str | int], list[str]]:
+    """A paper of three figures, `rows` panel rows each, every caption
+    on `side`, after `lead` paragraphs of prose — and the caption each
+    row belongs under. No figure votes: on the far side of each sits
+    the next figure's caption, and a table's past the last one."""
+    layout: list[str | int] = [f"Prose paragraph {k}." for k in range(lead)]
+    wanted: list[str] = []
+    pics = iter(range(1, 3 * rows + 1))
+    if side == "below":
+        layout.append("Table 1. Sample sizes")
+    for k in (1, 2, 3):
+        caption = f"Figure {k}. Outcome {k}"
+        panel: list[str | int] = [next(pics) for _ in range(rows)]
+        layout += [caption, *panel] if side == "above" else [*panel, caption]
+        wanted += [caption] * rows
+    if side == "above":
+        layout += ["Table 1. Sample sizes", "Cell text"]
+    return layout, wanted
+
+
+@pytest.mark.parametrize("lead", range(5))
+@pytest.mark.parametrize("rows", [1, 3])
+@pytest.mark.parametrize("side", ["above", "below"])
+def test_WHERE_the_figures_start_does_not_change_whose_caption_they_take(
+        side: str, rows: int, lead: int):
+    """The same three figures under zero to four paragraphs of front
+    matter, one panel row each or three: every row is reported under its
+    own figure's caption, whichever paragraph the first one falls on.
+
+    The stranded-caption count that settles such a paper works on
+    paragraph indices, and at ONE position an index agrees with half the
+    arithmetic that could replace it — at the single offset the first
+    tests used, `lo - 1` was `lo >> 1` and `hi + 1` was `hi ^ 1` for
+    every figure. Moving the figures down a paragraph at a time, and
+    changing the height of a figure, leaves no position they all share.
+    """
+    layout, wanted = _three_figures(side, rows, lead)
+
+    assert _named(layout) == wanted
+
+
+@pytest.mark.parametrize("lead", range(3))
+def test_a_paper_with_NO_evidence_either_way_reads_its_captions_below(
+        lead: int):
+    """Three captions and a picture between each pair: nothing is
+    one-sided, and read either way exactly one figure caption is left
+    owning no picture. The docstring's last sentence — a tie keeps the
+    old answer, below — is the whole rule here, and nothing held it.
+
+    Under one, two and three paragraphs of prose, because the count of
+    stranded captions is index arithmetic again: with every picture on
+    an even paragraph `hi + 1` is `hi ^ 1` and `hi | 1`.
+    """
+    layout: list[str | int] = [f"Prose paragraph {k}." for k in range(lead)]
+    layout += ["Prose.", "Figure 1. First", 1, "Figure 2. Second", 2,
+               "Figure 3. Third", "More prose."]
+
+    assert _named(layout) == ["Figure 2. Second", "Figure 3. Third"]
+
+
+def test_the_LAST_figures_note_is_evidence_when_a_pasted_table_comes_first():
+    """Every exhibit a picture captioned above, the first of them a
+    table. The last figure — caption above, note below — is the one vote
+    and it says above. The stranded-caption count cannot say it instead:
+    read as captions-below the only caption left without a picture is
+    "Table 1", which that count does not hold against a reading, so it
+    ties and a tie reads down. The vote has to be heard, and has to be
+    enough on its own.
+    """
+    layout: list[str | int] = [
+        "Prose.", "Table 1. Pasted as a picture", 1, "Figure 1. First", 2,
+        "Figure 2. Second", 3, "Figure 3. Third", 4, "Note: sources.",
+        "More prose."]
+
+    assert _named(layout) == [
+        "Table 1. Pasted as a picture", "Figure 1. First",
+        "Figure 2. Second", "Figure 3. Third"]
+
+
+def test_a_caption_is_STRANDED_only_by_a_figure_that_could_have_owned_it():
+    """Captions above, a note under the last figure — and a photograph
+    nobody captioned standing directly over "Table 1.", which makes it a
+    run with a caption below only. One vote each way, so the stranded
+    captions decide: read as captions-below, "Figure 1" owns nothing;
+    read as captions-above, only "Table 1" does, which is ordinary.
+
+    Each reading must be charged with the captions on ITS side of a
+    run. Charged with the other side's, "Figure 3" — the caption the
+    last figure sits under — counts as stranded by the very reading
+    that gives it its picture, the two come out level, and the figures
+    are read down.
+    """
+    layout: list[str | int] = [
+        "Prose.", 1, "Table 1. Sample sizes", "Cell text",
+        "Figure 1. First", 2, "Figure 2. Second", 3, "Figure 3. Third", 4,
+        "Note: sources."]
+
+    assert _named(layout) == [
+        "Table 1. Sample sizes", "Figure 1. First", "Figure 2. Second",
+        "Figure 3. Third"]
+
+
+@pytest.mark.parametrize("lead", [0, PAST_THE_INT_CACHE],
+                         ids=["figures-only", "after-a-long-paper"])
+def test_a_FIGURES_file_of_captions_above_ends_on_its_last_picture(lead: int):
+    """Caption, picture, caption, picture, caption, picture, and the
+    document ends: the last figure has a caption above and nothing
+    below, which is the one vote and says above.
+
+    Two edges of the walk meet here. The file OPENS on a caption, so a
+    scan that begins a paragraph early reads the last paragraph first —
+    a picture, with the first caption "below" it — and casts a second
+    vote the other way. And it ENDS on a picture, so every bound written
+    against `len(paras)` is met exactly: as an identity instead of a
+    comparison that bound is passed on any paper longer than the
+    interpreter's small-int cache, and the walk reads past the end.
+    """
+    layout: list[str | int] = [f"Prose {k}." for k in range(lead)]
+    layout += ["Figure 1. First", 1, "Figure 2. Second", 2,
+               "Figure 3. Third", 3]
+
+    assert _named(layout) == ["Figure 1. First", "Figure 2. Second",
+                              "Figure 3. Third"]
+
+
+def test_the_figure_that_OPENS_the_document_votes_too():
+    """Captions below, and the last exhibit is a table pasted as a
+    picture, captioned below like the figures. Only the first figure is
+    one-sided — nothing stands above the document's first paragraph —
+    so its vote is the paper's whole evidence. Without it the
+    stranded-caption count decides, and that count ignores a table's
+    caption: "Table 1" owning no picture looks ordinary, and every
+    picture after the first is handed the caption above it.
+    """
+    layout: list[str | int] = [1, "Figure 1. First", 2, "Figure 2. Second",
+                               3, "Table 1. Pasted as a picture"]
+
+    assert _named(layout) == ["Figure 1. First", "Figure 2. Second",
+                              "Table 1. Pasted as a picture"]
+
+
+def test_a_BLANK_line_before_the_first_caption_is_not_a_figure():
+    """Captions above, a note under the last figure, and an empty
+    paragraph between the prose and "Figure 1". An empty paragraph that
+    draws nothing is a spacer. Read as a picture run it has a caption
+    BELOW it and nothing above, votes for below, and cancels the one
+    real vote the last figure casts.
+    """
+    layout: list[str | int] = [
+        "Prose.", "", "Figure 1. First", 1, "Figure 2. Second", 2,
+        "Figure 3. Third", 3, "Note: sources.", "More prose."]
+
+    assert _named(layout) == ["Figure 1. First", "Figure 2. Second",
+                              "Figure 3. Third"]
+
+
+def test_a_SPACER_between_a_caption_and_its_picture_is_part_of_the_figure():
+    """Captions above, each followed by an empty paragraph and then the
+    picture. The figure is the whole run of textless paragraphs, so its
+    caption is the text above the SPACER, not whatever stands directly
+    above the drawing — which is nothing, and leaves each picture with
+    the next figure's caption.
+    """
+    layout: list[str | int] = [
+        "Prose.", "Figure 1. First", "", 1, "Figure 2. Second", "", 2,
+        "Figure 3. Third", "", 3, "Note: sources.", "More prose."]
+
+    assert _named(layout) == ["Figure 1. First", "Figure 2. Second",
+                              "Figure 3. Third"]
+
+
+def test_a_run_of_picture_rows_is_ONE_figure_with_one_vote():
+    """Captions below, and the document ends on two uncaptioned picture
+    rows — scanned signature pages, say. The first figure votes below;
+    that trailing run has a caption above it and nothing after, and
+    votes above, ONCE. One all: the stranded captions are level too, and
+    a tie reads down. Counted per row the run outvotes the paper, and
+    figures 2 and 3 are reported under the caption above each.
+    """
+    layout: list[str | int] = [
+        "Prose.", 1, "Figure 1. First", 2, "Figure 2. Second", 3,
+        "Figure 3. Third", 4, 5]
+
+    assert _named(layout) == [
+        "Figure 1. First", "Figure 2. Second", "Figure 3. Third",
+        "Figure 3. Third", "Figure 3. Third"]
+
+
+def test_a_TABLE_pictured_under_its_caption_does_not_outvote_the_figures():
+    """Captions below for the figures; the table is a picture and, as
+    tables are, captioned ABOVE, with a note under it. Two figures
+    follow prose and vote below, the table votes above, and the figure
+    between two captions goes with the majority. A count that hears
+    only the votes for above hears one, and moves it.
+    """
+    layout: list[str | int] = [
+        "Prose.", 1, "Figure 1. First", "More prose.", 2,
+        "Figure 2. Second", 3, "Figure 3. Third", "Prose again.",
+        "Table 1. Pasted as a picture", 4, "Note: sources.", "The end."]
+
+    assert _named(layout) == [
+        "Figure 1. First", "Figure 2. Second", "Figure 3. Third",
+        "Table 1. Pasted as a picture"]
+
+
+@pytest.mark.parametrize("layout,wanted", [
+    # captions above: a walk that STOPS at the logo leaves every figure
+    # to the nearest-text rule, which reads down into the next caption
+    ([1, "Working paper 7", "Prose.", "Figure 1. First", 2, 3,
+      "Figure 2. Second", 4, 5, "Figure 3. Third", 6, 7, "Note: sources."],
+     ["Working paper 7"] + ["Figure 1. First"] * 2
+     + ["Figure 2. Second"] * 2 + ["Figure 3. Third"] * 2),
+    # captions below, so the document ENDS on a caption: the paragraph
+    # "above" the first one is not the last one
+    ([1, "Working paper 7", "Prose.", 2, "Figure 1. First", "Prose.", 3,
+      "Figure 2. Second", "Prose.", 4, "Figure 3. Third"],
+     ["Working paper 7", "Figure 1. First", "Figure 2. Second",
+      "Figure 3. Third"]),
+], ids=["captions-above", "captions-below"])
+def test_a_LOGO_opening_the_paper_takes_no_caption_and_stops_nothing(
+        layout: list[str | int], wanted: list[str]):
+    """A picture no caption claims is named by the nearest text — here
+    the title line under it — and the figures after it are still read
+    by their captions."""
+    assert _named(layout) == wanted
+
+
+@pytest.mark.parametrize("gap", [0, 1], ids=["directly-below", "past-a-spacer"])
+@pytest.mark.parametrize("lead", range(7))
+def test_an_UNCAPTIONED_picture_is_named_by_the_text_BELOW_it_first(
+        lead: int, gap: int):
+    """A photograph with a credit line under it, directly or past one
+    spacer, after zero to six paragraphs of prose: the credit names it,
+    not the prose above, wherever in the document it falls.
+
+    The first cases of this (`test_the_caption_a_FIGURE_is_NAMED_by`)
+    all drew at one paragraph and used captions, which `_owners` now
+    answers before the window is consulted. So the window's own
+    arithmetic was held at a single index — and `i + 3` is `i | 3`
+    there, as it is at every index divisible by four.
+    """
+    layout: list[str | int] = [f"Prose paragraph {k}." for k in range(lead)]
+    layout += [1, *[""] * gap, "Photo: the survey team", "Closing prose."]
+
+    assert _named(layout) == ["Photo: the survey team"]
+
+
+def test_an_uncaptioned_picture_that_ENDS_the_document_reads_UP():
+    """Nothing below it at all: the window stops at the document's end,
+    and the nearest text is the line above."""
+    layout: list[str | int] = ["Prose.", "More prose.", "Yet more.",
+                               "Signed in Tashkent", 1]
+
+    assert _named(layout) == ["Signed in Tashkent"]
+
+
 # --- the data census of 2026-09-18 ---------------------------------------
 #
 # cosmic-ray mutates operators, comparisons and numbers, so behaviour
