@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from lxml.etree import XSLT, _Element
 
 from ._xml import (
+    MATH_ZONE_RE,
     MT_RE,
     OMML_STRUCT,
     OMML_STRUCT_RE,
@@ -46,6 +47,7 @@ from ._xml import (
     escape,
     in_span,
     live_section,
+    run_holds_content,
     used_prefixes,
     visible_text,
 )
@@ -1307,6 +1309,106 @@ def _set_math_jc(para_xml: str, jc: str) -> str:
     return para_xml[:pr.end()] + inner + para_xml[close:]
 
 
+#: What a run beside an equation can hold that is not text, and what a
+#: person calls it. Cut with its run, each is lost with nothing said: the
+#: note a reference pointed at is orphaned, a field stops being one.
+_RUN_HOLDS = {
+    "footnoteReference": "a footnote reference",
+    "endnoteReference": "an endnote reference",
+    "commentReference": "a comment reference",
+    "drawing": "a drawing", "pict": "a picture", "object": "an object",
+    "fldChar": "a field", "instrText": "a field",
+}
+_RUN_HOLDS_RE = re.compile(rf"<w:({'|'.join(_RUN_HOLDS)})(?=[\s/>])")
+#: What a run beside an equation can stand INSIDE. Cutting the run leaves
+#: the wrapper empty: a deletion with nothing for Reject to restore, a
+#: link to nowhere.
+_RUN_STANDS_IN = {
+    "ins": "a tracked insertion", "del": "a tracked deletion",
+    "moveFrom": "a tracked move", "moveTo": "a tracked move",
+    "hyperlink": "a hyperlink", "fldSimple": "a field",
+}
+#: The two halves of a range a paragraph can hold between its runs.
+_RANGE_HALVES = {
+    "bookmarkStart": ("bookmark", "Start"),
+    "bookmarkEnd": ("bookmark", "End"),
+    "commentRangeStart": ("comment", "Start"),
+    "commentRangeEnd": ("comment", "End"),
+}
+_RANGE_RE = re.compile(rf"<w:({'|'.join(_RANGE_HALVES)})\b[^>]*/?>")
+_RANGE_ID_RE = re.compile(r'\bw:id="([^"]*)"')
+_RANGE_NAME_RE = re.compile(r'\bw:name="([^"]*)"')
+
+
+def _beside(para_xml: str) -> list[re.Match[str]]:
+    """Every ``w:r`` of the paragraph outside its maths."""
+    zones = [m.span() for m in MATH_ZONE_RE.finditer(para_xml)]
+    return [r for r in RUN_RE.finditer(para_xml)
+            if not any(lo <= r.start() < hi for lo, hi in zones)]
+
+
+def _ranges_round(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
+    """The bookmarks and comment ranges that enclose one of `runs`.
+
+    A range is read to the paragraph's edge when its other half is not
+    in the paragraph: one opened here and closed further down encloses
+    every run after its start, and one closed here that opened further
+    up every run before its end.
+    """
+    marks = [(m.start(), *_RANGE_HALVES[m.group(1)], m.group(0))
+             for m in _RANGE_RE.finditer(para_xml)]
+    out: list[str] = []
+    for at, kind, half, tag in marks:
+        ident = _RANGE_ID_RE.search(tag)
+        if ident is None:
+            continue
+        other = next((pos for pos, k, h, t in marks
+                      if k == kind and h != half
+                      and (found := _RANGE_ID_RE.search(t)) is not None
+                      and found.group(1) == ident.group(1)), None)
+        if half == "End" and other is not None:
+            continue                    # read once, from its start
+        lo, hi = ((at, other if other is not None else len(para_xml))
+                  if half == "Start" else (0, at))
+        if any(lo <= r.start() < hi and run_holds_content(r.group(0))
+               for r in runs):
+            name = _RANGE_NAME_RE.search(tag)
+            out.append(f"the bookmark {name.group(1)!r}"
+                       if kind == "bookmark" and name is not None
+                       else "a bookmark" if kind == "bookmark"
+                       else "a comment's range")
+    return out
+
+
+def _carried(para_xml: str) -> list[str]:
+    """What the runs beside this paragraph's maths carry besides text.
+
+    :func:`display` cuts every run outside the equation, and
+    :func:`number_displays` cuts them and writes one back. Measured on
+    `maths + footnote reference + ", " + a bookmarked "(3)" + a tracked
+    deletion` (review, 2026-12-20): the reference went and left its note
+    an orphan, the bookmark came to enclose nothing while a REF field
+    still pointed at it, and the deletion was left an empty ``w:del``
+    with nothing in it for Reject to restore.
+
+    Carrying each of these to the right place is a different answer for
+    each, so the two functions REFUSE the paragraph and name what this
+    returns, in the order it stands.
+    """
+    runs = _beside(para_xml)
+    if not runs:
+        return []
+    found: list[tuple[int, str]] = []
+    for r in runs:
+        found += [(r.start() + m.start(), _RUN_HOLDS[m.group(1)])
+                  for m in _RUN_HOLDS_RE.finditer(r.group(0))]
+    for tag, name in _RUN_STANDS_IN.items():
+        found += [(lo, name) for lo, hi in element_spans(para_xml, tag)
+                  if any(lo <= r.start() < hi for r in runs)]
+    names = [name for _at, name in sorted(found)]
+    return list(dict.fromkeys(names + _ranges_round(para_xml, runs)))
+
+
 def display(para_xml: str, *, jc: str | None = "center",
             absorb: bool = False) -> str:
     """Put a paragraph's equation into display mode, centred.
@@ -1327,7 +1429,11 @@ def display(para_xml: str, *, jc: str | None = "center",
     the whole thing back to inline on the next save, silently, and the
     paragraph looks right in the XML while the page is wrong. So:
 
-    * runs with no visible text are dropped (they demote it too);
+    * a run that carries more than text — a footnote or comment
+      reference, a field, a drawing — or stands in a tracked change, a
+      hyperlink or a bookmark is REFUSED, naming it (:func:`_carried`):
+      cutting it loses what no text diff shows;
+    * other runs with no visible text are dropped (they demote it too);
     * a run WITH text is refused, naming what it holds;
     * ``absorb=True`` moves that text inside the maths instead, which is
       how a numbered appendix equation is built. Text BEFORE the
@@ -1336,6 +1442,15 @@ def display(para_xml: str, *, jc: str | None = "center",
 
     Pass ``jc=None`` to leave the alignment to Word.
     """
+    return _display(para_xml, jc, absorb, refuse_carried=True)
+
+
+def _display(para_xml: str, jc: str | None, absorb: bool, *,
+             refuse_carried: bool) -> str:
+    """:func:`display`. `refuse_carried` is off for the one caller that
+    has refused already, on the paragraph as its author wrote it:
+    :func:`number_displays`, which hands this a paragraph it has itself
+    rewritten to hold one plain run."""
     if jc is not None and jc not in _JC_VALUES:
         raise AnchorError(f"m:jc takes one of {_JC_VALUES}, not {jc!r}")
     if in_display_mode(para_xml):
@@ -1347,6 +1462,13 @@ def display(para_xml: str, *, jc: str | None = "center",
             f"found {len(maths)}")
     math = maths[0]
 
+    carried = _carried(para_xml) if refuse_carried else []
+    if carried:
+        raise AnchorError(
+            f"the paragraph carries {', '.join(carried)} beside the "
+            f"equation. Setting the equation in display mode cuts every "
+            f"run beside it, and that would go with them: move it out of "
+            f"the paragraph first.")
     prose = visible_text(OMATH_RE.sub("", para_xml)).strip()
     runs = [r for r in RUN_RE.finditer(para_xml)
             if r.end() <= math.start() or r.start() >= math.end()]
@@ -1681,6 +1803,13 @@ def number_displays(xml: str) -> tuple[str, int]:
     into two idioms. An unnumbered display is left to :func:`display`,
     and an equation inside any other table is left alone.
 
+    REFUSED, with an :class:`AnchorError` naming the equation and what
+    it holds: a numbered display whose paragraph carries more than text
+    beside the maths (:func:`_carried`). The pass cuts those runs to
+    move the number, and it is a whole-document pass: one such equation
+    stops it, because the other answer is a document that lost a
+    footnote, a link or a tracked change with nothing said.
+
     Back to front, so an edit never moves a paragraph not yet done. The
     count is of changes that MOVED the XML: a rebuild that comes out
     identical is not work, and a report that counts it cannot tell a
@@ -1708,9 +1837,17 @@ def number_displays(xml: str) -> tuple[str, int]:
                 continue            # a display with no number
             prose, number = hit.group(1).strip(), hit.group(2)
             number = "(" + number.strip("() ").strip() + ")"
+            carried = _carried(para)
+            if carried:
+                raise AnchorError(
+                    f"number_displays: the paragraph of equation {number} "
+                    f"carries {', '.join(carried)} beside the maths. "
+                    f"Moving the number into a grid cuts every run beside "
+                    f"the equation, and that would go with them: move it "
+                    f"out of the paragraph, or set this equation by hand.")
         try:
-            fixed = display(_maths_and(para, prose), jc="center",
-                            absorb=bool(prose))
+            fixed = _display(_maths_and(para, prose), "center",
+                             bool(prose), refuse_carried=False)
         except AnchorError:
             continue                # not one equation display() can set
         fixed = numbered_grid(fixed, number, _text_width_at(xml, start))
