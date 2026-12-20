@@ -1247,6 +1247,45 @@ def test_width_changes_leaves_a_REWORDED_table_to_the_redline():
     assert width_changes(base, edit) == []
 
 
+def test_width_changes_names_a_table_whether_it_NARROWED_or_widened():
+    """A width is compared for being different. The first table's first
+    column narrowed, the third's widened, and the one between them kept
+    its widths."""
+    from docxkit._tracked_gates import width_changes
+
+    base = (_sized(3000, 6360, labels=("A", "B")) + _sized(4000, 5360)
+            + _sized(3000, 6360, labels=("C", "D")))
+    edit = (_sized(2000, 7360, labels=("A", "B")) + _sized(4000, 5360)
+            + _sized(5000, 4360, labels=("C", "D")))
+    assert width_changes(base, edit) == [1, 3]
+
+
+@pytest.mark.parametrize("labels", [("A", "A"), ("Z", "Z")],
+                         ids=["sorts-below", "sorts-above"])
+def test_width_changes_pairs_a_table_only_with_ITS_OWN_text(labels):
+    """An inserted table of other widths, ahead of the one the baseline
+    has: it is a different table whichever way its text sorts against
+    that one's, and the baseline's table kept its widths."""
+    from docxkit._tracked_gates import width_changes
+
+    base = _sized(3000, 6360, labels=("M", "N"))
+    edit = (_sized(1000, 8360, labels=labels)
+            + _sized(3000, 6360, labels=("M", "N")))
+    assert width_changes(base, edit) == []
+
+
+def test_width_changes_reads_ON_past_a_table_it_cannot_pair():
+    """The first table was reworded, so it is the redline's business;
+    the second kept its text and changed its widths, and is still
+    named."""
+    from docxkit._tracked_gates import width_changes
+
+    base = _sized(4000, 5360) + _sized(3000, 6360, labels=("A", "B"))
+    edit = (_sized(2000, 7360, labels=("Label", "Value, rewritten"))
+            + _sized(2000, 7360, labels=("A", "B")))
+    assert width_changes(base, edit) == [2]
+
+
 def test_build_says_a_table_s_WIDTHS_cannot_go_through_compare(
         project, monkeypatch):
     """CC_age_gap R2 (2026-10-03): fit_columns on one table built without
@@ -7307,6 +7346,20 @@ def test_a_COMMENT_in_the_markup_is_SKIPPED_and_the_walk_goes_on():
             + para(run("two")))
 
     assert revision._glyph(_root(body)) == "onetwo"
+
+
+def test_the_walk_goes_ON_past_an_equation_s_text():
+    """An `m:t` is a leaf like a `w:t`: its characters are taken and the
+    walk carries on. Stopping there drops the rest of the equation, the
+    prose after it and every paragraph below — and two streams cut at
+    the same first equation agree with each other about a document
+    whose second half was lost."""
+    maths = ("<m:oMath><m:r><m:t>a</m:t></m:r><m:r><m:t>+b</m:t></m:r>"
+             "</m:oMath>")
+    body = (para(run("where ") + maths + run(" holds"))
+            + para(run("and more")))
+
+    assert revision._glyph(_root(body)) == "where a+b holdsand more"
 
 
 def test_an_EQUATION_WITH_TEXT_is_not_an_empty_SHELL():
