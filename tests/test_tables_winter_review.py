@@ -139,6 +139,34 @@ def test_reorder_rows_REFUSES_to_part_rows_a_vertical_merge_ties():
         tables.reorder_rows(REGIONS, table, key=lambda c: float(c[2]))
 
 
+def test_a_vMerge_RESTART_nothing_continues_ties_nothing():
+    """Word leaves `w:vMerge w:val="restart"` on a cell whose merge was
+    split again, and a one-row merge is no merge: there is no row to
+    part it from. Refusing for the element alone refused a plain table
+    (recheck of 2026-12-20)."""
+    xml = doc(tbl(tr(tc("Region"), tc("Country")),
+                  tr(tc("Europe", RESTART), tc("Poland")),
+                  tr(tc("Asia"), tc("Albania")),
+                  tr(tc("Africa", RESTART), tc("Chad")), grid=2))
+
+    out = tables.reorder_rows(xml, only(xml), key=lambda c: c[1])
+
+    assert [row[1] for row in only(out).rows] == [
+        "Country", "Albania", "Chad", "Poland"]
+
+
+def test_a_restart_is_tied_only_by_a_continuation_in_ITS_column():
+    """The row below continues a merge — another column's. The restart
+    in column 0 still stands alone, and the tie that is real is named."""
+    xml = doc(tbl(tr(tc("Region"), tc("Country"), tc("Bloc")),
+                  tr(tc("Europe", RESTART), tc("Poland"), tc("EU", RESTART)),
+                  tr(tc("Europe"), tc("Albania"), tc("", CONTINUE)),
+                  tr(tc("Asia"), tc("Nepal"), tc("—"))))
+
+    with pytest.raises(AnchorError, match="row 1 holds a w:vMerge"):
+        tables.reorder_rows(xml, only(xml), key=lambda c: c[1])
+
+
 def test_reorder_rows_that_moves_nothing_is_not_a_refusal():
     """The rows are already in country order: nothing is parted."""
     out = tables.reorder_rows(REGIONS, only(REGIONS), key=lambda c: 0)

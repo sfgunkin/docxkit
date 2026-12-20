@@ -1507,18 +1507,39 @@ def _tracked_row(tr: str) -> bool:
         own_child(own[2], mark) is not None for mark in ("ins", "del"))
 
 
-def _merges_vertically(tr: str) -> bool:
-    """Does one of the row's OWN cells state a live ``w:vMerge``?
+def _vmerges(tr: str) -> dict[int, bool]:
+    """The row's ``w:vMerge`` cells by grid column: True where the cell
+    CONTINUES a merge, False where it starts one.
 
     Read from each cell's own live properties (`_xml.own_child`), so
     neither a nested table's merge nor the one a ``w:tcPrChange``
     remembers is this row's.
     """
+    out: dict[int, bool] = {}
+    col = grid_before(tr)
     for tc in cells_of(tr):
         own = own_properties(tc.group(0), "tcPr")
-        if own is not None and own_child(own[2], "vMerge") is not None:
-            return True
-    return False
+        merge = own_child(own[2], "vMerge") if own is not None else None
+        if merge is not None:
+            out[col] = 'w:val="restart"' not in merge
+        col += cell_span(tc.group(0))
+    return out
+
+
+def _tied_rows(trs: Sequence[str]) -> set[int]:
+    """The rows a vertical merge ties to a neighbour.
+
+    A continuing cell ties its row to the one above. A cell that STARTS
+    a merge ties its row only if the row below continues it in the same
+    grid column: Word leaves ``w:val="restart"`` on a cell whose merge
+    was split again, and a merge of one row has nothing to be parted
+    from (recheck of 2026-12-20).
+    """
+    merges = [_vmerges(tr) for tr in trs]
+    tied = {i for i, row in enumerate(merges) if any(row.values())}
+    tied |= {i for i, row in enumerate(merges[:-1])
+             if any(merges[i + 1].get(col) for col in row)}
+    return tied
 
 
 def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
@@ -1602,8 +1623,7 @@ def reorder_rows(xml: str, table: Table, key: Callable[[list[str]], Any], *,
     order = [i for i in range(len(movable)) if i not in tail]
     order.sort(key=lambda i: key(cells[i]))
     if [movable[i] for i in order + tail] != movable:
-        tied = next((slot for slot, tr in zip(slots, movable, strict=True)
-                     if _merges_vertically(tr)), None)
+        tied = min(_tied_rows(trs) & set(slots), default=None)
         if tied is not None:
             raise AnchorError(
                 f"reordering table {table.index} would part rows a "
