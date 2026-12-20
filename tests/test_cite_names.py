@@ -441,6 +441,129 @@ def test_the_joiner_joins_two_names_ONLY_where_an_entry_wrote_them_together(
     assert text[found.start:found.end].startswith(authors)
 
 
+_PETROVA = "Петрова, А. (2021). Другая работа. Москва."
+
+
+@pytest.mark.parametrize(("text", "entries", "authors"), [
+    # the last name IS an entry's, exactly: that reading stands
+    ("Иначе считают Иванов и Петрова (2021), см. текст.",
+     ["Иванов, И., и Петров, П. (2021). Статья. Журнал.", _PETROVA],
+     "Петрова"),
+    ("По Иванову и Петрову (2021), рост замедлился.",
+     [_IVANOV_PETROV, "Петрову, П. (2021). Соло. Журнал."], "Петрову"),
+    # another PERSON, whose name merely starts the same way
+    ("Это отмечают Белов и Сидоров (2020) в обзоре.",
+     ["Беляев, А., и Сидоров, С. (2020). Статья. Журнал."], "Сидоров"),
+    ("Орлов и Петров (2019) пишут.",
+     ["Орлик, А., и Петров, П. (2019). Статья. Журнал."], "Петров"),
+    ("Кимов и Ли (2018) пишут.",
+     ["Ким, А., и Ли, Б. (2018). Статья. Журнал."], "Ли"),
+    ("Ким и Ли (2018) пишут.",
+     ["Кимов, А., и Ли, Б. (2018). Статья. Журнал."], "Ли"),
+    ("Иванов и Петровский (2021) пишут.", [_IVANOV_PETROV], "Петровский"),
+])
+def test_the_joiner_does_not_join_a_name_to_a_DIFFERENT_person(
+        text, entries, authors):
+    """The first tolerance for case endings was "three letters either
+    way past a common stem", and it passed Белов as Беляев, Орлов as
+    Орлик and Кимов as Ким — and, with "Петрова, А. (2021)" in the
+    list, linked "Иванов и Петрова (2021)" whole to Иванов and Петров's
+    entry, leaving hers uncited (second re-check, 2026-12-20). An
+    entry filed under EXACTLY the last name written is the reading
+    that stands; and short of that a name matches only as a case form
+    of the entry's own."""
+    from docxkit._cite_grammar import find_citations, known_surnames
+    from docxkit.citations import parse_reference
+
+    refs = [parse_reference(e) for e in entries]
+    assert None not in refs
+
+    (found,) = find_citations(text, known_surnames(
+        [r for r in refs if r is not None]))
+
+    assert found.authors == authors
+
+
+def test_a_pair_an_entry_wrote_TO_THE_LETTER_is_that_entrys():
+    """Both readings can be exact: the list holds Сидоров and Петров's
+    joint paper of 2019 and Петров's own of that year. Then the two
+    names written together, each as the entry spells it, are the joint
+    paper — the reading with more of the sentence behind it — and
+    Петров alone is his own."""
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Длинный вводный абзац, чтобы аудит не принял его за "
+                 "титульный блок статьи: в нём достаточно обычных слов."))
+        + para(run("Сидоров и Петров (2019) спорят, а Петров (2019) нет."))
+        + para(run("Литература"))
+        + para(run("Петров, П. (2019). Соло. Журнал."))
+        + para(run("Сидоров, С., и Петров, П. (2019). Статья. Журнал.")))
+
+    report = link_all(parts, heading="Литература")
+
+    assert sorted(report.linked) == [
+        "Petrov2019 @ ¶2", "Sidorov2019 @ ¶2"], report.format()
+    assert audit_links(parts, heading="Литература")[0] == []
+
+
+@pytest.mark.parametrize(("said", "filed"), [
+    ("Иванова", "Иванов"), ("Иванову", "Иванов"), ("Ивановым", "Иванов"),
+    ("Иванове", "Иванов"), ("Пушкиным", "Пушкин"), ("Королёва", "Королев"),
+    ("Парсонса", "Парсонс"), ("Гилмуром", "Гилмур"), ("Кузьмичем", "Кузьмич"),
+    ("Достоевского", "Достоевский"), ("Достоевскому", "Достоевский"),
+    ("Достоевским", "Достоевский"), ("Достоевском", "Достоевский"),
+    ("Толстого", "Толстой"), ("Белым", "Белый"),
+    ("Ивановой", "Иванова"), ("Иванову", "Иванова"),
+    ("Ковалевской", "Ковалевская"), ("Ковалевскую", "Ковалевская"),
+    ("Окуджавы", "Окуджава"), ("Гоголя", "Гоголь"), ("Гайдаем", "Гайдай"),
+    ("Данелии", "Данелия"), ("Иванов", "Иванов"),
+])
+def test_a_name_in_a_Russian_CASE_is_the_entrys_name(said, filed):
+    from docxkit._cite_grammar import _same_russian_name
+
+    assert _same_russian_name(said, filed)
+
+
+@pytest.mark.parametrize(("said", "filed"), [
+    ("Белов", "Беляев"), ("Беляев", "Белов"), ("Орлов", "Орлик"),
+    ("Кимов", "Ким"), ("Ким", "Кимов"), ("Иванов", "Иванова"),
+    ("Петровский", "Петров"), ("Иваненко", "Иванов"), ("Ивановы", "Иванов"),
+    ("Шевченка", "Шевченко"), ("Черныха", "Черных"),
+    ("Smitha", "Smith"), ("Smithson", "Smith"),
+])
+def test_a_DIFFERENT_suffix_is_a_different_name(said, filed):
+    from docxkit._cite_grammar import _same_russian_name
+
+    assert not _same_russian_name(said, filed)
+
+
+def test_a_head_before_a_listed_pair_is_left_for_resolve_lead():
+    """"По данным Росстат, Иванов и Сидоров (2020)" is the Russian twin
+    of "In the United Kingdom, Chan and Koo (2011)": the comma makes
+    the head part of the chain, the list does not join Росстат to
+    anybody, and the citation was cut to "Сидоров (2020)" before
+    `resolve_lead` could drop the head."""
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Длинный вводный абзац, чтобы аудит не принял его за "
+                 "титульный блок статьи: в нём достаточно обычных слов."))
+        + para(run("По данным Росстат, Иванов и Сидоров (2020) оценили "
+                   "рост, а Минфин, Росстат и Иванов (2020) — нет."))
+        + para(run("Литература"))
+        + para(run("Иванов, И., и Сидоров, С. (2020). Статья. Журнал.")))
+
+    report = link_all(parts, heading="Литература")
+
+    assert report.linked == ["Ivanov2020 @ ¶2"], report.format()
+    # the second chain ends in a pair nobody wrote: the last name alone
+    assert report.unmatched == []
+    issues, stats = audit_links(parts, heading="Литература")
+    assert issues == []
+    assert (stats["mentions"], stats["unlinked"]) == (2, 0)
+
+
 def test_a_Russian_chain_is_LINKED_to_the_entry_it_names():
     from docxkit.citations import audit_links, link_all
 

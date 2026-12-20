@@ -529,22 +529,65 @@ def test_a_surname_that_STARTS_with_Eq_is_not_an_equation():
 
 @pytest.mark.parametrize(("name", "equation"), [
     ("Eq1", True), ("Eq12", True), ("Eq_3", True), ("EqA1", True),
-    ("Eq3txt", True), ("Equation7", True),
-    ("Eq2020", True),            # equation 2020 before a surname "Eq"
-    ("Equ2020", False),          # three letters and a year: a key
+    ("Eq3txt", True), ("Equation7", True), ("Eq2020", True), ("Eq", True),
+    # an entry of the list owns these
     ("Equinor2020", False), ("Equinor2020txt", False),
-    ("Equifax2019a_2", False), ("Equatorial2021", False),
+    ("Equifax2019a_2", False),
     ("Smith2019", False), ("_Eq1", False),
-    # "Eq" and then a NEW word, a number or a separator: an equation
-    # named for what it is, however much the rest looks like a key
+    # no entry owns these, whatever they look like: equations, as they
+    # were before anybody asked
     ("EqSolow1956", True), ("EqA2020", True), ("Eqn2020", True),
     ("Eqn12", True), ("Eq.A2020", True), ("Eq_Solow1956", True),
-    ("Eq", True),
+    ("Eqs2021a", True), ("Equilibrium1954", True), ("Equation2020", True),
+    ("EquationOfMotion1905", True), ("Equatorial2021", True),
+    ("Equinor2019", True),       # the entry's name, not its year
+    ("Equ2020", True),           # its first letters only: a truncation
+    ("Equinox2020", True),
 ])
-def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
+def test_an_EQUATION_mark_is_Eq_unless_an_ENTRY_owns_the_name(
+        name, equation):
+    """The spelling cannot say. `Equinor2020` is an entry's marker and
+    `Equilibrium1954` an equation's, and both are "Eq", lower-case
+    letters and a year; a rule on the letters called the second a
+    STALE BOOKMARK, which it never was before the question was asked
+    (second re-check, 2026-12-20). The LIST can: a name an entry owns
+    is that entry's, and every other "Eq" name is an equation's."""
     from docxkit._cite_audit import _equation_mark
 
-    assert _equation_mark(name) is equation
+    entries = _parsed(
+        "Equinor. (2020). Energy Perspectives. Stavanger.",
+        "Equifax. (2019a). Report. Atlanta.",
+        "Smith, A. (2019). T. J.")
+
+    assert _equation_mark(name, entries) is equation
+    assert _equation_mark(name, []) is name.startswith("Eq")
+
+
+def test_no_Eq_bookmark_goes_STALE_for_looking_like_a_key():
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, repair_plan
+
+    names = ["Eqs2021a", "Equilibrium1954", "EquationOfMotion1905",
+             "Equation2020", "EqSolow1956"]
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + "".join(para(run("See "), _link(n, f"equation ({k})"), run("."))
+                  for k, n in enumerate(names[:2]))
+        + "".join(para(_mark(n, 300 + k, run(f"y = x^{k}")), run(f" ({k})"))
+                  for k, n in enumerate(names))
+        + para(run("As "), _mark("Smith2019txt", 3,
+                                 _link("Smith2019", "Smith (2019)")),
+               run(" shows."))
+        + para(run("References"))
+        + para(_mark("Smith2019", 5),
+               _link("Smith2019txt", "Smith, A. (2019)"), run(". T. J.")))
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["eq_bookmarks"], stats["ref_bookmarks"]) == (5, 1)
+    assert "Eq" not in repair_plan(parts)
 
 
 def test_an_equation_NAMED_FOR_A_PAPER_is_still_an_equation():
@@ -697,6 +740,80 @@ def test_a_hand_named_marker_at_its_own_entry_is_not_MISPLACED(
     assert [i for i in issues if i.startswith(("MISPLACED", "UNLINKED"))
             ] == [], issues
     assert (stats["unlinked"], stats["later_unlinked"]) == (0, 1)
+
+
+_STRANDED = [
+    # the name is another entry's OWN key; the entry under it only
+    # starts with the same letters, or holds them as a word
+    (["Smith, J. (2020). T. J.", "Smithson, K. (2020). U. J."],
+     "Smith2020", 1, 0, "Smithson (2020)"),
+    (["Li, Y. (2020). T. J.", "Liu, X. (2020). U. J."],
+     "Li2020", 1, 0, "Liu (2020)"),
+    (["Adam Smith Institute. (2020). Report. London.",
+      "Smith, J. (2020). T. J."],
+     "Smith2020", 0, 1, "Adam Smith Institute (2020)"),
+    (["World Bank. (2020). Report. Washington.",
+      "World Bank Group. (2020). Other. Washington."],
+     "WorldBank2020", 1, 0, "World Bank Group (2020)"),
+]
+
+
+@pytest.mark.parametrize(("texts", "name", "on", "owner", "cited"), _STRANDED)
+def test_a_name_ONE_entry_owns_exactly_is_that_entrys_wherever_it_sits(
+        texts, name, on, owner, cited):
+    """"The entry it sits on wins if it could own the name" was too
+    loose: `Smith2020` stranded on "Smithson, K. (2020)" could be
+    Smithson's by prefix, so the stranding was accepted — no MISPLACED
+    MARKER, and Smithson's plain citation cleared as a later mention of
+    a linked work (second re-check, 2026-12-20). An entry that owns the
+    name EXACTLY, by its own key or its whole name, comes before where
+    the marker sits."""
+    from docxkit._cite_audit import _marker_owner
+
+    entries = _parsed(*texts)
+
+    assert _marker_owner(name, entries, entries[on]) is entries[owner]
+    assert _marker_owner(name, entries, entries[owner]) is entries[owner]
+    assert _marker_owner(name, entries) is entries[owner]
+
+
+@pytest.mark.parametrize(("texts", "name", "on", "owner", "cited"), _STRANDED)
+def test_a_STRANDED_marker_is_MISPLACED_and_clears_nothing(
+        texts, name, on, owner, cited):
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("See "), _mark(f"{name}txt", 3, _link(name, "the work")),
+               run(" here."))
+        + para(run(f"Later {cited} is cited plainly."))
+        + para(run("References"))
+        + "".join(para((_mark(name, 50) if i == on else "") + run(t))
+                  for i, t in enumerate(texts)))
+
+    issues, stats = audit_links(parts)
+
+    assert [i[:28 + len(name)] for i in issues if i.startswith("MISPLACED")
+            ] == [f"MISPLACED MARKER: '{name}' sits at"], issues
+    assert [i for i in issues if i.startswith("UNLINKED")] == [
+        f'UNLINKED: "{cited}" (¶3) — looks like a citation but is not '
+        "hyperlinked"]
+    assert (stats["unlinked"], stats["later_unlinked"]) == (1, 0)
+
+
+def test_TWO_entries_owning_a_name_exactly_leave_it_to_where_it_sits():
+    """Two Smiths of one year are both `Smith2020` by key. The one the
+    marker sits on is its entry; with no place known it is nobody's."""
+    from docxkit._cite_audit import _marker_owner
+
+    a, j = entries = _parsed("Smith, A. (2020). T. J.",
+                             "Smith, J. (2020). U. J.")
+
+    assert _marker_owner("Smith2020", entries, a) is a
+    assert _marker_owner("Smith2020_2", entries, j) is j
+    assert _marker_owner("Smith2020", entries) is None
 
 
 def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():

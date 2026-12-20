@@ -13,7 +13,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import NamedTuple
@@ -390,6 +390,12 @@ class KnownSurnames(tuple[str, ...]):
     """
 
     chains: tuple[tuple[str, str, frozenset[str]], ...] = ()
+    #: `(year, surname)` of every entry, as filed: what a citation of
+    #: one name finds without any joining.
+    leads: frozenset[tuple[str, str]] = frozenset()
+
+
+_NOTHING_KNOWN = KnownSurnames()
 
 
 def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
@@ -405,8 +411,10 @@ def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
     lead: set[str] = set()
     co: set[str] = set()
     chains: list[tuple[str, str, frozenset[str]]] = []
+    leads: set[tuple[str, str]] = set()
     for ref in entries:
         lead.add(ref.surname)
+        leads.add((ref.year[:4], ref.surname))
         names = _author_list(ref.text)
         if names is not None:
             co.update(n for n in names.co if _MULTI_WORD_NAME_RE.fullmatch(n))
@@ -415,6 +423,7 @@ def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
                                frozenset(names.co)))
     known = KnownSurnames(sorted(n for n in lead | co if n))
     known.chains = tuple(chains)
+    known.leads = frozenset(leads)
     return known
 
 
@@ -422,27 +431,72 @@ def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
 _RU_JOIN_RE = re.compile(r",?\s+и\s+(?!др\b)")
 
 
+#: How a Russian surname DECLINES, as (what the nominative ends in, how
+#: much of that to drop for the stem, the endings the oblique cases put
+#: on the stem). The first row whose ending fits is the surname's; one
+#: that fits none (Шевченко, Гюго, anything not Cyrillic) does not
+#: decline and matches only itself.
+#:
+#: The endings are the genitive, dative, accusative, instrumental and
+#: prepositional singular: every form a sentence can put a cited author
+#: in. Row by row, with the forms each one admits:
+#:
+#: * indeclinable Черных, Долгих: none;
+#: * adjectival masculine, Достоевский / Белый / Толстой: Достоевского,
+#:   Достоевскому, Достоевским (Белым), Достоевском;
+#: * adjectival feminine, Ковалевская: Ковалевской (all four oblique
+#:   cases; Ковалевскою), Ковалевскую;
+#: * feminine and masculine nouns and possessives ending as Иванова and
+#:   Окуджава do: Ивановой (Ивановою), Иванову, Окуджавы, Окуджаве,
+#:   and Глинки for a stem that takes the other vowel;
+#: * ending as Данелия does: Данелии, Данелие, Данелию, Данелией;
+#: * soft masculine, Гоголь and Гайдай: Гоголя, Гоголю, Гоголем, Гоголе;
+#: * masculine on a consonant, the possessive type (Иванов, Пушкин) and
+#:   every other, foreign ones included (Парсонс, Кузьмич): Иванова,
+#:   Иванову, Ивановым, Парсонсом, Кузьмичем, Иванове.
+#:
+#: Closed, and only ENDINGS: no row adds a derivational suffix, so
+#: Белов is not Беляев, Орлов is not Орлик, and Кимов is not Ким. The
+#: plurals (Ивановы, Ивановых) are deliberately absent: a couple or a
+#: family is not the author an entry is filed under.
+_RU_CASES: tuple[tuple[tuple[str, ...], int, tuple[str, ...]], ...] = (
+    (("ых", "их"), 0, ()),
+    (("ий", "ый", "ой"), 2, ("ого", "ому", "им", "ым", "ом")),
+    (("ая",), 2, ("ой", "ою", "ую")),
+    (("а",), 1, ("ой", "ою", "у", "ы", "и", "е")),
+    (("я",), 1, ("и", "е", "ю", "ей")),
+    (("ь", "й"), 1, ("я", "ю", "ем", "е")),
+    (tuple("бвгджзклмнпрстфхцчшщ"), 0, ("а", "у", "ым", "ом", "ем", "е")),
+)
+
+
 def _same_russian_name(said: str, filed: str) -> bool:
     """Is `said` the surname `filed`, in whatever CASE the sentence
     needed? "У Парсонса и Гилмура (2019)" names Парсонс and Гилмур.
 
-    Equal, or sharing all but an ending: three letters at most past the
-    common stem on either side ("Иванов" / "Ивановым", "Достоевский" /
-    "Достоевского"), and a stem of three at least. Loose on purpose —
-    it decides whether two names were WRITTEN TOGETHER, never which
-    entry a citation links to; the key does that, exactly.
+    Equal, or the entry's surname with one of ITS OWN case endings
+    (:data:`_RU_CASES`) — read from the entry outwards, never the other
+    way, so a name is not matched to a shorter one it merely contains.
+    The first version asked for a shared stem and at most three letters
+    past it on either side, and that is also what separates one surname
+    from another: Белов passed as Беляев (second re-check, 2026-12-20).
+
+    One collision is in the language and not in the rule: "Петрова" is
+    the genitive of Петров and the nominative of Петрова.
+    :func:`_unlicensed_join` settles it before asking here.
     """
     a = said.casefold().replace("ё", "е")
     b = filed.casefold().replace("ё", "е")
-    stem = 0
-    while stem < min(len(a), len(b)) and a[stem] == b[stem]:
-        stem += 1
-    return a == b or (stem >= 3 and max(len(a), len(b)) - stem <= 3)
+    if a == b:
+        return True
+    for nominative, drop, endings in _RU_CASES:
+        if b.endswith(nominative):
+            stem = b[:len(b) - drop]
+            return any(a == stem + e for e in endings)
+    return False
 
 
-def _unlicensed_join(authors: str, years: str,
-                     chains: Sequence[tuple[str, str, frozenset[str]]],
-                     ) -> int:
+def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
     """Where in `authors` the citation really starts: 0, or past the
     last "и" when nothing in the reference list joins these names.
 
@@ -456,6 +510,23 @@ def _unlicensed_join(authors: str, years: str,
     first as its first author and the others among its co-authors, and
     otherwise the last name stands alone, which is how it was read
     before "и" joined anything.
+
+    EXACT comes first, and in this order. The names as an entry spells
+    them, to the letter, are that entry's. Failing that, a last name
+    that is to the letter the surname an entry of that year is filed
+    under (`leads`) is the old reading, and it stands: nothing is
+    joined. That is what keeps "Иванов и Петрова (2021)" for "Петрова,
+    А. (2021)" when the list also holds Иванов and Петров's joint
+    paper, whose co-author in the genitive is spelt the same (second
+    re-check, 2026-12-20). Only then are the names tried as CASE forms
+    of an entry's (:func:`_same_russian_name`).
+
+    A TAIL of the chain is enough for a join: in "По данным Росстат,
+    Иванов и Сидоров (2020)" the comma has made the sentence's own noun
+    the chain's head, and the list joins only the two after it. Whether
+    that head goes is :func:`resolve_lead`'s question, asked of the
+    whole chain and on evidence — cut here to "Сидоров (2020)", it
+    never was asked.
     """
     joins = list(_RU_JOIN_RE.finditer(authors))
     if not joins:
@@ -463,11 +534,26 @@ def _unlicensed_join(authors: str, years: str,
     said = [n for n in (_POSSESSIVE_RE.sub("", p.strip())
                         for p in _CHAIN_SPLIT_RE.split(authors)) if n]
     cited = {y[:4] for y in _YEAR_RE.findall(years)}
-    for year, first, co in chains:
-        if year in cited and _same_russian_name(said[0], first) and all(
-                any(_same_russian_name(n, c) for c in co) for n in said[1:]):
-            return 0
+    chains = [c for c in known.chains if c[0] in cited]
+    if _listed_together(said, chains, str.__eq__):
+        return 0
+    if any((year, said[-1]) in known.leads for year in cited):
+        return joins[-1].end()
+    if _listed_together(said, chains, _same_russian_name):
+        return 0
     return joins[-1].end()
+
+
+def _listed_together(said: Sequence[str],
+                     chains: Iterable[tuple[str, str, frozenset[str]]],
+                     same: Callable[[str, str], bool]) -> bool:
+    """Does an entry have these names — or the last few of them — as its
+    first author and co-authors, by the given test of sameness?"""
+    return any(
+        same(tail[0], first)
+        and all(any(same(n, c) for c in co) for n in tail[1:])
+        for _, first, co in chains
+        for tail in (said[k:] for k in range(len(said) - 1)))
 
 
 def key_for(surname: str, year: str) -> str:
@@ -1072,7 +1158,7 @@ def find_citations(text: str,
     if _YEAR_HINT_RE.search(text) is None:
         return []
     segment_re, narrative_re = _patterns_for(tuple(names))
-    chains = names.chains if isinstance(names, KnownSurnames) else ()
+    chains = names if isinstance(names, KnownSurnames) else _NOTHING_KNOWN
     found: list[Citation] = []
     for pm in _GROUP_RE.finditer(text):
         for base, inside in _scannable(pm):

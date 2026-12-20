@@ -267,8 +267,8 @@ def _para_below(doc: str, paras: list[re.Match[str]], name: str) -> int:
                 len(paras))
 
 
-def _equation_mark(name: str) -> bool:
-    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqA1`?
+def _equation_mark(name: str, entries: list[Reference]) -> bool:
+    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqSolow1956`?
 
     They are kept out of the reference marks, and the test for one was
     the prefix alone. A surname has it too: `link_all` names "Equinor.
@@ -276,22 +276,28 @@ def _equation_mark(name: str) -> bool:
     pair as equations — MISSING REF for the mention and CITE WITHOUT
     REF for the entry, on a pair that was whole (review, 2026-12-20).
 
-    So: the prefix, and after it anything but a WORD going on. "Eq" then
-    a capital, a digit, a dot, an underscore or "n" and a digit starts
-    something new — `EqSolow1956`, `Eq2020`, `Eq.A2020`, `Eqn2020` are
-    equations named for what they are, and reading the first as a key
-    with no entry made it a STALE BOOKMARK whose deletion the repair
-    plan proposed, under a live link (re-check, 2026-12-20). Only a
-    lower-case letter continues a surname, "Equinor", and that name is
-    a citation's when it has the shape of a key and an equation's
-    (`Equation7`) when it has not.
+    The spelling cannot tell the two apart, and two rules on it were
+    each wrong for somebody: "the shape of a citation key" made
+    `EqSolow1956` a STALE BOOKMARK, and "a lower-case letter going on"
+    did the same to `Equilibrium1954` and `Eqs2021a` (the two
+    re-checks, 2026-12-20). The reference list can. A name beginning
+    "Eq" is an equation's — exactly as it always was — UNLESS an entry
+    owns it: in full (:func:`_owns_exactly`) or by a short form the
+    entry licenses (:func:`_marker_keys`). Not by its first letters
+    alone; `Equ2020` beside Equinor is still an equation.
+
+    So nothing that was an equation mark before this question was asked
+    can become a reference mark without an entry to be the mark of.
     """
     if not name.startswith("Eq"):
         return False
-    rest = name[2:]
-    if not rest[:1].islower() or (rest[0] == "n" and rest[1:2].isdigit()):
+    km = _KEY_SHAPE_RE.match(name)
+    if km is None:
         return True
-    return _KEY_SHAPE_RE.match(name) is None
+    alpha, year = km.group(1), km.group(2)
+    return not any(_owns_exactly(r, alpha, year)
+                   or key_for(alpha, year) in _marker_keys(r)
+                   for r in entries)
 
 
 def _marker_keys(r: Reference) -> set[str]:
@@ -327,6 +333,22 @@ def _may_own(r: Reference, alpha: str, year: str) -> bool:
                 a.startswith(alpha.casefold()) for a in _stems(r))))
 
 
+def _owns_exactly(r: Reference, alpha: str, year: str) -> bool:
+    """Is `<alpha><year>` this entry's name in FULL — not a short form
+    of it, not its first letters?
+
+    Its own key; its surname as the builder spells it into a bookmark
+    (:func:`_cite_grammar._stems`: accents folded, Cyrillic
+    transliterated, the particles optional — `Linden2015` is "Van der
+    Linden" entire); or the whole name of the first author of a chain
+    the reader could not split. Of the entry's own year, letter and all.
+    """
+    lead = _FIRST_SEP_RE.split(r.surname, maxsplit=1)[0]
+    return r.year == year and (
+        key_for(alpha, year) in (r.key, key_for(lead, year))
+        or alpha.casefold() in _stems(r))
+
+
 def _marker_owner(name: str, entries: list[Reference],
                   at: Reference | None = None) -> Reference | None:
     """The entry a key-shaped bookmark names; `at` is the one it SITS ON.
@@ -336,29 +358,44 @@ def _marker_owner(name: str, entries: list[Reference],
     which asks whether a work is linked at all — because a second copy
     of this rule is how the two would drift apart.
 
-    The entry it sits on wins whenever it COULD own the name
-    (:func:`_may_own`). A name is evidence, not an address: `EC2020` is
-    the European Commission's by its initials and Eckstein's by its
-    first two letters, and no ordering of those two rules is right for
-    both papers. Prefix first called the Commission's own marker
-    MISPLACED and cleared Eckstein's unlinked citation as a later
-    mention (review, 2026-12-20); licence first did the same to
-    `Ec2020` sitting on Eckstein, and to `Ace2019` on Acemoglu beside
-    the American Council on Education (re-check, the same day). A
-    marker at an entry that can own it is at home, whoever else could.
-    There the year may also be the entry's less its letter — `WB2025`
-    on "World Bank (2025a)".
+    Three rules, in this order.
 
-    Only a marker sitting on an entry that could NOT own it — or one
-    whose place is not known — is looked up by its name, and then
-    conservatively: exactly one candidate across both rules, or nobody.
-    Silence beats a guess. A name that does not parse as surname+year
-    goes to :func:`_foreign_owner`.
+    1. An entry that owns the name EXACTLY (:func:`_owns_exactly`) owns
+       it wherever the marker sits, when it is the only one that does.
+       `Smith2020` is "Smith, J. (2020)", and sitting on "Smithson, K.
+       (2020)" or on "Adam Smith Institute. (2020)" it is stranded: the
+       finding is MISPLACED MARKER and the entry under it is not known
+       as linked. (Two entries owning it exactly — two Smiths of one
+       year — are told apart only by where it sits.)
+
+    2. With no exact owner, the name is a SHORT form or a truncation,
+       and that is evidence, not an address: `EC2020` is the European
+       Commission's by its initials and Eckstein's by its first two
+       letters, and no ordering of those two readings is right for both
+       papers. Prefix first called the Commission's own marker
+       MISPLACED and cleared Eckstein's unlinked citation as a later
+       mention (review, 2026-12-20); licence first did the same to
+       `Ec2020` sitting on Eckstein and `Ace2019` on Acemoglu
+       (re-check, the same day). So the entry it sits on wins if it
+       could own the name either way (:func:`_may_own`), and there the
+       year may be the entry's less its letter — `WB2025` on "World
+       Bank (2025a)".
+
+    3. Otherwise exactly one candidate across both readings, or nobody.
+       Silence beats a guess.
+
+    Rule 2 stood alone for a few hours, as "the entry it sits on wins
+    whenever it could own the name", and accepted every stranding that
+    landed on a longer surname (second re-check, 2026-12-20). A name
+    that does not parse as surname+year goes to :func:`_foreign_owner`.
     """
     km = _KEY_SHAPE_RE.match(name)
     if km is None:
         return _foreign_owner(name, entries)
     alpha, year = km.group(1), km.group(2)
+    exact = [r for r in entries if _owns_exactly(r, alpha, year)]
+    if exact:
+        return at if at in exact else _sole(exact)
     if at is not None and year in (at.year, at.year[:4]) \
             and _may_own(at, alpha, at.year):
         return at
@@ -1325,7 +1362,9 @@ def _audit_findings(parts: Parts, *,
 
     cite_marks = {n: i for n, i in bookmarks.items()
                   if not n.startswith("_") and n.endswith("txt")}
-    eq_marks = {n: i for n, i in bookmarks.items() if _equation_mark(n)}
+    listed = references(texts, heading=heading)
+    eq_marks = {n: i for n, i in bookmarks.items()
+                if _equation_mark(n, listed)}
     ref_marks = {n: i for n, i in bookmarks.items()
                  if not n.startswith("_") and n not in cite_marks
                  and n not in eq_marks}
@@ -1342,7 +1381,7 @@ def _audit_findings(parts: Parts, *,
     def where(i: int) -> str:
         return _WHERE.get(i) or f"¶{i + 1}"
 
-    entry_years = {r.year[:4] for r in references(texts, heading=heading)}
+    entry_years = {r.year[:4] for r in listed}
 
     def names_a_missing_entry(name: str) -> bool:
         """Does this key-shaped bookmark name a work the list no longer has?
