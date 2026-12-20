@@ -235,3 +235,68 @@ def test_a_bookmark_that_runs_ON_past_the_paragraph_encloses_its_runs():
 
     with pytest.raises(equations.AnchorError, match="the bookmark 'span'"):
         equations.number_displays(xml)
+
+
+# ---------------- a grid that holds more than its equation (review 12-20) --
+#
+# A grid is rebuilt from one paragraph and one number. `_rebuildable_grid`
+# asked for one row, two or three cells and nothing of `_CARRIES_RE` — not
+# that the equation was all the grid held, so whatever else stood in it
+# was gone after the rebuild, with nothing said.
+
+M2 = "<m:oMath><m:r><m:t>z=c+dw</m:t></m:r></m:oMath>"
+
+
+def grid(*cells: str) -> str:
+    return ("<w:tbl><w:tr>" + "".join(f"<w:tc>{c}</w:tc>" for c in cells)
+            + "</w:tr></w:tbl>")
+
+
+CROWDED = {
+    "'subject to the budget'": grid(
+        "<w:p/>", para(M) + para(run("subject to the budget")),
+        para(run("(3)"))),
+    # read from the LAST equation in the cell, which the pass reaches first
+    "'y=a+bx'": grid(para(M) + para(M2), para(run("(3)"))),
+    "'where'": grid(para(run("where")), para(M), para(run("(3)"))),
+}
+
+
+@pytest.mark.parametrize(("what", "table"), CROWDED.items(),
+                         ids=list(CROWDED))
+def test_a_grid_holding_MORE_than_its_equation_is_refused_not_emptied(
+        what, table):
+    xml = make_parts(para(run("Prose.")) + table + PORTRAIT)[
+        DOCUMENT].decode()
+
+    with pytest.raises(equations.AnchorError) as refused:
+        equations.number_displays(xml)
+
+    assert what in str(refused.value)
+    assert "(3)" in str(refused.value)
+
+
+def test_a_grid_whose_number_is_a_FIELD_is_not_rebuilt():
+    """Rebuilt, the number comes back as typed text and the field is
+    gone: a grid that holds one is left as it is, like one holding a
+    bookmark."""
+    field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             "<w:r><w:instrText> SEQ Equation </w:instrText></w:r>"
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+             + run("(4)") + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    xml = make_parts(grid(para(M), para(field)) + PORTRAIT)[DOCUMENT].decode()
+
+    assert equations.number_displays(xml) == (xml, 0)
+
+
+def test_punctuation_beside_the_maths_in_its_cell_is_still_absorbed():
+    """What stands in the equation's own paragraph is the equation's:
+    the comma goes into the maths, as it does outside a grid."""
+    xml = make_parts(grid(para(M, run(",")), para(run("(4)"))) + PORTRAIT)[
+        DOCUMENT].decode()
+
+    out, n = equations.number_displays(xml)
+
+    assert n == 1
+    middle = element_spans(out, "tc")[1]
+    assert visible_text(out[middle[0]:middle[1]]) == "y=a+bx,"

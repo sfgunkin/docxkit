@@ -1676,7 +1676,8 @@ _TRAILING_NUMBER_RE = re.compile(r"^(.*?)\s*(\(\s*[A-Z]?\.?\d+\s*\))\s*$",
 #: all the same.
 _CARRIES_RE = re.compile(
     r"<w:(?:bookmarkStart|hyperlink|commentReference|ins|del|moveFrom"
-    r"|moveTo|drawing|footnoteReference|endnoteReference)\b")
+    r"|moveTo|drawing|footnoteReference|endnoteReference|fldChar"
+    r"|fldSimple)\b")
 _PAGE_W_RE = re.compile(r'<w:pgSz\b(?=[^>]*\bw:w="(\d+)")[^>]*/>')
 _MARGINS_RE = re.compile(r'<w:pgMar\b(?=[^>]*\bw:left="(\d+)")'
                          r'(?=[^>]*\bw:right="(\d+)")[^>]*/>')
@@ -1744,8 +1745,10 @@ def _text_width_at(xml: str, at: int) -> int:
 
 def _rebuildable_grid(xml: str, at: int) -> tuple[int, int] | None:
     """The one-row equation grid holding offset `at`, when rebuilding it
-    from scratch loses nothing: one row, two or three cells, and none of
-    `_CARRIES_RE` anywhere in it."""
+    from scratch loses no MARKUP: one row, two or three cells, and none
+    of `_CARRIES_RE` anywhere in it. Whether it holds more TEXT than the
+    equation and its number is :func:`number_displays`'s to ask, which
+    knows which paragraph the equation is."""
     for lo, hi in element_spans(xml, "tbl"):
         if not lo <= at < hi:
             continue                # not the table holding `at`
@@ -1800,8 +1803,10 @@ def number_displays(xml: str) -> tuple[str, int]:
     set in display mode, centred, with the number in a cell of
     :func:`numbered_grid`; one already in a rebuildable grid is REBUILT to
     the same shape, so equations built by hand and by this cannot drift
-    into two idioms. An unnumbered display is left to :func:`display`,
-    and an equation inside any other table is left alone.
+    into two idioms; a grid carrying markup a rebuild would lose — a
+    bookmark, a field, a tracked change — is left as it is. An
+    unnumbered display is left to :func:`display`, and an equation
+    inside any other table is left alone.
 
     REFUSED, with an :class:`AnchorError` naming the equation and what
     it holds: a numbered display whose paragraph carries more than text
@@ -1823,11 +1828,24 @@ def number_displays(xml: str) -> tuple[str, int]:
         grid = _rebuildable_grid(xml, start)
         number = ""
         if grid is not None:
-            cells = element_spans(xml[grid[0]:grid[1]], "tc")
-            lo, hi = cells[-1]
-            number = visible_text(xml[grid[0] + lo:grid[0] + hi]).strip()
+            block = xml[grid[0]:grid[1]]
+            lo, hi = element_spans(block, "tc")[-1]
+            number = visible_text(block[lo:hi]).strip()
             if not EQ_NUMBER_RE.fullmatch(number):
                 continue                # a grid, but not a numbered one
+            # The rebuild keeps this paragraph and that number. Whatever
+            # else the grid holds — a line of prose under the equation,
+            # a second equation, a word in the first cell — it dropped.
+            rest = visible_text(block[:start - grid[0]]
+                                + block[end - grid[0]:lo]
+                                + block[hi:]).strip()
+            if rest:
+                raise AnchorError(
+                    f"number_displays: the grid of equation {number} also "
+                    f"holds {rest[:60]!r}. A grid is rebuilt from one "
+                    f"equation and its number, and that would be dropped: "
+                    f"take it out of the table, or set this equation by "
+                    f"hand.")
             start, end = grid
         elif any(lo <= start < hi for lo, hi in element_spans(xml, "tbl")):
             continue                # some other table's maths

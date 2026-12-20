@@ -1117,7 +1117,8 @@ NOT_EXERCISED: dict[tuple[str, str], str] = {
         "exercised in test_paragraph"),
     ("equations.py",
      r"<w:(?:bookmarkStart|hyperlink|commentReference|ins|del|moveFrom"
-     r"|moveTo|drawing|footnoteReference|endnoteReference)\b"): (
+     r"|moveTo|drawing|footnoteReference|endnoteReference|fldChar"
+     r"|fldSimple)\b"): (
         "name reader: `_rebuildable_grid` refuses to rebuild a table "
         "holding any of these, and an empty `<w:ins/>` or `<w:del/>` "
         "flag is a revision all the same; nothing is paired"),
