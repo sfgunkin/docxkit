@@ -8,7 +8,6 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -200,13 +199,17 @@ def _link_changes(working: Parts, prev: Parts,
     paired any gone label with any gained one: Figure 4's
     cross-reference, eaten, with one to Table 5 the author inserted the
     same sitting, printed as a re-label and never refused (review of
-    2026-12-20). There the pair has to be shown ONE link
-    (:func:`_same_link`): the name Word gave it, where no Compare came
-    between, or the words that stand round it. A paper's own anchor is
-    judged as before, by the anchor.
+    2026-12-20). Those are judged field by field
+    (:func:`_word_changes`): one is lost when the FIELD is gone, and
+    re-labelled when it stands and reads otherwise. A paper's own
+    anchor is judged as before, by the anchor.
     """
     was, now = _links(prev), _links(working)
-    placed: tuple[list[_Placed], list[_Placed]] | None = None
+    word_lost, word_moved = _word_changes(working, prev)
+    gone = sorted(
+        [(anchor, label) for anchor, label in (was - now).elements()
+         if anchor != WORD_ANCHOR]
+        + [(WORD_ANCHOR, label) for label in word_lost])
     gained = Counter(now - was)
     still_linked = {anchor for anchor, _label in now}
     # Do the link's WORDS survive in the hand-back? That is what separates
@@ -224,22 +227,18 @@ def _link_changes(working: Parts, prev: Parts,
     # "Table 1", and a new mention of another table revived the loss.
     plain_was, plain_now = _plain(prev), _plain(working)
     spare: Counter[str] = Counter()
-    for _anchor, label in (was - now).elements():
+    for _anchor, label in gone:
         key = label.strip()
         if key and key not in spare:
             spare[key] = (_occurrences(plain_now, key)
                           - _occurrences(plain_was, key))
     lost: list[Loss] = []
-    relabelled: list[Relabelled] = []
-    for anchor, label in sorted((was - now).elements()):
+    relabelled = [Relabelled(WORD_ANCHOR, old, new)
+                  for old, new in sorted(word_moved)]
+    for anchor, label in gone:
         fresh = sorted(lab for (a, lab), n in gained.items()
                        if a == anchor and n > 0)
-        if anchor == WORD_ANCHOR and fresh:
-            if placed is None:
-                placed = (_word_links(prev), _word_links(working))
-            fresh = [lab for lab in fresh
-                     if _same_link(label, lab, *placed)]
-        if anchor in still_linked and fresh:
+        if anchor != WORD_ANCHOR and anchor in still_linked and fresh:
             gained[(anchor, fresh[0])] -= 1
             relabelled.append(Relabelled(anchor, label, fresh[0]))
         else:
@@ -252,75 +251,90 @@ def _link_changes(working: Parts, prev: Parts,
     return lost, relabelled
 
 
-class _Placed(NamedTuple):
-    """A link to one of Word's own anchors, and where it stands."""
+def _word_changes(working: Parts, prev: Parts,
+                  ) -> tuple[list[str], list[tuple[str, str]]]:
+    """Word's own cross-references: the labels of the FIELDS that went,
+    and ``(was, now)`` for each that stands and reads otherwise.
 
-    name: str        # the anchor as Word minted it: `_Ref211944524`
-    label: str
-    before: str      # the words in front of it, folded by `_norm`
-    after: str       # and the words behind it
+    A field, not a label. Insert a figure and every cross-reference
+    below it reads one higher: by labels "Figure 1" is gone and
+    "Figure 4" has appeared, in two different sentences, and a rule
+    that asked where each link stood refused the baseline for the
+    commonest thing an author round does to such a paper (recheck of
+    2026-12-20, cases X1, X2, X4). So, story by story, in reading
+    order:
 
+    * **by the name Word gave the anchor.** A field whose ``_Ref…``
+      is still a link's target on the hand-back is that field, whatever
+      it reads and wherever it stands. More fields to one name before
+      than after, and the surplus went.
+    * **the rest, when the names are this round's own** — some name of
+      the previous file still stands somewhere in the hand-back. A name
+      that is gone is then a field that is gone, and it is lost
+      whatever was inserted beside it.
+    * **the rest, when NO name survived** — a Compare re-mints every
+      one of them. Paired in reading order, one for one: the same
+      NUMBER of fields with new labels is a renumbering. Fewer fields
+      than before, and as many are lost as the number dropped by —
+      named, as far as the labels allow, as the ones whose label no
+      longer stands in its place.
 
-#: Folded characters read either side of a link, and how many of them a
-#: side must hold to speak alone. A side cut short — the part begins or
-#: ends there, or the author rewrote that side — says less than a
-#: sentence would, and "See " stands before half the cross-references in
-#: a paper.
-_PLACE, _PLACE_ALONE = 20, 8
-
-
-def _word_links(parts: Parts) -> list[_Placed]:
-    """Every link to a Word-minted anchor, with the words round it.
-
-    Read through `_xml._placed_links`, so a link here is what `_links`
-    counts. The words are the part's `w:t` and `m:t` text either side
-    of the whole element or field, across paragraph ends: a
-    cross-reference that opens a paragraph still has the last words of
-    the one above in front of it.
+    RESIDUE, and it is a missed loss: with no name in common and the
+    same number of fields in the story, one cross-reference eaten and
+    another inserted is byte for byte what one renumbered looks like,
+    and reads as a re-label. That is the round after a Compare, or a
+    paper whose only cross-references were those two. Refusing it
+    would refuse every renumbering such a round makes, which is the
+    greater harm; the re-label line still prints `Figure 4 -> Table 5`
+    for a reader to stop at. A partial re-mint — some names kept, some
+    new for fields that stand — has not been seen and would read as
+    losses.
     """
-    from .._xml import T_RE, _placed_links
+    from .._xml import _placed_links
 
-    out: list[_Placed] = []
-    for _name, xml in text_parts(parts):
-        links = [x for x in _placed_links(xml) if word_minted(x[0])]
-        if not links:
+    def fields(parts: Parts) -> dict[str, list[tuple[str, str]]]:
+        return {part: [(name, label) for name, label, _start, _end
+                       in sorted(_placed_links(xml), key=lambda x: x[2])
+                       if word_minted(name)]
+                for part, xml in text_parts(parts)}
+
+    before, after = fields(prev), fields(working)
+    standing = {name for found in after.values() for name, _label in found}
+    kept_names = any(name in standing
+                     for found in before.values() for name, _label in found)
+    lost: list[str] = []
+    moved: list[tuple[str, str]] = []
+    for part, was in before.items():
+        now = list(after.get(part, []))
+        rest: list[str] = []
+        for name, label in was:
+            twin = next((i for i, (n, _lab) in enumerate(now) if n == name),
+                        None)
+            if twin is None:
+                rest.append(label)
+            else:
+                moved.append((label, now.pop(twin)[1]))
+        if kept_names:
+            lost += rest
             continue
-        shown = [(t.start(), html.unescape(t.group(1)))
-                 for t in T_RE.finditer(xml)]
-        starts = [at for at, _text in shown]
-        for name, label, start, end in links:
-            i, j = bisect_left(starts, start), bisect_left(starts, end)
-            # forty pieces is far more than `_PLACE` characters wherever
-            # Word has not cut the text one letter to a run
-            before = _norm("".join(t for _at, t in shown[max(0, i - 40):i]))
-            after = _norm("".join(t for _at, t in shown[j:j + 40]))
-            out.append(_Placed(name, label, before[-_PLACE:],
-                               after[:_PLACE]))
-    return out
-
-
-def _same_link(was: str, now: str, before: Sequence[_Placed],
-               after: Sequence[_Placed]) -> bool:
-    """Is some link labelled `was` in `before` the one labelled `now`
-    in `after`?
-
-    By Word's own name for the anchor, which an author's save keeps and
-    a Compare does not; or by its place — the same words in front or
-    behind, :data:`_PLACE_ALONE` of them at least, or both sides the
-    same however short. A cross-reference renumbered in a sentence the
-    author rewrote on BOTH sides, after a Compare, is not shown by
-    either and reads as lost: named with ``--accept-loss``, which is the
-    safe way round for a gate.
-    """
-    def one_place(a: _Placed, b: _Placed) -> bool:
-        front, back = a.before == b.before, a.after == b.after
-        return ((front and back)
-                or (front and len(a.before) >= _PLACE_ALONE)
-                or (back and len(a.after) >= _PLACE_ALONE))
-
-    return any(a.name == b.name or one_place(a, b)
-               for a in before if a.label == was
-               for b in after if b.label == now)
+        fresh = [label for _name, label in now]
+        if len(rest) == len(fresh):
+            moved += zip(rest, fresh, strict=True)
+            continue
+        # A different number: the labels that still stand say which
+        # fields are which, and only a DROP in the number is a loss —
+        # as many as it dropped by, however the labels fall.
+        unpaired: list[str] = []
+        for tag, i1, i2, j1, j2 in SequenceMatcher(
+                None, rest, fresh, autojunk=False).get_opcodes():
+            if tag == "equal":
+                continue
+            paired = min(i2 - i1, j2 - j1)
+            moved += zip(rest[i1:i1 + paired], fresh[j1:j1 + paired],
+                         strict=True)
+            unpaired += rest[i1 + paired:i2]
+        lost += unpaired[:max(0, len(rest) - len(fresh))]
+    return lost, [(a, b) for a, b in moved if a != b]
 
 
 def _plain(parts: Parts) -> str:
