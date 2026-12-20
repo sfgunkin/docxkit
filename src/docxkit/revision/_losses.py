@@ -1117,6 +1117,13 @@ def _unmet(accepted: tuple[str, ...], found: list[Loss]) -> list[str]:
 #: curly single quotes as quotes too.
 _QUOTE_CHARS = "'\u2018\u2019\u201a\u201b"
 
+#: A comma that SEPARATES the items of one ``--accept-loss`` value: not
+#: one followed by a space, which is prose ("Of these, 771 …"), and not
+#: one between digits ("2,504"). THE definition, read by the CLI that
+#: splits the value (`cli._loss_tokens`, where it lived until
+#: 2026-12-20) and by :func:`_flag_value`, which prints one.
+_LIST_COMMA_RE = re.compile(r"(?<!\d),(?!\s)|,(?![\s\d])")
+
 
 def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     """The ``--accept-loss`` value to print for `loss`, quoted for a shell.
@@ -1127,11 +1134,21 @@ def _flag_value(loss: Loss, among: Sequence[Loss]) -> str:
     prefix is used only while it names `loss` alone among `among`;
     otherwise the full key is printed as before, and the reader quotes it.
 
+    And before the first comma the CLI would SPLIT the value at
+    (review of 2026-12-20): "footnote:The pair (a,b) is drawn …" was
+    printed whole, read back as two tokens, and the second refused as
+    a loss that never happened. Where the prefix before such a comma
+    does not name the loss alone, the full key is printed all the same;
+    the command line cannot carry it and ``baseline(accept_loss=…)``
+    can.
+
     Sixty characters, or as many as it takes to hold the whole of a
     link's anchor: :func:`_names` takes no part of one.
     """
     key = loss.key[:max(60, len(loss.kind) + 1 + len(_whole(loss)))]
     cut = next((i for i, c in enumerate(key) if c in _QUOTE_CHARS), len(key))
+    if (comma := _LIST_COMMA_RE.search(key)) is not None:
+        cut = min(cut, comma.start())
     if cut == len(key):
         return f"'{key}'"
     short = key[:cut].rstrip()

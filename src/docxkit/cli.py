@@ -2508,11 +2508,6 @@ def cmd_revision_redlines(args: argparse.Namespace) -> int:
     return 0
 
 
-#: A comma that SEPARATES list items: not one followed by a space, which
-#: is prose ("Of these, 771 …"), and not one between digits ("2,504").
-_LIST_COMMA_RE = re.compile(r"(?<!\d),(?!\s)|,(?![\s\d])")
-
-
 def _loss_tokens(chunk: str) -> list[str]:
     """The tokens of one ``--accept-loss`` value.
 
@@ -2521,7 +2516,11 @@ def _loss_tokens(chunk: str) -> list[str]:
     tokens, and baseline refused the second as a loss that never happened
     (Month_of_birth R41, BACKLOG S4 2026-11-29). Anchors and keys hold no
     spaces, so the documented ``A,B`` list still splits.
+
+    WHICH comma separates is defined beside the code that prints the
+    flag (`revision._losses._LIST_COMMA_RE`), so the two cannot differ.
     """
+    from .revision._losses import _LIST_COMMA_RE
     return [t.strip() for t in _LIST_COMMA_RE.split(chunk) if t.strip()]
 
 
