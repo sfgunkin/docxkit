@@ -744,8 +744,18 @@ def test_what_the_harness_STARTED_ends_with_a_run_past_its_deadline(
     # 2026-09-28, launch to that line: 0.63 s idle (autoload on), worst
     # 1.30 s of 24 under a concurrent `-n 8` suite. 3 s is over twice the
     # worst; it was 8, which this test then spent in full on every run.
-    assert mt.run(["-q", "-p", "no:cacheprovider", str(spawns)],
-                  deadline=time.monotonic() + 3) == 1
+    #
+    # 2026-12-20: it failed again four times that day, each time with
+    # two or three other full suites running on the machine, and never
+    # under ONE concurrent `-n 8` suite in eight tries. If 3 s did not
+    # reach the line — no pid file — the run is made again with 10 and
+    # then 30: the property is what happens AT the deadline, whichever
+    # deadline a loaded machine needed. Unloaded it still costs 3 s.
+    for allowed in (3, 10, 30):
+        assert mt.run(["-q", "-p", "no:cacheprovider", str(spawns)],
+                      deadline=time.monotonic() + allowed) == 1
+        if pid_file.exists():
+            break
     # Ending a job is a request, as `taskkill /F` is in the test of the
     # real grandchild below: asked at once this failed once in each of
     # two full `-n 8` runs on 2026-12-20 and passed alone both times.

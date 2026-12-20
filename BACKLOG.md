@@ -1243,6 +1243,60 @@ what a clean author save does to them before any refusal is written.
 Proposed shape if it survives: an `extlink` kind keyed by (target,
 label), the target resolved through the part's rels.
 
+### S2 — a Word cross-reference eaten while another is inserted reads as a RE-LABEL, and `baseline` passes
+<!-- status: open -->
+
+**The review's rev-3 of 2026-12-20, withdrawn the same day to a count
+rule and still open.** `_tracked_gates._links` files every Word-minted
+anchor (`_Ref…`, `_Toc…`) under one stand-in, because Compare re-mints
+the names. So when Figure 4's cross-reference comes back as plain
+words and the author inserted one to Table 5 in the same sitting, the
+`_Ref` family holds as many links as before: `revision baseline`
+prints `Figure 4 -> Table 5` under RE-LABELLED, refuses nothing, and
+the lost link becomes one that was never there. The same holds for a
+field flattened in the body beside one typed into a footnote.
+
+Two tighter rules were written and both refused innocent hand-backs
+(two independent reads; cases in
+`D:/docxkit-winter-ref/recheck/revision/loss_rules.py` and
+`D:/docxkit-winter-ref/recheck2/revision/xref_rule.py`):
+
+- by PLACE (`769a8d9`): refused every renumbering after a figure was
+  inserted (X1, X2, X4);
+- "a name gone is a field gone" (`a89f8bd`): refused a sentence moved
+  into a footnote (I2, I2b), a caption deleted and re-inserted (I1), a
+  rebuilt table of contents (I3), and `_Ref` names re-minted beside an
+  `_ENREF_` that kept its own (I4).
+
+What stands (`revision._losses._word_changes`, `8a14c38`): match by
+name over the whole document; count what is left per anchor family; a
+family has lost something only when more of its links are unmatched
+before than after. On the reviewer's fuzz of 4,000 hand-backs it
+refuses no innocent one and exactly the real losses the pre-pass code
+refused; it misses 927 that `a89f8bd` caught.
+
+**Not to be tightened on built documents again.** Every rule so far
+was argued from what Word is believed to do to `_Ref` names, and none
+of it was measured. Needed first, on real prev / hand-back pairs from
+papers that use Word's cross-references: for an ordinary author save,
+a field update (F9), a caption deleted and re-inserted, and a Compare
+— which `_Ref` names survive, which are re-minted, and whether a
+re-mint is ever partial. Only a name behaviour Word is SEEN to keep
+can carry a rule that tells an eaten field from a re-inserted one.
+
+Tests that pin the residue as it is: `tests/test_revision.py`, the
+three named `test_KNOWN_RESIDUE_…` in the cross-reference block.
+
+### S2 — `update` reads a raised numeric note marker as more digits of the number
+<!-- status: open -->
+
+**Seen by the fixer of the 2026-12-20 review; older than that pass.**
+A cell `0.32` followed by a raised (or lowered) `2` reads as `0.322`,
+so `tables.update` writes the new value to three places and the marker
+is absorbed. Expected: the marker is not part of the number, as a
+raised letter already is not. Not fixed: outside the review's items,
+and it changes what `update` writes for every such cell.
+
 ### S2 — a caption's SEQ field typed over, and an equation retyped as text, pass the loss gate
 <!-- status: open -->
 
