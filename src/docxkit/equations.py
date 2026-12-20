@@ -113,7 +113,22 @@ _STRUCT = OMML_STRUCT
 _STRUCT_RE = OMML_STRUCT_RE
 # "(5)" / "(A.2)" — what a display equation carries besides its math;
 # is_display strips it and the markdown export turns it into a \tag
-EQ_NUMBER_RE = re.compile(r"\(\s*([A-Z]?\.?\d+)\s*\)")
+#
+# The label inside the brackets, shared with `_TRAILING_NUMBER_RE`. It
+# knew "(3)", "(A.2)" and "(A2)"; a paper that numbers by section, or
+# labels a variant, had displays that were none — unlisted, unaudited
+# and never numbered into the house grid (review, 2026-12-20). Added:
+#
+#   (2.1) (12.3)   section.number — the first part does NOT start with 0,
+#                  so "(0.05)", a standard error, is still prose
+#   (A-1)          an appendix letter and a hyphen or an en dash
+#   (3a) (A.2b)    one lower-case letter for a variant
+#   (3′) (3')      primes
+#
+# Still prose: a sign, a comma, a space or a word inside the brackets.
+_EQ_LABEL = (r"(?:[A-Z]?\.?\d+|[A-Z][-\u2013]\d+|[1-9]\d*\.\d+)"
+             r"(?:[a-z]|[\u2032\u2033']+)?")
+EQ_NUMBER_RE = re.compile(rf"\(\s*({_EQ_LABEL})\s*\)")
 
 # Word ships the transform with Office; the version folder varies.
 _XSL_CANDIDATES = (
@@ -1799,7 +1814,7 @@ _NO_BORDERS = ("<w:tblBorders>"
                + "</w:tblBorders>")
 #: A number the paragraph ENDS on — "(3)", "(A.2)", with the punctuation
 #: after the maths kept in front of it.
-_TRAILING_NUMBER_RE = re.compile(r"^(.*?)\s*(\(\s*[A-Z]?\.?\d+\s*\))\s*$",
+_TRAILING_NUMBER_RE = re.compile(rf"^(.*?)\s*(\(\s*{_EQ_LABEL}\s*\))\s*$",
                                  re.DOTALL)
 #: What a table may not hold for it to be rebuilt from scratch: rebuilding
 #: would drop it. A NAME reader: an empty `<w:ins/>` flag is a revision

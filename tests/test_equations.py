@@ -1505,3 +1505,56 @@ def test_an_ampersand_anywhere_ELSE_is_still_a_character():
         r"\begin{aligned} y&=x \end{aligned}\&")
     assert to_latex(omath(_eqarr(mr("y&amp;=") + text))) == (
         r"\begin{aligned} y&=\text{R\&D} \end{aligned}")
+
+
+# ------------------- the numbers an equation carries (review, 2026-12-20) --
+#
+# `EQ_NUMBER_RE` knew "(3)", "(A.2)" and "(A2)". A paper that numbers by
+# section, or labels a variant of an equation, had displays that were no
+# displays: not listed, not audited, not numbered into the house grid.
+
+NEW_NUMBERS = ["(2.1)", "(2.10)", "(12.3)", "(3a)", "(A.2b)", "(3′)",
+               "(3″)", "(3')", "(A-1)", "(A–1)", "( 2.1 )"]
+OLD_NUMBERS = ["(3)", "(12)", "(A.2)", "(A2)", "( 3 )"]
+NOT_NUMBERS = ["(0.5)", "(0.05)", "(-2.1)", "(2.1, 3.4)", "(see 3)",
+               "(3ab)", "(a)", "(2.)", "(1.2.3)", "(2,1)", "(3 a)"]
+
+
+@pytest.mark.parametrize("label", NEW_NUMBERS + OLD_NUMBERS)
+def test_a_display_is_read_by_its_NUMBER_in_every_form_papers_use(label):
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
+
+    p = para(omath(mr("y=ax")), run(", " + label))
+
+    assert EQ_NUMBER_RE.fullmatch(label)
+    assert is_display(p)
+    out, n = number_displays(document(p))
+    assert n == 1
+    assert f"<w:t>({label.strip('() ')})</w:t>" in out
+
+
+@pytest.mark.parametrize("label", NOT_NUMBERS)
+def test_what_only_LOOKS_like_a_number_is_prose_beside_the_maths(label):
+    """A standard error, a negative, a pair, a remark: a maths paragraph
+    that ends on one of these is a sentence, and stays one."""
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
+
+    p = para(omath(mr("y=ax")), run(" " + label))
+
+    assert not EQ_NUMBER_RE.fullmatch(label)
+    assert not is_display(p)
+    assert number_displays(document(p)) == (document(p), 0)
+
+
+def test_the_number_cell_of_a_grid_is_read_the_same_way():
+    from docxkit.equations import number_displays
+
+    def vehicle(label: str) -> str:
+        return ("<w:tbl><w:tr><w:tc>" + para(omath(mr("y=ax")))
+                + "</w:tc><w:tc>" + para(run(label))
+                + "</w:tc></w:tr></w:tbl>")
+
+    assert len(display_equations(document(vehicle("(2.1)")))) == 1
+    assert display_equations(document(vehicle("(0.21)"))) == []
+    out, n = number_displays(document(vehicle("(3a)")))
+    assert n == 1 and "<w:t>(3a)</w:t>" in out
