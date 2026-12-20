@@ -5454,6 +5454,60 @@ def test_a_pairing_NOT_by_name_prints_its_re_label_line():
     assert [(r.was, r.now) for r in relabelled] == [("Figure 4", "Table 5")]
 
 
+def _refs_in_turn(*links: tuple[str, str]) -> str:
+    """One paragraph a cross-reference, in the order given."""
+    return "".join(para(run(f"Claim {k} rests on "), _xref(name, label),
+                        run("."))
+                   for k, (name, label) in enumerate(links))
+
+
+@pytest.mark.parametrize(("before", "after", "lines"), [
+    # K1: a figure AND a table inserted at the top.
+    ((("_Ref1", "Figure 1"), ("_Ref2", "Table 1"), ("_Ref3", "Table 2"),
+      ("_Ref4", "Figure 2")),
+     (("_Ref91", "Figure 2"), ("_Ref92", "Table 2"), ("_Ref93", "Table 3"),
+      ("_Ref94", "Figure 3")),
+     [("Figure 1", "Figure 3"), ("Table 1", "Table 3")]),
+    # K1c: three figures and two tables interleaved.
+    ((("_Ref1", "Figure 1"), ("_Ref2", "Table 1"), ("_Ref3", "Figure 2"),
+      ("_Ref4", "Table 2"), ("_Ref5", "Figure 3")),
+     (("_Ref91", "Figure 2"), ("_Ref92", "Table 2"), ("_Ref93", "Figure 3"),
+      ("_Ref94", "Table 3"), ("_Ref95", "Figure 4")),
+     [("Figure 1", "Figure 4"), ("Table 1", "Table 3")]),
+])
+def test_a_RENUMBERING_after_a_re_mint_never_pairs_a_Figure_with_a_Table(
+        before, after, lines):
+    """Every name re-minted and every cross-reference one higher:
+    nothing was eaten and nothing is new. Equal labels pair first, so
+    what is left is the lowest of each kind and the highest of each —
+    and in reading order alone those crossed: `Figure 1 -> Table 3`,
+    the very line that is the reader's one signal for a field eaten
+    beside one inserted."""
+    lost, relabelled = _xref_changes(_refs_in_turn(*before),
+                                     _refs_in_turn(*after))
+
+    assert lost == []
+    assert [(r.was, r.now) for r in relabelled] == lines
+
+
+def test_the_links_NAMED_as_lost_are_of_the_kind_that_ran_short():
+    """Three references re-minted and one left, to a table: the table
+    is the one that stands, and the two figures are the two gone. (In
+    reading order alone this read `Figure 1 -> Table 9` and named
+    Table 1 as lost.) Two lost, as before."""
+    lost, relabelled = _xref_changes(
+        _refs_in_turn(("_Ref1", "Figure 1"), ("_Ref2", "Table 1"),
+                      ("_Ref3", "Figure 2")),
+        para(run("Claim 0 rests on Figure 1."))
+        + _refs_in_turn(("_Ref9", "Table 9"))
+        + para(run("Claim 2 rests on Figure 2.")))
+
+    assert [str(x) for x in lost] == [
+        "link \"<Word's own anchor> (Figure 1)\"",
+        "link \"<Word's own anchor> (Figure 2)\""]
+    assert [(r.was, r.now) for r in relabelled] == [("Table 1", "Table 9")]
+
+
 def test_the_SAME_anchor_cited_five_times_and_now_four_is_one_loss():
     """I6, I6b: refused, as before — a count that dropped is the one
     thing this rule still sees. With the name kept and with it
@@ -5468,6 +5522,70 @@ def test_the_SAME_anchor_cited_five_times_and_now_four_is_one_loss():
         assert [str(x) for x in lost] == [
             "link \"<Word's own anchor> (Figure 1)\""]
         assert relabelled == []
+
+
+def test_a_table_of_contents_RE_MINTED_under_another_PREFIX_is_not_lost():
+    """K4. A round trip through Writer names a heading's anchor
+    `__RefHeading___Toc1` where Word wrote `_Toc1`. The family is the
+    last run of letters before the digits the name ends in, so both
+    are `Toc`; read from the front of the name they were two families,
+    and every contents line was a link lost."""
+    toc = ("1 Introduction 2", "2 Data 4", "3 Results 9")
+
+    def story(prefix: str) -> str:
+        return "".join(para(_linked(f"{prefix}{k}", line))
+                       for k, line in enumerate(toc))
+
+    lost, relabelled = _xref_changes(story("_Toc"),
+                                     story("__RefHeading___Toc"))
+
+    assert lost == [] and relabelled == []
+
+
+def test_a_REF_eaten_while_the_contents_grew_under_ANOTHER_prefix():
+    """M6 and K2 with the prefix of K4: `__RefHeading___Toc4` has `Ref`
+    in it, and is still no cross-reference — the LAST run of letters
+    names the family. Three of each, so no count agrees by luck."""
+    toc = ("1 Introduction 2", "2 Data 4", "3 Method 6")
+
+    def story(prefix, lines, refs) -> str:
+        return ("".join(para(_linked(f"{prefix}{k}", line))
+                        for k, line in enumerate(lines))
+                + "".join(para(run(f"Claim {k}: "), body)
+                          for k, body in enumerate(refs)))
+
+    prev = make_parts(story("_Toc", toc, [_xref("_Ref1", "Figure 4"),
+                                          _xref("_Ref2", "Table 2"),
+                                          _xref("_Ref3", "Table 3")]))
+    work = make_parts(story("__RefHeading___Toc", (*toc, "4 Results 9"),
+                            [run("Figure 4"), _xref("_Ref8", "Table 2"),
+                             _xref("_Ref9", "Table 3")]))
+
+    assert _link_changes_of(work, prev) == (
+        ["link \"<Word's own anchor> (Figure 4)\""], [])
+
+
+def test_anchors_with_NO_letters_are_one_family_and_ENREF_is_its_own():
+    """`_ENREF_2` is ENREF, not a family named by its underscore; and
+    names of digits and underscores alone fall together, so three of
+    them re-minted are no loss while a citation cut beside them is."""
+    def story(bare, cites) -> str:
+        return ("".join(para(_linked(name, f"Line {k}"))
+                        for k, name in enumerate(bare))
+                + "".join(para(run("See "), _linked(name, label), run("."))
+                          for name, label in cites))
+
+    cites = (("_ENREF_1", "Smith 2020"), ("_ENREF_2", "Jones 2021"),
+             ("_ENREF_3", "Brown 2022"))
+
+    assert _xref_changes(story(("_1", "_2", "_3"), cites),
+                         story(("__7", "_8_", "_9"), cites)) == ([], [])
+    lost, relabelled = _xref_changes(
+        story(("_1", "_2", "_3"), cites),
+        story(("_5", "_6", "_7", "_8"), cites[:2]))
+    assert [str(x) for x in lost] == [
+        "link \"<Word's own anchor> (Brown 2022)\""]
+    assert relabelled == []
 
 
 def test_KNOWN_RESIDUE_a_field_eaten_in_the_BODY_and_one_gained_in_a_NOTE():

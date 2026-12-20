@@ -257,6 +257,11 @@ def _link_changes(working: Parts, prev: Parts,
 #: not part of it.
 _FAMILY_RE = re.compile(r"_[A-Za-z]*")
 
+#: The WORD of a link's label is what stands before its number —
+#: `Figure`, `Table`, `Section`, and nothing for a contents line — so
+#: this is where the label is cut.
+_LABEL_WORD_RE = re.compile(r"\d")
+
 
 def _word_changes(working: Parts, prev: Parts,
                   ) -> tuple[list[str], list[tuple[str, str]]]:
@@ -282,8 +287,14 @@ def _word_changes(working: Parts, prev: Parts,
        unmatched on the previous side than on the hand-back, and it
        has lost the difference.
     3. **Which ones** — the unmatched pair first by equal label, then
-       the rest in reading order, and the previous-side links left
-       without a partner are the ones named.
+       within one LABEL WORD (:data:`_LABEL_WORD_RE`: a Figure with a
+       Figure, a Table with a Table) in reading order, and only then
+       across words; the previous-side links left without a partner
+       are the ones named. The order decides what is PRINTED, never
+       how many are lost. Without the middle step an ordinary
+       renumbering after a re-mint — a figure and a table inserted at
+       the top — printed `Figure 1 -> Table 3`, the one line that is
+       the reader's signal for the residue below.
 
     Every pair that reads otherwise is returned for a RE-LABELLED
     line, by name or not. A link that is simply NEW has no line: the
@@ -311,6 +322,9 @@ def _word_changes(working: Parts, prev: Parts,
         found = _FAMILY_RE.match(name)
         return found.group(0) if found else ""
 
+    def label_word(label: str) -> str:
+        return _LABEL_WORD_RE.split(label, maxsplit=1)[0].strip()
+
     lost: list[str] = []
     moved: list[tuple[str, str]] = []
     now = links(working)
@@ -328,6 +342,14 @@ def _word_changes(working: Parts, prev: Parts,
             if label in new:
                 new.remove(label)
                 old.remove(label)
+        for word in dict.fromkeys(map(label_word, old)):
+            for pair in list(zip(
+                    [x for x in old if label_word(x) == word],
+                    [x for x in new if label_word(x) == word],
+                    strict=False)):
+                moved.append(pair)
+                old.remove(pair[0])
+                new.remove(pair[1])
         moved += zip(old, new, strict=False)
         lost += old[len(new):]
     return lost, [(a, b) for a, b in moved if a != b]
