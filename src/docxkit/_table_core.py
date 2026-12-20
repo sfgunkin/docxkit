@@ -1323,10 +1323,26 @@ _BLANK_RUNS_RE = re.compile(
     re.DOTALL)
 
 
-def _blank_line_below(cell: str, start: int) -> tuple[int, int] | None:
+def _line_settings(para: str) -> str:
+    """A paragraph's own live ``w:pPr`` children, for comparing two
+    lines of one cell: without the paragraph mark's ``w:rPr``, which an
+    empty paragraph often has to itself. The rsid stamps are on the
+    ``w:p`` tag and so are not read at all. "" for no ``w:pPr`` and for
+    an empty one alike.
+    """
+    own = own_properties(para, "pPr")
+    if own is None:
+        return ""
+    inner = live_properties(own[2])
+    return "".join(inner[s:e] for tag, s, e in _own_children(inner)
+                   if tag != "rPr")
+
+
+def _blank_line_below(cell: str, first: re.Match[str]
+                      ) -> tuple[int, int] | None:
     """Where the runs of the cell's blank SE line are, or None.
 
-    The line is the first of the cell's OWN paragraphs after `start`
+    The line is the first of the cell's OWN paragraphs after `first`
     that has a run to write into. Own: a paragraph of a table nested in
     the cell is that table's, and the search walked into one and wrote
     the SE there. And blank all through — empty runs and nothing else —
@@ -1334,7 +1350,14 @@ def _blank_line_below(cell: str, start: int) -> tuple[int, int] | None:
     drawing beside them would go too, so such a paragraph is no
     candidate and the caller adds a line, as it always did (recheck of
     2026-12-20).
+
+    And set as `first` is (`_line_settings`). The SE keeps the reused
+    paragraph's properties, so in a blank line that is an exact 1 pt
+    spacer, or left-aligned under a centred number, it printed in a
+    1 pt uncentred line (second recheck, same day). Such a paragraph is
+    a spacer, not the SE's line: None.
     """
+    start = first.end()
     nested = element_spans(cell[start:], "tbl")
     for m in PARA_RE.finditer(cell, start):
         if any(s <= m.start() - start < e for s, e in nested):
@@ -1345,7 +1368,8 @@ def _blank_line_below(cell: str, start: int) -> tuple[int, int] | None:
         ppr = own_properties(para, "pPr")
         at = ppr[1] if ppr else para.index(">") + 1
         end = len(para) - len("</w:p>")
-        if _BLANK_RUNS_RE.fullmatch(para, at, end) is None:
+        if (_BLANK_RUNS_RE.fullmatch(para, at, end) is None
+                or _line_settings(para) != _line_settings(first.group(0))):
             return None
         return m.start() + at, m.start() + end
     return None
@@ -1450,7 +1474,7 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
         plain = next((m for m in runs if not _is_superscript(m.group(0))),
                      runs[0])
         se_run = _run_like(plain.group(0), f"({se})", raised=False)
-        blank = _blank_line_below(cell, first.end())
+        blank = _blank_line_below(cell, first)
         if blank is not None:
             # There and BLANK — a coefficient not estimated before, or
             # an SE `flatten` emptied — so it is the SE line. Counting

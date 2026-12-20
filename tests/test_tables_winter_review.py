@@ -924,6 +924,51 @@ def test_a_blank_lines_OWN_run_properties_do_not_dress_the_SE(spacer):
         + "</w:tc>")
 
 
+CENTRED = '<w:pPr><w:jc w:val="center"/></w:pPr>'
+
+
+@pytest.mark.parametrize("other", [
+    '<w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr>',
+    '<w:pPr><w:jc w:val="left"/></w:pPr>',
+    '<w:pPr><w:pStyle w:val="Spacer"/><w:jc w:val="center"/></w:pPr>',
+    "",
+])
+def test_a_blank_line_set_UNLIKE_the_number_is_not_the_SE_line(other):
+    """The blank paragraph is an exact 1 pt line, or left-aligned under
+    a centred number: reused, the SE sat in a 1 pt uncentred line
+    (second recheck of 2026-12-20). A line is added as it always was,
+    in the number's paragraph properties, and the spacer is left."""
+    spacer = f"<w:p>{other}{r('')}</w:p>"
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(f"<w:p>{CENTRED}{r('0.32')}</w:p>"
+                                   + spacer)), grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.35", se="0.051")
+
+    assert cell_xml(out, 1, 1) == (
+        f"<w:tc><w:p>{CENTRED}{r('0.35')}</w:p>"
+        f"<w:p>{CENTRED}{r('(0.051)')}</w:p>{spacer}</w:tc>")
+
+
+def test_a_blank_line_set_LIKE_the_number_is_reused_whatever_its_rsid():
+    """Equal means the paragraph's own settings: a save stamps each
+    paragraph with its own rsid, and the mark of an empty paragraph
+    often carries a size of its own. Neither is a difference."""
+    mark = '<w:rPr><w:sz w:val="18"/></w:rPr>'
+    blank = (f'<w:p w:rsidR="00AB12CD"><w:pPr><w:jc w:val="center"/>{mark}'
+             f"</w:pPr>{r('')}</w:p>")
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(
+                      f'<w:p w:rsidR="00EF3456">{CENTRED}{r("0.32")}</w:p>'
+                      + blank)), grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.35", se="0.051")
+
+    assert cell_xml(out, 1, 1) == (
+        f'<w:tc><w:p w:rsidR="00EF3456">{CENTRED}{r("0.35")}</w:p>'
+        + blank.replace(r(""), r("(0.051)")) + "</w:tc>")
+
+
 def test_the_SE_does_not_go_into_a_table_NESTED_in_the_cell():
     """One printing line, then a nested table with a blank cell: the
     search for a blank second line walked into the inner table and the
