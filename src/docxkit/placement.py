@@ -667,6 +667,14 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
             out += [*waiting, n]
             waiting = []
         pos = more.end()
+    word = _LABEL_WORD_RE.search(text[:m.start(1)])
+    if len(out) == 1 and word is not None and word.group(1).isascii():
+        # "Tables 2" and no list: not how a table is mentioned, and how
+        # the VERB is used — "the room tables 2 groups". The English
+        # plural is a mention only since lists are read, so one that
+        # opens none is what it was before: nothing. (The Russian
+        # plurals were always mentions, and stay.)
+        return []
     return out
 
 
