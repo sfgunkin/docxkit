@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from ._cite_grammar import (
     _DEFAULT_HEADINGS,
+    _FIRST_SEP_RE,
     _MOVED_AWAY_RE,
     IGNORED_LEADS,
     Reference,
@@ -285,40 +286,105 @@ def _equation_mark(name: str) -> bool:
     return key is None or len(key.group(1)) < 3
 
 
-def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
-    """The entry a key-shaped bookmark names, when exactly one answers.
+def _marker_keys(r: Reference) -> set[str]:
+    """The keys a MARKER may be named by for this entry: the citation
+    keys it licenses (:func:`_cite_grammar._entry_keys`), less the word
+    runs that reach past its first author.
 
-    Conservative on purpose, and shared by the two checks that need it —
-    MISPLACED MARKER, which asks WHERE the marker sits, and the UNLINKED
-    scan, which asks whether a work is linked at all. A name that does
-    not parse as surname+year, or that fits two entries, belongs to
-    neither check: silence beats a guess, and a second copy of this rule
-    is how the two would drift apart.
+    An entry the reader could not split — "Eugene Fama and Michael
+    Jensen (1983)", first names first — is one long name to it, and
+    every word run of that name answers a citation: right for FINDING
+    the entry from "(Fama and Jensen 1983)". As a marker's licence it
+    handed `Jensen1983` to that entry through a CO-AUTHOR, off the
+    "Jensén, M. (1983)" it sat on (re-check, 2026-12-20). So a run
+    counts only up to the first joiner of a chain. The whole name, the
+    acronym and the initials are the entry's own either way — "Food and
+    Agriculture Organization" is still `FAO2020`.
+    """
+    words = r.surname.split()
+    lead = len(_FIRST_SEP_RE.split(r.surname, maxsplit=1)[0].split())
+    past = {key_for(" ".join(words[i:j]), r.year)
+            for j in range(lead + 1, len(words) + 1) for i in range(j)}
+    return _entry_keys(r) - (past - {r.key})
 
-    The surname is read by its STEMS (:func:`_cite_grammar._stems`),
-    which is how the builder spells it into the name.
 
-    An entry that LICENSES the name outright comes before any prefix:
-    its own key first, then the short forms a citation may use for it
-    (:func:`_cite_grammar._entry_keys`). A paper's `EC2020` on "European
-    Commission. (2020)" is that entry's by its initials, and by prefix
-    alone it was Eckstein's — MISPLACED MARKER on a pair that was
-    whole, and Eckstein's unlinked citation cleared as a later mention
-    (review, 2026-12-20). The prefix is what is left for a name nothing
-    licenses: a truncated one, or one minted from a folded surname.
+def _may_own(r: Reference, alpha: str, year: str) -> bool:
+    """Could `r` be the entry a marker `<alpha><year>` names — under
+    EITHER rule: a key it licenses (:func:`_marker_keys`), or its
+    surname's stem starting with the name's letters
+    (:func:`_cite_grammar._stems`, which is how the builder spells it)?
+    The second is what reads a truncated name, `Ace2019`."""
+    return (key_for(alpha, year) in _marker_keys(r)
+            or (r.year == year and any(
+                a.startswith(alpha.casefold()) for a in _stems(r))))
+
+
+def _marker_owner(name: str, entries: list[Reference],
+                  at: Reference | None = None) -> Reference | None:
+    """The entry a key-shaped bookmark names; `at` is the one it SITS ON.
+
+    Shared by the two checks that need it — MISPLACED MARKER, which asks
+    whether the marker sits where it belongs, and the UNLINKED scan,
+    which asks whether a work is linked at all — because a second copy
+    of this rule is how the two would drift apart.
+
+    The entry it sits on wins whenever it COULD own the name
+    (:func:`_may_own`). A name is evidence, not an address: `EC2020` is
+    the European Commission's by its initials and Eckstein's by its
+    first two letters, and no ordering of those two rules is right for
+    both papers. Prefix first called the Commission's own marker
+    MISPLACED and cleared Eckstein's unlinked citation as a later
+    mention (review, 2026-12-20); licence first did the same to
+    `Ec2020` sitting on Eckstein, and to `Ace2019` on Acemoglu beside
+    the American Council on Education (re-check, the same day). A
+    marker at an entry that can own it is at home, whoever else could.
+    There the year may also be the entry's less its letter — `WB2025`
+    on "World Bank (2025a)".
+
+    Only a marker sitting on an entry that could NOT own it — or one
+    whose place is not known — is looked up by its name, and then
+    conservatively: exactly one candidate across both rules, or nobody.
+    Silence beats a guess. A name that does not parse as surname+year
+    goes to :func:`_foreign_owner`.
     """
     km = _KEY_SHAPE_RE.match(name)
-    if km is not None:
-        alpha, year = km.group(1).casefold(), km.group(2)
-        key = key_for(km.group(1), year)
-        licensed = ([r for r in entries if r.key == key]
-                    or [r for r in entries if key in _entry_keys(r)])
-        if licensed:
-            return _sole(licensed)
-        owners = [r for r in entries if r.year == year
-                  and any(a.startswith(alpha) for a in _stems(r))]
-        return _sole(owners)
-    return _foreign_owner(name, entries)
+    if km is None:
+        return _foreign_owner(name, entries)
+    alpha, year = km.group(1), km.group(2)
+    if at is not None and year in (at.year, at.year[:4]) \
+            and _may_own(at, alpha, at.year):
+        return at
+    return _sole([r for r in entries if _may_own(r, alpha, year)])
+
+
+def _sits_on(name: str, doc: str, paras: list[re.Match[str]],
+             entries: list[Reference]) -> Reference | None:
+    """The entry the bookmark `name` sits on, or None in prose.
+
+    Where the reference block begins matters. A marker sitting in PROSE
+    is the mention-side half of the pair — `<key>txt` in this package's
+    own scheme, `cite_<surname>_<year>` in a paper's — and it belongs
+    where it is. Reading it as an entry's marker reported six of AFI's
+    as misplaced, every one of them correctly placed at the mention it
+    back-links (2026-08-21). The gap ABOVE the first entry is the first
+    entry's — that is where Word puts a marker it hoists out of the
+    paragraph head — so the block starts at the end of whatever
+    precedes it. A body-level marker is the next entry's down.
+    """
+    if not entries:
+        return None
+    starts = {r.index: r for r in entries}
+    first = min(starts)
+    block_from = paras[first - 1].end() if first else 0
+    pos = doc.find(f'w:name="{name}"')
+    if pos < block_from:
+        return None
+    at = next((r for i, r in starts.items()
+               if paras[i].start() <= pos < paras[i].end()), None)
+    if at is None:                    # body-level: next entry down
+        at = next((starts[i] for i in sorted(starts)
+                   if paras[i].start() >= pos), None)
+    return at
 
 
 def _name_runs(name: str) -> set[str]:
@@ -474,34 +540,16 @@ def _misplaced_markers(doc: str, paras: list[re.Match[str]],
     # the <w:p> and nothing beside it, so a reorder strands body-level
     # markers one entry off (13 of them on API10). Only CONFIDENT
     # mismatches report: the key must parse as name+year and match
-    # exactly one entry by surname prefix and year.
+    # exactly one entry — and never one whose marker is at home, which
+    # `_marker_owner` settles from the entry it sits on.
     if not entries:
         return []
     found: list[_Finding] = []
-    starts = {r.index: r for r in entries}
-    # Where the reference block begins. A marker sitting in PROSE is
-    # the mention-side half of the pair — `<key>txt` in this
-    # package's own scheme, `cite_<surname>_<year>` in a paper's —
-    # and it belongs where it is. Reading it as an entry's marker
-    # reported six of AFI's as misplaced, every one of them
-    # correctly placed at the mention it back-links (2026-08-21).
-    # The gap ABOVE the first entry is the first entry's — that is
-    # where Word puts a marker it hoists out of the paragraph head —
-    # so the block starts at the end of whatever precedes it.
-    first = min(starts)
-    block_from = paras[first - 1].end() if first else 0
     for name in ref_marks:
-        owner = _marker_owner(name, entries)
+        at = _sits_on(name, doc, paras, entries)
+        owner = _marker_owner(name, entries, at)
         if owner is None:
             continue
-        pos = doc.find(f'w:name="{name}"')
-        if pos < block_from:
-            continue
-        at = next((r for i, r in starts.items()
-                   if paras[i].start() <= pos < paras[i].end()), None)
-        if at is None:                    # body-level: next entry down
-            at = next((starts[i] for i in sorted(starts)
-                       if paras[i].start() >= pos), None)
         if at is not None and at.index != owner.index:
             found.append(_Finding(
                 "MISPLACED MARKER", name,
@@ -1137,9 +1185,11 @@ def _mention_findings(parts: Parts, texts: list[str],
     # The label test stays as the fallback for a document whose
     # bookmarks are not key-shaped — anchor_names' cite_/ref_ naming, or
     # a work cited with no entry to resolve against.
+    doc = paras[0].string if paras else ""
     linked_works = {owner.key for name in ref_marks
                     if any(lb.strip() for _, lb in links.get(name, ()))
-                    for owner in (_marker_owner(name, entries),)
+                    for owner in (_marker_owner(
+                        name, entries, _sits_on(name, doc, paras, entries)),)
                     if owner is not None}
     # The entries' own surnames, so the audit reads the same spans the
     # builder writes. Without them the audit counts a clipped mention as

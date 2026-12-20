@@ -459,29 +459,127 @@ def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
     assert _equation_mark(name) is equation
 
 
-def test_a_marker_an_entry_LICENSES_is_that_entrys_before_any_prefix():
+def _parsed(*texts: str) -> list[Reference]:
+    from docxkit.citations import references
+    entries = references(["References", *texts])
+    assert len(entries) == len(texts), [e.text for e in entries]
+    return entries
+
+
+def test_a_marker_is_the_entrys_it_SITS_ON_when_that_entry_could_own_it():
     """`EC2020` is the European Commission's by its initials — a key the
     builder links by — and it is also the first two letters of
-    "Eckstein". The owner was the sole entry whose surname STARTS with
-    the name's letters, so the audit gave it to Eckstein."""
+    "Eckstein". By the name alone it is either's: the surname prefix
+    gave it to Eckstein when it sat on the Commission (review,
+    2026-12-20), and the licence put first gave it to the Commission
+    when it sat on Eckstein (re-check, the same day). WHERE it sits
+    says which, and only a marker sitting on an entry that could not
+    own it is looked up elsewhere."""
     from docxkit._cite_audit import _marker_owner
-    from docxkit.citations import parse_reference
 
-    eckstein = parse_reference("Eckstein, Z. (2020). T. J.")
-    commission = parse_reference(
+    eckstein, commission = entries = _parsed(
+        "Eckstein, Z. (2020). T. J.",
         "European Commission. (2020). Report. Brussels.")
-    assert eckstein is not None and commission is not None
-    entries = [eckstein, commission]
 
-    assert _marker_owner("EC2020", entries) is commission
-    assert _marker_owner("EC2020txt", entries) is commission
-    # the prefix still speaks where nothing is licensed outright…
+    assert _marker_owner("EC2020", entries, commission) is commission
+    assert _marker_owner("EC2020txt", entries, commission) is commission
+    assert _marker_owner("Ec2020", entries, eckstein) is eckstein
+    # by the name alone, two entries could: nobody's
+    assert _marker_owner("EC2020", entries) is None
+    # one candidate across BOTH rules is an owner without a position…
     assert _marker_owner("Eck2020", entries) is eckstein
     assert _marker_owner("EC2020", [eckstein]) is eckstein
-    # …and a name two entries license is still nobody's
-    other = parse_reference("Economic Council. (2020). Report. Paris.")
-    assert other is not None
-    assert _marker_owner("EC2020", [*entries, other]) is None
+    assert _marker_owner("EC2020", [commission]) is commission
+    # …and is the owner of a marker stranded on an entry that could not
+    zebra, *_ = stranded = _parsed("Zebra, Q. (2020). T. J.",
+                                   "Eckstein, Z. (2020). T. J.")
+    assert _marker_owner("Eck2020", stranded, zebra) is stranded[1]
+
+
+@pytest.mark.parametrize(("texts", "name", "on"), [
+    # a truncated surname key beside an entry with those initials
+    (["Acemoglu, D. (2019). Automation. JEP.",
+      "American Council on Education. (2019). Report. Washington."],
+     "Ace2019", 0),
+    # initials on an entry of a lettered year, beside another W-B
+    (["Wellcome Bioscience. (2025). T. London.",
+      "World Bank (2025a). Report. Washington.",
+      "World Bank (2025b). Other. Washington."], "WB2025", 1),
+    # an accent-folded key, beside a two-word surname sharing the word
+    (["Lopez Calva, L. (2020). T. J.", "López, H. (2020). T. J."],
+     "Lopez2020", 1),
+    # plain names beside a list entry read as one long name
+    (["Eugene Fama and Michael Jensen (1983). Separation. JLE.",
+      "Jensén, M. (1983). Organization theory. AR."], "Jensen1983", 1),
+    (["Lindenberg, S. (2015). T. J.", "Van der Linden, S. (2015). T. J."],
+     "Linden2015", 1),
+])
+def test_a_marker_AT_HOME_is_never_handed_to_another_entry(texts, name, on):
+    from docxkit._cite_audit import _marker_owner
+
+    entries = _parsed(*texts)
+
+    assert _marker_owner(name, entries, entries[on]) is entries[on]
+
+
+def test_a_CO_AUTHORS_name_licenses_no_marker():
+    """An entry licenses the short forms of its FIRST author or of the
+    institution it is filed under. "Eugene Fama and Michael Jensen
+    (1983)" is read as one long name, every word run of which answers a
+    citation — so "Jensen" licensed `Jensen1983`, and the marker on
+    "Jensén, M. (1983)" was MISPLACED, "its entry is" Fama's."""
+    from docxkit._cite_audit import _marker_owner
+
+    fama, smith = entries = _parsed(
+        "Eugene Fama and Michael Jensen (1983). Separation. JLE.",
+        "Smith, J. (1983). T. J.")
+
+    assert _marker_owner("Jensen1983", entries, smith) is None
+    assert _marker_owner("Jensen1983", entries) is None
+    assert _marker_owner("Fama1983", entries) is fama
+    # an institution's own words still do, either side of its "and"
+    (fao,) = _parsed("Food and Agriculture Organization. (2020). T. Rome.")
+    assert _marker_owner("FAO2020", [fao]) is fao
+    assert _marker_owner("Food2020", [fao]) is fao
+
+
+@pytest.mark.parametrize(("texts", "name", "on", "cited"), [
+    (["Acemoglu, D. (2019). Automation. JEP.",
+      "American Council on Education. (2019). Report. Washington."],
+     "Ace2019", 0, "Acemoglu (2019)"),
+    (["Eckstein, Z. (2020). T. J.",
+      "European Commission. (2020). T. Brussels."],
+     "Ec2020", 0, "Eckstein (2020)"),
+    (["Wellcome Bioscience. (2025). T. London.",
+      "World Bank (2025a). Report. Washington.",
+      "World Bank (2025b). Other. Washington."],
+     "WB2025", 1, "World Bank (2025a)"),
+    (["Eugene Fama and Michael Jensen (1983). Separation. JLE.",
+      "Jensén, M. (1983). Organization theory. AR."],
+     "Jensen1983", 1, "Jensén (1983)"),
+])
+def test_a_hand_named_marker_at_its_own_entry_is_not_MISPLACED(
+        texts, name, on, cited):
+    """…and the work it marks is the one the UNLINKED scan knows as
+    linked: a later mention of it is a later mention."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("See "), _mark(f"{name}txt", 3, _link(name, "the work")),
+               run(" here."))
+        + para(run(f"And {cited} again."))
+        + para(run("References"))
+        + "".join(para((_mark(name, 50) if i == on else "") + run(t))
+                  for i, t in enumerate(texts)))
+
+    issues, stats = audit_links(parts)
+
+    assert [i for i in issues if i.startswith(("MISPLACED", "UNLINKED"))
+            ] == [], issues
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 1)
 
 
 def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():
