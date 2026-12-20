@@ -206,6 +206,10 @@ FACADES = {
                   "_cite_repair"),
     "tables": ("_table_core", "_table_layout"),
     "compare": ("_compare_read", "_compare_diff", "_compare_render"),
+    # every `cmd_*` the parser names is read off `docxkit.cli`, by the
+    # parser and by the tests that rebind one there
+    "cli": ("_cli_common", "_cli_audit", "_cli_reading", "_cli_typesetting",
+            "_cli_word", "_cli_revision"),
 }
 
 

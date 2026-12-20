@@ -20,11 +20,16 @@ from typing import Any
 
 import pytest
 from conftest import comment, make_parts, para, run, write
+from test_layering import FACADE_HALVES
 
 from docxkit import cli
 from docxkit.errors import DocxKitError, ExitCode, PackageError
 
 SRC = Path(cli.__file__)
+#: The CLI as FILES: the facade and the halves its handlers moved to on
+#: 2026-12-20. A source rule about "the CLI" that reads `cli.py` alone
+#: reads the parser and three handlers, and passes over the rest.
+CLI_FILES = ("cli.py", *(f"{half}.py" for half in FACADE_HALVES["cli"]))
 
 
 def args_with(**kw) -> argparse.Namespace:
@@ -379,7 +384,7 @@ def test_every_json_report_goes_through_the_resilient_encoder():
     # The writer moved to `console` on 2026-09-29, which untied the
     # package's one import cycle; the two entry points that write a
     # report must still go through it.
-    for entry in ("cli.py", "compare.py"):
+    for entry in (*CLI_FILES, "compare.py"):
         tree = ast.parse((SRC.parent / entry).read_text(encoding="utf-8"))
         stray = sorted(c.lineno for c in _json_dumps(tree))
 
@@ -393,10 +398,11 @@ def test_the_encoder_cannot_be_SIDESTEPPED_by_importing_the_name():
     about `json.dumps`, and the module is imported for `_write_json`
     already — so the only honest way to hold the rule above is to keep
     the name where the walk can see it."""
-    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    trees = [ast.parse((SRC.parent / name).read_text(encoding="utf-8"))
+             for name in CLI_FILES]
 
-    imported = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                and n.module == "json"]
+    imported = [n for tree in trees for n in ast.walk(tree)
+                if isinstance(n, ast.ImportFrom) and n.module == "json"]
 
     assert not imported, (
         "import json and call json.dumps through the module, so the rule "
