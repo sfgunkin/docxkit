@@ -251,11 +251,19 @@ def _link_changes(working: Parts, prev: Parts,
     return lost, relabelled
 
 
-#: The FAMILY of a Word-minted anchor: `_Ref`, `_Toc`, `_Hlk`, and
-#: whatever an add-in reserves the underscore for (`_ENREF_12` is
-#: `_ENREF`). Letters only, so the number that makes the name unique is
-#: not part of it.
-_FAMILY_RE = re.compile(r"_[A-Za-z]*")
+#: The FAMILY of a Word-minted anchor is the LAST run of letters before
+#: the digits its name ends in, case kept: `_Ref123` is `Ref`,
+#: `_ENREF_2` is `ENREF`, and `_Toc123` and `__RefHeading___Toc1` are
+#: both `Toc` — the second is how LibreOffice writes a heading's anchor
+#: back, and read from the front of the name it was a family of its
+#: own, so a round trip through Writer was every contents line lost.
+#: A name with no letters in it falls in one family with its like.
+_FAMILY_RE = re.compile(r"[^\W\d_]+")
+
+#: The WORD of a link's label is what stands before its number —
+#: `Figure`, `Table`, `Section`, and nothing for a contents line — so
+#: this is where the label is cut.
+_LABEL_WORD_RE = re.compile(r"\d")
 
 
 def _word_changes(working: Parts, prev: Parts,
@@ -276,14 +284,26 @@ def _word_changes(working: Parts, prev: Parts,
        anchor that is still a link's target anywhere on the hand-back
        is that link, wherever it stands and whatever it reads — a
        sentence moves between the body and a note with its field.
+       One anchor cited several times (by number, "above", by page)
+       pairs its citations as step 3 does: equal label, then label
+       word, then reading order.
     2. **What is left is COUNTED, per family** (:data:`_FAMILY_RE`): a
        `_Toc` link or an `_ENREF_` one never stands in for a `_Ref`.
        A family has lost something only when MORE of its links are
        unmatched on the previous side than on the hand-back, and it
-       has lost the difference.
+       has lost the difference. A cut in one family beside an
+       addition in another is therefore refused, on purpose: the link
+       named really is gone, and a lone deliberate cut is refused on
+       every tree.
     3. **Which ones** — the unmatched pair first by equal label, then
-       the rest in reading order, and the previous-side links left
-       without a partner are the ones named.
+       within one LABEL WORD (:data:`_LABEL_WORD_RE`: a Figure with a
+       Figure, a Table with a Table) in reading order, and only then
+       across words; the previous-side links left without a partner
+       are the ones named. The order decides what is PRINTED, never
+       how many are lost. Without the middle step an ordinary
+       renumbering after a re-mint — a figure and a table inserted at
+       the top — printed `Figure 1 -> Table 3`, the one line that is
+       the reader's signal for the residue below.
 
     Every pair that reads otherwise is returned for a RE-LABELLED
     line, by name or not. A link that is simply NEW has no line: the
@@ -308,26 +328,43 @@ def _word_changes(working: Parts, prev: Parts,
                 if word_minted(name)]
 
     def family(name: str) -> str:
-        found = _FAMILY_RE.match(name)
-        return found.group(0) if found else ""
+        runs = _FAMILY_RE.findall(name.rstrip("0123456789"))
+        return runs[-1] if runs else ""
+
+    def label_word(label: str) -> str:
+        return _LABEL_WORD_RE.split(label, maxsplit=1)[0].strip()
 
     lost: list[str] = []
     moved: list[tuple[str, str]] = []
     now = links(working)
+    before = links(prev)
+    for alike in (lambda a, b: a == b,
+                  lambda a, b: label_word(a) == label_word(b),
+                  lambda _a, _b: True):
+        for link in list(before):
+            twin = next((x for x in now
+                         if x[0] == link[0] and alike(link[1], x[1])), None)
+            if twin is not None:
+                moved.append((link[1], twin[1]))
+                before.remove(link)
+                now.remove(twin)
     left: dict[str, list[str]] = {}
-    for name, label in links(prev):
-        twin = next((i for i, (n, _lab) in enumerate(now) if n == name),
-                    None)
-        if twin is None:
-            left.setdefault(family(name), []).append(label)
-        else:
-            moved.append((label, now.pop(twin)[1]))
+    for name, label in before:
+        left.setdefault(family(name), []).append(label)
     for kind, old in left.items():
         new = [label for name, label in now if family(name) == kind]
         for label in list(old):
             if label in new:
                 new.remove(label)
                 old.remove(label)
+        for word in dict.fromkeys(map(label_word, old)):
+            for pair in list(zip(
+                    [x for x in old if label_word(x) == word],
+                    [x for x in new if label_word(x) == word],
+                    strict=False)):
+                moved.append(pair)
+                old.remove(pair[0])
+                new.remove(pair[1])
         moved += zip(old, new, strict=False)
         lost += old[len(new):]
     return lost, [(a, b) for a, b in moved if a != b]
