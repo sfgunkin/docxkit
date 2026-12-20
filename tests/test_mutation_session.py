@@ -831,7 +831,19 @@ def test_a_REAL_grandchild_dies_with_the_chunk(tmp_path, monkeypatch):
     # suite. `_bounded` takes whole seconds, so 2 — it was 5.
     ms._bounded([sys.executable, "-c", script], 2)
 
-    assert not ms._alive(int(pid_file.read_text(encoding="utf-8")))
+    # `taskkill /F` returns once termination is REQUESTED; the process
+    # leaves the task list a moment later. Asked at once, this failed
+    # once (REVIEW_2026-12-15) and was never reproduced, so the cause is
+    # the likeliest one, not a measured one. Three
+    # seconds is to "not never" what an instant was, and a grandchild
+    # that outlives the chunk outlives them too: it sleeps for 120.
+    import time
+
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    gone_by = time.monotonic() + 3
+    while ms._alive(pid) and time.monotonic() < gone_by:
+        time.sleep(0.1)
+    assert not ms._alive(pid)
 
 
 def _stuck_run(tree, monkeypatch, capsys, *argv):
