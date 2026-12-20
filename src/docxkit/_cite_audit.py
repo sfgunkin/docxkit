@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from ._cite_grammar import (
     _DEFAULT_HEADINGS,
+    _MOVED_AWAY_RE,
     IGNORED_LEADS,
     Reference,
     _answers,
@@ -41,6 +42,7 @@ from ._cite_repair import (
 from ._xml import (
     BOOKMARK_NAME_RE,
     BOOKMARK_TAG_RE,
+    DEL_RE,
     DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
@@ -527,6 +529,11 @@ def _late_markers(doc: str, paras: list[re.Match[str]],
     nothing to a reader. A marker Word hoisted out of a paragraph head
     belongs to the paragraph after it. Body only: a note has no place in
     the body's order, so a marker or a link in one is not judged.
+
+    A link in text that is LEAVING — a tracked deletion, or the source
+    of a tracked move — is not a mention to be first. The author struck
+    the earlier one and the marker sits on the first that is left; that
+    was reported as late (review, 2026-12-20).
     """
     starts = [p.start() for p in paras]
 
@@ -534,11 +541,22 @@ def _late_markers(doc: str, paras: list[re.Match[str]],
         i = bisect_right(starts, at) - 1
         return i if i >= 0 and at < paras[i].end() else i + 1
 
+    leaving = sorted((m.start(), m.end())
+                     for gone in (DEL_RE, _MOVED_AWAY_RE)
+                     for m in gone.finditer(doc))
+    left_at = [s for s, _ in leaving]
+
+    def stays(at: int) -> bool:
+        i = bisect_right(left_at, at) - 1
+        return i < 0 or at >= leaving[i][1]
+
     first: dict[str, int] = {}
     for m in HYPERLINK_OPEN_RE.finditer(doc):
-        first.setdefault(m.group(1), m.start())
+        if stays(m.start()):
+            first.setdefault(m.group(1), m.start())
     for anchor, at in field_anchors(doc, clickable=False):
-        first[anchor] = min(at, first.get(anchor, at))
+        if stays(at):
+            first[anchor] = min(at, first.get(anchor, at))
 
     # every marker's first definition in ONE pass over the body: a search
     # per marker is a whole-document scan per cited work

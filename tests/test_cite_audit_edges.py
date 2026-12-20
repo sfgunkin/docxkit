@@ -512,6 +512,79 @@ def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():
     assert (stats["unlinked"], stats["later_unlinked"]) == (1, 0)
 
 
+_TRACKED = 'w:id="900" w:author="A" w:date="2026-01-01T00:00:00Z"'
+_KANBUR_RUN = '<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr>'
+_GONE = {
+    "deleted": (f"<w:del {_TRACKED}>"
+                '<w:hyperlink w:anchor="Kanbur2007">' + _KANBUR_RUN
+                + "<w:delText>Kanbur (2007)</w:delText></w:r></w:hyperlink>"
+                "</w:del>"),
+    "moved away": (f"<w:moveFrom {_TRACKED}>"
+                   '<w:hyperlink w:anchor="Kanbur2007">' + _KANBUR_RUN
+                   + "<w:t>Kanbur (2007)</w:t></w:r></w:hyperlink>"
+                   "</w:moveFrom>"),
+    "moved away, as a field": None,     # built below: it needs `_field`
+}
+
+
+@pytest.mark.parametrize("how", sorted(_GONE))
+def test_a_link_in_text_that_is_LEAVING_is_not_the_first_mention(how):
+    """LATE MARKER asks whether the work is linked in a paragraph before
+    the one holding its `<Key>txt`, and took the first link to the key
+    wherever it stood — inside a tracked deletion too. The author
+    deleted the earlier mention; the marker is on the first one LEFT,
+    which is where it belongs, and the audit said it was late. The
+    mention scan beside it already holds that a link inside deleted
+    text is not a link."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    gone = _GONE[how] or (f"<w:moveFrom {_TRACKED}>"
+                          + _field("Kanbur2007", "Kanbur (2007)")
+                          + "</w:moveFrom>")
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Start. "), gone, run(" Middle."))
+        + para(run("As "),
+               _mark("Kanbur2007txt", 7,
+                     _link("Kanbur2007", "Kanbur (2007)")),
+               run(" shows."))
+        + para(run("References"))
+        + para(_mark("Kanbur2007", 8),
+               _link("Kanbur2007txt", "Kanbur, R. (2007)"),
+               run(". T. J.")))
+
+    issues, _ = audit_links(parts)
+
+    assert issues == []
+
+
+def test_a_LIVE_earlier_link_is_still_a_LATE_MARKER():
+    from conftest import ins, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Start. "), ins("new "),
+               _link("Kanbur2007", "Kanbur (2007)"), run(" Middle."))
+        + para(run("As "),
+               _mark("Kanbur2007txt", 7,
+                     _link("Kanbur2007", "Kanbur (2007)")),
+               run(" shows."))
+        + para(run("References"))
+        + para(_mark("Kanbur2007", 8),
+               _link("Kanbur2007txt", "Kanbur, R. (2007)"),
+               run(". T. J.")))
+
+    issues, _ = audit_links(parts)
+
+    (late,) = issues
+    assert late.startswith("LATE MARKER: 'Kanbur2007txt' sits at ¶3 but "
+                           "'Kanbur2007' is linked first at ¶2"), late
+
+
 # --- _span_findings ----------------------------------------------------------
 
 
