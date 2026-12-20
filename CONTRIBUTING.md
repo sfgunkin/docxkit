@@ -723,6 +723,12 @@ globals at call time; a split that moved `build` into a half would have
 moved that seam with it, test by test. One seam did move — `BuildReport`
 reads the clock from `_tracked_report.time` — and one test names it.
 
+The repair passes followed on 2026-12-20 (`_tracked_repairs`: stage 2,
+`REPAIRS`, `INVARIANTS`, the XML comment pass), moved as they stood with
+`build` still in the facade. One more seam moved with them: a pass reads
+its helpers from `_tracked_repairs`' globals, so the test that fakes
+`compare_collateral` for `_step_dropped` rebinds it there.
+
 Two things made the split safe to take, and both are worth reusing:
 
 * **Characterization tests first.** The eleven that existed are what

@@ -360,6 +360,20 @@ HARNESS: dict[str, list[str]] = {
                       "tests/test_parts_gaps.py",
                       "tests/test_value_types.py"]
        for half in ("_tracked_gates", "_tracked_report")},
+    # 2026-12-20: the repair passes and the XML comment pass moved out of
+    # `tracked.py` as they stood, so they take the harness that module
+    # has, the two comment files included.
+    "_tracked_repairs.py": ["tests/test_tracked_build.py",
+                            "tests/test_comments_in_place.py",
+                            "tests/test_comment_writer.py",
+                            "tests/test_tracked_gates.py",
+                            "tests/test_tracked_edges.py",
+                            "tests/test_tracked_guard.py",
+                            "tests/test_tracked_replant.py",
+                            "tests/test_tracked_stages.py",
+                            "tests/test_cli_revision.py",
+                            "tests/test_parts_gaps.py",
+                            "tests/test_value_types.py"],
     # 2026-11-19: the repair is reached from `tracked.build` (Word) and
     # pinned on its own, on Compare's R19 shape
     "_tracked_replant.py": ["tests/test_tracked_replant.py",
@@ -612,7 +626,8 @@ FACADE = {"_table_core.py": "tables", "_table_layout.py": "tables",
           "_compare_diff.py": "compare", "_compare_render.py": "compare",
           "_compare_read.py": "compare",
           "_tracked_gates.py": "tracked", "_tracked_report.py": "tracked",
-          "_tracked_replant.py": "tracked"}
+          "_tracked_replant.py": "tracked",
+          "_tracked_repairs.py": "tracked"}
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "_table_core.py": ("tests/test_tables_fit.py",
                        "tests/test_tables_fit_edges.py",

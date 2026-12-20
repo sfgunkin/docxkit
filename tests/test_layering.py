@@ -67,7 +67,9 @@ FACADE_HALVES = {
     # 2026-09-11: the XML gates and the report behind the Word pipeline,
     # which stays in the facade — the suite's fake seam is `tracked._word`
     # and the names `build` reads beside it, rebound on that module.
-    "tracked": ("_tracked_gates", "_tracked_report"),
+    # 2026-12-20: the repair passes too, above both — they read the gates'
+    # helpers and write the report.
+    "tracked": ("_tracked_gates", "_tracked_report", "_tracked_repairs"),
 }
 
 #: A facade whose halves are a SUBPACKAGE rather than files beside it.

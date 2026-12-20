@@ -110,6 +110,9 @@ FLOORS = {
     "tracked.py": 99,
     "_tracked_gates.py": 97,
     "_tracked_report.py": 100,
+    # The repair passes, out of `tracked.py` on 2026-12-20 and measured
+    # that day (98.5), for the same reason: a new file sits on DEFAULT.
+    "_tracked_repairs.py": 98,
     # Report renderers: every branch prints, and pinning the exact
     # wording of 11 sections would test the prose, not the logic.
     "_compare_render.py": 97,

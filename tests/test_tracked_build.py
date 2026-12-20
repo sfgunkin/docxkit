@@ -34,7 +34,7 @@ from conftest import (
     run,
 )
 
-from docxkit import tracked
+from docxkit import _tracked_repairs, tracked
 from docxkit.errors import PackageError
 from docxkit.tracked import unaccepted, untracked
 
@@ -705,7 +705,8 @@ def test_what_compare_dropped_is_SAID_not_just_recorded(monkeypatch,
     said: list[str] = []
     fake = _FakeWordModule(clean_document())
     monkeypatch.setattr(tracked, "_word", fake)
-    monkeypatch.setattr(tracked, "compare_collateral",
+    # where `_step_dropped` reads it since the repairs moved (2026-12-20)
+    monkeypatch.setattr(_tracked_repairs, "compare_collateral",
                         lambda revised, redline: ["part dropped: word/x.xml"])
     original, revised, out = sources
     report = tracked.build(original, revised, out, verify_in_word=False,

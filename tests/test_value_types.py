@@ -34,8 +34,9 @@ import docxkit
 # compare, and never edit.
 VALUES = [
     "_tracked_report.BuildPolicy",  # which findings refuse, as one value
-    "tracked.Repair",               # a declared pass and its invariant
-    "tracked._Round",               # the build's packages, between stages
+    # with the repair passes since 2026-12-20; reachable as `tracked.<Name>`
+    "_tracked_repairs.Repair",      # a declared pass and its invariant
+    "_tracked_repairs._Round",      # the build's packages, between stages
     "hygiene.Furniture",            # one section's header/footer slot
     "batch.Edit",
     "batch.Step",
