@@ -379,7 +379,20 @@ def _author_list(text: str) -> _AuthorList | None:
     return _AuthorList(given=given, co=tuple(co), et_al=et_al)
 
 
-def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
+class KnownSurnames(tuple[str, ...]):
+    """What :func:`known_surnames` answers: the surnames, as a tuple —
+    and, beside them, WHO WROTE WITH WHOM.
+
+    `chains` is one `(year, first author, co-authors)` per entry that
+    has co-authors. It rides on the tuple because every scanner already
+    hands that tuple to :func:`find_citations`, and the question it
+    answers is the scanner's: see :func:`_unlicensed_join`.
+    """
+
+    chains: tuple[tuple[str, str, frozenset[str]], ...] = ()
+
+
+def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
     """Every surname the reference list spells, for :func:`find_citations`.
 
     Each entry's lead surname, and each CO-author's surname of two
@@ -391,12 +404,70 @@ def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
     plain (LFP_Inflows_ECA, KGZ note, 2026-12-02)."""
     lead: set[str] = set()
     co: set[str] = set()
+    chains: list[tuple[str, str, frozenset[str]]] = []
     for ref in entries:
         lead.add(ref.surname)
         names = _author_list(ref.text)
         if names is not None:
             co.update(n for n in names.co if _MULTI_WORD_NAME_RE.fullmatch(n))
-    return tuple(sorted(n for n in lead | co if n))
+            if names.co:
+                chains.append((ref.year[:4], ref.surname,
+                               frozenset(names.co)))
+    known = KnownSurnames(sorted(n for n in lead | co if n))
+    known.chains = tuple(chains)
+    return known
+
+
+#: A Russian "и" JOINING two names of a chain — not the "и" of "и др.".
+_RU_JOIN_RE = re.compile(r",?\s+и\s+(?!др\b)")
+
+
+def _same_russian_name(said: str, filed: str) -> bool:
+    """Is `said` the surname `filed`, in whatever CASE the sentence
+    needed? "У Парсонса и Гилмура (2019)" names Парсонс and Гилмур.
+
+    Equal, or sharing all but an ending: three letters at most past the
+    common stem on either side ("Иванов" / "Ивановым", "Достоевский" /
+    "Достоевского"), and a stem of three at least. Loose on purpose —
+    it decides whether two names were WRITTEN TOGETHER, never which
+    entry a citation links to; the key does that, exactly.
+    """
+    a = said.casefold().replace("ё", "е")
+    b = filed.casefold().replace("ё", "е")
+    stem = 0
+    while stem < min(len(a), len(b)) and a[stem] == b[stem]:
+        stem += 1
+    return a == b or (stem >= 3 and max(len(a), len(b)) - stem <= 3)
+
+
+def _unlicensed_join(authors: str, years: str,
+                     chains: Sequence[tuple[str, str, frozenset[str]]],
+                     ) -> int:
+    """Where in `authors` the citation really starts: 0, or past the
+    last "и" when nothing in the reference list joins these names.
+
+    "и" is the word a Russian chain is joined with AND the word a
+    Russian sentence is: "По данным Росстат и Иванов (2021)" cites
+    Иванов. Joined on sight, it was an unmatched "Росстат и Иванов
+    (2021)" — or, with a Росстат entry of that year in the list, a link
+    to Росстат across both names and nothing for Иванов (re-check,
+    2026-12-20). Nothing in the sentence tells the two apart. The LIST
+    does: the names are one citation when an entry of that year has the
+    first as its first author and the others among its co-authors, and
+    otherwise the last name stands alone, which is how it was read
+    before "и" joined anything.
+    """
+    joins = list(_RU_JOIN_RE.finditer(authors))
+    if not joins:
+        return 0
+    said = [n for n in (_POSSESSIVE_RE.sub("", p.strip())
+                        for p in _CHAIN_SPLIT_RE.split(authors)) if n]
+    cited = {y[:4] for y in _YEAR_RE.findall(years)}
+    for year, first, co in chains:
+        if year in cited and _same_russian_name(said[0], first) and all(
+                any(_same_russian_name(n, c) for c in co) for n in said[1:]):
+            return 0
+    return joins[-1].end()
 
 
 def key_for(surname: str, year: str) -> str:
@@ -943,20 +1014,28 @@ def find_citations(text: str,
     because free capitalised adjacency is refused here on purpose — it
     would file "As Smith (2020) shows" under "As Smith". Told the name,
     the scanner matches it whole.
+
+    And it is what says whether a Russian "и" between two names joins
+    them (:func:`_unlicensed_join`): with no list, or none that wrote
+    the names together, the citation is the last name's alone.
     """
     if _YEAR_HINT_RE.search(text) is None:
         return []
     segment_re, narrative_re = _patterns_for(tuple(names))
+    chains = names.chains if isinstance(names, KnownSurnames) else ()
     found: list[Citation] = []
     for pm in _GROUP_RE.finditer(text):
         for base, inside in _scannable(pm):
             for m in segment_re.finditer(inside):
-                found += _per_year(m.group(1), m.group(2),
-                                   at=base + m.start(),
+                cut = _unlicensed_join(m.group(1), m.group(2), chains)
+                found += _per_year(m.group(1)[cut:], m.group(2),
+                                   at=base + m.start() + cut,
                                    years_at=base + m.start(2),
                                    end=base + m.end(), narrative=False)
     for m in narrative_re.finditer(text):
-        found += _per_year(m.group(1), m.group(2), at=m.start(),
+        cut = _unlicensed_join(m.group(1), m.group(2), chains)
+        found += _per_year(m.group(1)[cut:], m.group(2),
+                           at=m.start() + cut,
                            years_at=m.start(2), end=m.end(), narrative=True)
     return sorted(found, key=lambda c: c.start)
 

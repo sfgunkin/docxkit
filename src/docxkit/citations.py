@@ -55,6 +55,7 @@ from ._cite_grammar import REF_HEADINGS as REF_HEADINGS
 from ._cite_grammar import REF_STOPS as REF_STOPS
 from ._cite_grammar import YEAR_PATTERN as YEAR_PATTERN
 from ._cite_grammar import Citation as Citation
+from ._cite_grammar import KnownSurnames as KnownSurnames
 from ._cite_grammar import Reference as Reference
 from ._cite_grammar import _author_list as _author_list
 from ._cite_grammar import _entry_keys as _entry_keys
