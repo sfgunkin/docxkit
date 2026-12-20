@@ -1391,6 +1391,52 @@ is written, for both languages, and passes both rows of
 `test_KNOWN_GAP_a_lead_in_before_a_listed_pair_costs_the_pair_its_link`.
 Cases: `D:/docxkit-winter-ref/recheck3/cite/battery4.py` (x01–x06).
 
+### S3 — `pages.number` reads a footer's relationship by its own rule, and an absolute Target raises `KeyError`
+<!-- status: open -->
+
+**Read from the code during the `_rels` move of 2026-12-20, not run.**
+`pages._FOOTER_TARGET_RE` and the `footer()` closure in `number`
+resolve a Target with `normpath(join("word", target))`, do not exclude
+`TargetMode="External"`, and do not normalise a backslash. An absolute
+Target (`/word/footer1.xml`) becomes a name that is not a parts key,
+so `parts[name]` raises a bare `KeyError`. It is the defect fixed in
+`figures` on 2026-12-16 (`package.resolve_target`). Needs a repro
+first; the reader filters by Type, which `Relationship` does not
+carry, so it cannot simply sit on `relationships`.
+
+### S4 — eight more pairs of relationship readers and writers that disagree
+<!-- status: open -->
+
+**Inventory of the `_rels` move, 2026-12-20; none merged, because none
+is textually identical.** (1) Three id patterns in `_rels`:
+`_REL_ID_RE` takes any id, `_ID_RE` only `rIdN` behind a word
+boundary, `next_rid`'s inline one has no `\b` and so counts
+`ContentId="rId9"`; an id not of the form `rIdN` is invisible to
+`next_rid` and `_free_rid`. (2) Three writers of a `<Relationship>`:
+`add_relationship` escapes attributes and inserts before the FIRST
+close tag; `carry_properties` and `restore_parts` splice before the
+LAST and `carry_properties` writes attributes unescaped. (3) "Which
+media does a part draw" is asked three ways (`_hygiene_parts._reached`:
+any quoted value equal to the id; `_compare_read._drawings`:
+`r:(embed|link|id)`; `figures._EMBED_RE`: `r:embed`). (4) "Is this a
+rels part": any `_rels/` folder in `_is_rels`, `word/_rels/` only in
+`tracked` and `_compare_read`. (5) Furniture decodes one rels part
+strictly in four places and with `"replace"` in three. (6) The
+document rels name has four spellings of one value. (7)
+`figures._IMAGE_REL_ID_RE` filters by Type. (8) No writer probe
+reaches `add_relationship` (`tools/oracle_reach.py` holds an
+exemption that says so).
+
+### S4 — `docxkit count --exclude <typo>` is an "internal error"; `api --signatures` prints frozensets in a varying order
+<!-- status: open -->
+
+**Seen by the independent read of the 2026-12-20 moves; both older.**
+`docxkit count --exclude References` exits 70 with `ValueError:
+unknown bucket(s)` for what is a user's typo (expected: usage, exit
+2, naming the buckets). `docxkit api <topic> --signatures` prints a
+frozenset default in an order that differs between runs, so its
+output cannot be diffed.
+
 ### S2 — `placement.place` takes the page break under a table with it
 <!-- status: open -->
 
