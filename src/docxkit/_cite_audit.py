@@ -16,15 +16,22 @@ from typing import NamedTuple
 
 from ._cite_grammar import (
     _DEFAULT_HEADINGS,
+    _MOVED_AWAY_RE,
     IGNORED_LEADS,
     Reference,
+    _answers,
+    _entry_keys,
+    _staying_text,
+    _stems,
     citation_shape,
     find_citations,
+    key_for,
     known_surnames,
     masked_visible_text,
     reference_bounds,
     references,
     resolve_lead,
+    year_list_tile,
 )
 from ._cite_repair import (
     _marker_spans,
@@ -35,6 +42,7 @@ from ._cite_repair import (
 from ._xml import (
     BOOKMARK_NAME_RE,
     BOOKMARK_TAG_RE,
+    DEL_RE,
     DOCUMENT,
     ENDNOTES,
     FOOTNOTES,
@@ -99,36 +107,47 @@ def _doubled_links(para_xml: str) -> list[tuple[str, str]]:
     inside a field's result (the WHO-2019 back-link nested inside a
     dead absolute-URL field Word had written around it). Same-target
     nesting is form churn caught mid-flight and stays quiet.
+
+    A field's target is read at its ``separate``, from the WHOLE
+    instruction: Word splits one across runs wherever it likes, and
+    read a `w:instrText` at a time ``HYPER`` + ``LINK "X"`` was no
+    link (the nesting went unseen) and ``HYPERLINK "F`` +
+    ``insel2023"`` was a link to ``HYPERLINK "F`` (review,
+    2026-12-20). Nothing can nest in a field before its result starts.
     """
     out: list[tuple[str, str]] = []
-    stack: list[list[str]] = []      # open links: [kind, target-or-""]
+    # open links: [kind, target-or-"", the instruction read so far]
+    stack: list[list[str]] = []
 
     def newly_known(inner: str) -> None:
-        for _kind, target in stack:
+        for _kind, target, _said in stack:
             if target and target != inner:
                 out.append((target, inner))
 
     for m in _LINK_TOKEN_RE.finditer(para_xml):
         fld, instr, el_anchor = m.group(1), m.group(2), m.group(3)
+        open_fields = [f for f in stack if f[0] == "field"]
         if fld == "begin":
-            stack.append(["field", ""])
+            stack.append(["field", "", ""])
         elif fld == "end":
             for i in range(len(stack) - 1, -1, -1):
                 if stack[i][0] == "field":
                     del stack[i]
                     break
-        elif instr is not None and "HYPERLINK" in instr:
-            am = re.search(r'HYPERLINK\s+(?:\\l\s+)?"([^"]+)"',
-                           html.unescape(instr))
-            target = am.group(1) if am else instr.strip()
-            open_fields = [f for f in stack if f[0] == "field"]
+        elif instr is not None:
             if open_fields:
+                open_fields[-1][2] += html.unescape(instr)
+        elif fld == "separate":
+            said = open_fields[-1][2] if open_fields else ""
+            if "HYPERLINK" in said:
+                am = re.search(r'HYPERLINK\s+(?:\\l\s+)?"([^"]+)"', said)
+                target = am.group(1) if am else said.strip()
                 newly_known(target)
                 open_fields[-1][1] = target
         elif el_anchor is not None:
             inner = html.unescape(el_anchor)
             newly_known(inner)
-            stack.append(["element", inner])
+            stack.append(["element", inner, ""])
         elif fld is None and instr is None and el_anchor is None:
             for i in range(len(stack) - 1, -1, -1):   # </w:hyperlink>
                 if stack[i][0] == "element":
@@ -247,6 +266,25 @@ def _para_below(doc: str, paras: list[re.Match[str]], name: str) -> int:
                 len(paras))
 
 
+def _equation_mark(name: str) -> bool:
+    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqA1`?
+
+    They are kept out of the reference marks, and the test for one was
+    the prefix alone. A surname has it too: `link_all` names "Equinor.
+    (2020)" `Equinor2020`, and the audit then filed both ends of that
+    pair as equations — MISSING REF for the mention and CITE WITHOUT
+    REF for the entry, on a pair that was whole (review, 2026-12-20).
+
+    So: the prefix, and NOT the shape of a citation key. `Eq2020` is
+    still an equation's — two letters and a number is what an equation
+    mark looks like, and no entry is filed under "Eq".
+    """
+    if not name.startswith("Eq"):
+        return False
+    key = _KEY_SHAPE_RE.match(name)
+    return key is None or len(key.group(1)) < 3
+
+
 def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
     """The entry a key-shaped bookmark names, when exactly one answers.
 
@@ -256,13 +294,29 @@ def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
     not parse as surname+year, or that fits two entries, belongs to
     neither check: silence beats a guess, and a second copy of this rule
     is how the two would drift apart.
+
+    The surname is read by its STEMS (:func:`_cite_grammar._stems`),
+    which is how the builder spells it into the name.
+
+    An entry that LICENSES the name outright comes before any prefix:
+    its own key first, then the short forms a citation may use for it
+    (:func:`_cite_grammar._entry_keys`). A paper's `EC2020` on "European
+    Commission. (2020)" is that entry's by its initials, and by prefix
+    alone it was Eckstein's — MISPLACED MARKER on a pair that was
+    whole, and Eckstein's unlinked citation cleared as a later mention
+    (review, 2026-12-20). The prefix is what is left for a name nothing
+    licenses: a truncated one, or one minted from a folded surname.
     """
     km = _KEY_SHAPE_RE.match(name)
     if km is not None:
         alpha, year = km.group(1).casefold(), km.group(2)
-        owners = [r for r in entries
-                  if re.sub(r"[^\w]", "", r.surname).casefold()
-                  .startswith(alpha) and r.year == year]
+        key = key_for(km.group(1), year)
+        licensed = ([r for r in entries if r.key == key]
+                    or [r for r in entries if key in _entry_keys(r)])
+        if licensed:
+            return _sole(licensed)
+        owners = [r for r in entries if r.year == year
+                  and any(a.startswith(alpha) for a in _stems(r))]
         return _sole(owners)
     return _foreign_owner(name, entries)
 
@@ -326,8 +380,7 @@ def _foreign_owner(name: str, entries: list[Reference]) -> Reference | None:
     for r in entries:
         if not flat.endswith(r.year):
             continue
-        stem = re.sub(r"[^\w]", "", r.surname).casefold()
-        if stem and stem in runs:
+        if any(a and a in runs for a in _stems(r)):
             owners.append(r)
     return _sole(owners)
 
@@ -476,6 +529,11 @@ def _late_markers(doc: str, paras: list[re.Match[str]],
     nothing to a reader. A marker Word hoisted out of a paragraph head
     belongs to the paragraph after it. Body only: a note has no place in
     the body's order, so a marker or a link in one is not judged.
+
+    A link in text that is LEAVING — a tracked deletion, or the source
+    of a tracked move — is not a mention to be first. The author struck
+    the earlier one and the marker sits on the first that is left; that
+    was reported as late (review, 2026-12-20).
     """
     starts = [p.start() for p in paras]
 
@@ -483,11 +541,22 @@ def _late_markers(doc: str, paras: list[re.Match[str]],
         i = bisect_right(starts, at) - 1
         return i if i >= 0 and at < paras[i].end() else i + 1
 
+    leaving = sorted((m.start(), m.end())
+                     for gone in (DEL_RE, _MOVED_AWAY_RE)
+                     for m in gone.finditer(doc))
+    left_at = [s for s, _ in leaving]
+
+    def stays(at: int) -> bool:
+        i = bisect_right(left_at, at) - 1
+        return i < 0 or at >= leaving[i][1]
+
     first: dict[str, int] = {}
     for m in HYPERLINK_OPEN_RE.finditer(doc):
-        first.setdefault(m.group(1), m.start())
+        if stays(m.start()):
+            first.setdefault(m.group(1), m.start())
     for anchor, at in field_anchors(doc, clickable=False):
-        first[anchor] = min(at, first.get(anchor, at))
+        if stays(at):
+            first[anchor] = min(at, first.get(anchor, at))
 
     # every marker's first definition in ONE pass over the body: a search
     # per marker is a whole-document scan per cited work
@@ -588,7 +657,8 @@ def balanced_span(text: str, at: int, end: int) -> str | None:
 def _span_findings(links: dict[str, list[tuple[int, str]]],
                    bookmarks: dict[str, int],
                    where: Callable[[int], str],
-                   texts: list[str] | None = None) -> list[_Finding]:
+                   texts: list[str] | None = None,
+                   notes: dict[int, str] | None = None) -> list[_Finding]:
     """Links whose label does not close what it opens.
 
     A BROKEN one is reported elsewhere and reported first: an anchor
@@ -596,6 +666,11 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
     saying both would be two lines about one repair. So this asks only
     of links that are otherwise sound — where the anchor is fine and the
     blue is wrong.
+
+    And not of the end tiles of a narrative YEAR LIST, which hold one
+    bracket each by construction (:func:`_cite_grammar.year_list_tile`).
+    `notes` is each note store's text under its `_NOTE_AT` sentinel, so
+    a tile in a footnote is read against the words around it too.
     """
     out: list[_Finding] = []
     for anchor, sites in sorted(links.items()):
@@ -603,6 +678,10 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
             continue
         for i, label in sites:
             if not (bracket := unbalanced_span(label)):
+                continue
+            around = (notes or {}).get(i) if i < 0 else (
+                texts[i] if texts is not None and i < len(texts) else None)
+            if around is not None and year_list_tile(around, label):
                 continue
             # WHERE the boundary went wrong, which the message used to
             # assert one way for both. An unmatched bracket means the
@@ -844,14 +923,18 @@ def _mention_scan(parts: Parts, texts: list[str],
     is. `_NOTE_AT`'s sentinel stands in for the index, so `where()` says
     "fn" or "en" rather than a paragraph number a reader would go
     hunting for in the body.
+
+    The text is :func:`_cite_grammar._staying_text`: what a tracked move
+    is taking away is not a mention here, as it is not one to the
+    builder — a finding about it is one no pass could clear.
     """
     skip = _title_block(texts, paras)
-    scan = [(i, text, paras[i].group(0))
-            for i, text in enumerate(texts[:head_idx]) if i >= skip]
+    scan = [(i, _staying_text(paras[i].group(0)), paras[i].group(0))
+            for i in range(skip, len(texts[:head_idx]))]
     for part, at in _NOTE_AT.items():
         blob = parts.get(part)
         if blob:
-            scan += [(at, visible_text(m.group(0)), m.group(0))
+            scan += [(at, _staying_text(m.group(0)), m.group(0))
                      for m in PARA_RE.finditer(blob.decode("utf-8"))]
     return scan
 
@@ -1024,10 +1107,12 @@ def _mention_findings(parts: Parts, texts: list[str],
                      if t.strip().rstrip(":").casefold() in wanted),
                     len(texts))
     ignored = {s.casefold() for s in ignore}
-    # What the bibliography files, for resolve_lead's evidence test. The
-    # alias keys _entry_keys mints live one layer up, in _cite_build; the
-    # canonical keys are what this decision needs.
+    # What the bibliography files, for resolve_lead's evidence test: the
+    # canonical keys are what THAT decision needs. Which work a citation
+    # names is another question, and `answers` holds the builder's reply
+    # to it — an acronym or a word run reaches the entry it licenses.
     entry_keys = {r.key for r in entries}
+    answers, _ = _answers(entries)
     labels = {lb.strip() for sites in links.values() for _, lb in sites}
     # The convention links a work's FIRST mention only, so the question
     # UNLINKED asks is "is this WORK linked anywhere", and it must be
@@ -1064,7 +1149,7 @@ def _mention_findings(parts: Parts, texts: list[str],
     issues: list[_Finding] = []
     unlinked = later = mentions = 0
     for i, text, para_xml in _mention_scan(parts, texts, paras, head_idx):
-        masked = masked_visible_text(para_xml)
+        masked = masked_visible_text(para_xml, links_only=True)
         for found in find_citations(text, surnames):
             c = resolve_lead(found, known=entry_keys, ignore=ignored)
             if c.surname.casefold() in ignored:
@@ -1084,7 +1169,7 @@ def _mention_findings(parts: Parts, texts: list[str],
                 continue
             cite = text[c.start:c.end].strip()
             cores = (f"{c.authors} {c.year}", f"{c.authors} ({c.year})")
-            if c.key in linked_works or any(
+            if answers.get(c.key, c.key) in linked_works or any(
                     cite in lb or cores[0] in lb or cores[1] in lb
                     for lb in labels):
                 # The WORK is linked somewhere and this mention is not.
@@ -1137,8 +1222,7 @@ def _audit_findings(parts: Parts, *,
 
     cite_marks = {n: i for n, i in bookmarks.items()
                   if not n.startswith("_") and n.endswith("txt")}
-    eq_marks = {n: i for n, i in bookmarks.items()
-                if not n.startswith("_") and n.startswith("Eq")}
+    eq_marks = {n: i for n, i in bookmarks.items() if _equation_mark(n)}
     ref_marks = {n: i for n, i in bookmarks.items()
                  if not n.startswith("_") and n not in cite_marks
                  and n not in eq_marks}
@@ -1192,7 +1276,10 @@ def _audit_findings(parts: Parts, *,
         unreached=unreached, missing=names_a_missing_entry)
     link_issues, broken = _link_findings(links, bookmarks, empty, where)
     issues += link_issues
-    issues += _span_findings(links, bookmarks, where, texts)
+    issues += _span_findings(
+        links, bookmarks, where, texts,
+        {at: visible_text(parts[part].decode("utf-8"))
+         for part, at in _NOTE_AT.items() if parts.get(part)})
     issues += _bracketed_findings(links, bookmarks, where)
     issues += _off_link_findings(parts, where)
     issues += _self_link_findings(parts, bookmarks, where)

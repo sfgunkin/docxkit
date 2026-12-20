@@ -162,6 +162,44 @@ def test_doubled_links_tolerates_a_field_or_link_CLOSED_from_elsewhere():
     assert _doubled_links("<w:p></w:hyperlink></w:p>") == []
 
 
+@pytest.mark.parametrize("pieces", [
+    [' HYPERLINK \\l "Finsel2023" '],
+    [" HYPER", 'LINK \\l "Finsel2023" '],        # the keyword cut
+    [' HYPERLINK \\l "F', 'insel2023" '],        # the name cut
+    [" HYPERLINK ", "\\l ", '"Finsel', '2023"', " \\h "],
+])
+def test_doubled_links_reads_an_instruction_Word_SPLIT_across_runs(pieces):
+    """The outer field's target was read from ONE `w:instrText`. Word
+    splits an instruction wherever it likes, and with the keyword cut
+    the nesting was not seen at all, while with the name cut the pair
+    was reported under a target of `HYPERLINK \\l "F`."""
+    xml = ('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+           + "".join(f'<w:r><w:instrText xml:space="preserve">{s}'
+                     "</w:instrText></w:r>" for s in pieces)
+           + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+           + '<w:r><w:t>Finsel et al. 2023; </w:t></w:r>'
+           + '<w:hyperlink w:anchor="Wohrmann2018"><w:r><w:t>W</w:t></w:r>'
+           + "</w:hyperlink>"
+           + '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+
+    assert _doubled_links(xml) == [("Finsel2023", "Wohrmann2018")]
+
+
+def test_doubled_links_gives_each_NESTED_field_its_own_instruction():
+    """Two fields open, and the inner one's pieces are not the outer's."""
+    def begin(*pieces: str) -> str:
+        return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                + "".join(f"<w:r><w:instrText>{s}</w:instrText></w:r>"
+                          for s in pieces)
+                + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>')
+
+    end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    xml = ("<w:p>" + begin(" HYPER", 'LINK \\l "Outer2020" ')
+           + begin(" HYPERLINK \\l ", '"Inner2019" ') + end + end + "</w:p>")
+
+    assert _doubled_links(xml) == [("Outer2020", "Inner2019")]
+
+
 def test_name_runs_start_AFRESH_after_the_year():
     assert "worldbank" in _name_runs("ref_2020_world_bank")
 
@@ -173,6 +211,378 @@ def test_foreign_owner_is_NOBODY_when_two_entries_answer():
                          year="2020", index=6)]
 
     assert _foreign_owner("ref_smith_jones_2020", entries) is None
+
+
+def _ref(surname: str, year: str, index: int) -> Reference:
+    return Reference(text=f"{surname}, A. ({year}). T.", surname=surname,
+                     year=year, index=index)
+
+
+@pytest.mark.parametrize(("name", "surname"), [
+    ("Muhlbach2020", "Mühlbach"),        # the accent folded, as minted
+    ("Aczl1966", "Aczél"),               # …and dropped, as minted before
+    ("Ivanov2021", "Иванов"),            # transliterated
+    ("Linden2015", "Van der Linden"),    # the usual key habit, no particle
+    ("VanderLinden2015", "Van der Linden"),
+    ("ref_muhlbach_2020", "Mühlbach"),   # a paper's own scheme
+    ("ref_linden_2015", "Van der Linden"),
+])
+def test_the_audit_reads_a_marker_under_the_names_the_BUILDER_mints(
+        name, surname):
+    """`link_all` builds a bookmark from the surname's STEMS — accents
+    folded, Cyrillic transliterated, leading particles optional — and
+    recognises its own marker by them on the next run. The audit read
+    the same name against the surname with only its punctuation
+    removed, so `Muhlbach2020` on "Mühlbach, N. (2020)" had no owner:
+    the work was not known to be linked and MISPLACED MARKER could not
+    see the entry at all."""
+    from docxkit._cite_audit import _marker_owner
+
+    entries = [_ref(surname, name[-4:], 7), _ref("Smith", name[-4:], 8)]
+
+    owner = _marker_owner(name, entries)
+
+    assert owner is entries[0]
+
+
+def test_a_LATER_mention_of_an_accented_surname_is_not_UNLINKED():
+    """What the missing owner cost: the possessive form of a linked work
+    is a later mention when the surname is "Smith" and was an UNLINKED
+    finding when it is "Mühlbach" — the Parental Style false positive of
+    2026-08-10, back for every surname the builder has to fold."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    lead = para(run("An opening paragraph long enough to be read as the "
+                    "paper's prose and not as part of its title block, "
+                    "which the audit skips."))
+    parts = make_parts(
+        lead
+        + para(run("First (Mühlbach and Jäckle 2020), (Иванов 2021) and "
+                   "(Smith and Jones 2020)."))
+        + para(run("Later, Mühlbach and Jäckle's (2020) result, Иванов et "
+                   "al. (2021) and Smith and Jones's (2020) result."))
+        + para(run("References"))
+        + para(run("Mühlbach, N. and A. Jäckle. (2020). T. J."))
+        + para(run("Smith, A. and B. Jones. (2020). T. J."))
+        + para(run("Иванов, И. (2021). Название. Журнал.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 3)
+
+
+_PROSE_LEAD = ("An opening paragraph long enough to be read as the paper's "
+               "prose and not as part of its title block, which the audit "
+               "skips.")
+
+
+def test_a_LATER_mention_by_ACRONYM_is_a_later_mention_of_that_work():
+    """The builder resolves "(WHO 2015)" to "World Health Organization"
+    by its initials and "(HPB 2023)" by the acronym the entry names; the
+    audit asked for the citation's literal key, `who_2015`, among the
+    entries' own. So under the default convention — the first mention
+    linked, later ones plain — the later acronym was UNLINKED and the
+    later "Smith (2019)" beside it was not, and `citations` exited
+    non-zero on a paper `link_all` had just finished."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("The World Health Organization (2015) says so, the "
+                   "Health Promotion Board (2023) too, and Smith (2019) "
+                   "agrees."))
+        + para(run("Later (WHO 2015), (HPB 2023) and Smith (2019) again."))
+        + para(run("References"))
+        + para(run("Health Promotion Board (HPB). (2023). Report. "
+                   "Singapore."))
+        + para(run("Smith, A. (2019). T. J."))
+        + para(run("World Health Organization. (2015). Report. Geneva.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 3)
+
+
+def test_an_acronym_of_a_work_NOT_linked_is_still_UNLINKED():
+    """The other direction: resolving the acronym must not clear a
+    mention of a work nothing links to."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Smith (2019) agrees."))
+        + para(run("References"))
+        + para(run("Smith, A. (2019). T. J."))
+        + para(run("World Health Organization. (2015). Report. Geneva.")))
+    link_all(parts)
+    doc = parts["word/document.xml"].decode("utf-8")
+    assert doc.count(" agrees.") == 1
+    parts["word/document.xml"] = doc.replace(
+        " agrees.", " agrees with (WHO 2015).").encode("utf-8")
+
+    issues, _ = audit_links(parts)
+
+    assert [i for i in issues if i.startswith("UNLINKED")] == [
+        'UNLINKED: "WHO 2015" (¶2) — looks like a citation but is not '
+        "hyperlinked"], issues
+
+
+def test_a_citation_in_a_field_that_is_NOT_a_link_is_not_a_linked_one():
+    """"Masked" was read as "linked", and the mask covers EVERY field —
+    rightly, for the passes that ask where a link may be written. A
+    reference manager keeps each citation in a field of its own, so a
+    manuscript with live Zotero fields and not one hyperlink was audited
+    as "2 of 2 mentions linked, 0 unlinked"."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("As "), field("ADDIN ZOTERO_ITEM CSL_CITATION {}",
+                                 "Kanbur (2007)"),
+               run(" argues, and "), field("ADDIN EN.CITE", "(Lee 2011)"),
+               run(" agrees."))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J."))
+        + para(run("Lee, A. (2011). T. J.")))
+
+    issues, stats = audit_links(parts)
+
+    assert (stats["mentions"], stats["mentions_linked"],
+            stats["unlinked"]) == (2, 0, 2)
+    assert [i[:26] for i in issues if i.startswith("UNLINKED")] == [
+        'UNLINKED: "Kanbur (2007)" ', 'UNLINKED: "Lee 2011" (¶2) ']
+
+
+def test_a_citation_in_a_HYPERLINK_field_is_still_a_linked_one():
+    """The other direction, in the three shapes the instruction takes:
+    whole, split across runs the way Word splits it, and nested inside
+    the reference manager's own field."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    split = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+             '<w:r><w:instrText xml:space="preserve"> HYPER</w:instrText>'
+             '</w:r><w:r><w:instrText xml:space="preserve">LINK \\l "Lee2011"'
+             ' </w:instrText></w:r>'
+             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+             + run("(Lee 2011)")
+             + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    nested = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+              '<w:r><w:instrText> ADDIN ZOTERO_ITEM </w:instrText></w:r>'
+              '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+              + field('HYPERLINK \\l "Sen1985"', "Sen (1985)")
+              + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("As "), field('HYPERLINK \\l "Kanbur2007"',
+                                 "Kanbur (2007)"),
+               run(" argues, "), split, run(" agrees and "), nested,
+               run(" too."))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J."))
+        + para(run("Lee, A. (2011). T. J."))
+        + para(run("Sen, A. (1985). T. J.")))
+
+    _, stats = audit_links(parts)
+
+    assert (stats["mentions"], stats["mentions_linked"],
+            stats["unlinked"]) == (3, 3, 0)
+
+
+def test_the_BUILDERS_mask_still_covers_every_field():
+    """`link_all`, `link_rest` and `crossrefs` ask the mask where a link
+    may be WRITTEN, and the result of a TOC, a REF or a reference
+    manager's field is not such a place: the field's next update
+    replaces it. That answer does not move."""
+    from conftest import field, para, run
+
+    from docxkit.citations import masked_visible_text
+
+    p = para(run("As "), field("ADDIN ZOTERO_ITEM", "Kanbur (2007)"),
+             run(" and "), field('HYPERLINK \\l "x"', "Lee"))
+
+    assert masked_visible_text(p) == (
+        "As " + "\x00" * 13 + " and " + "\x00" * 3)
+    assert masked_visible_text(p, links_only=True) == (
+        "As Kanbur (2007) and " + "\x00" * 3)
+
+
+def test_a_surname_that_STARTS_with_Eq_is_not_an_equation():
+    """Every bookmark beginning "Eq" was filed as an equation's and
+    taken out of the reference marks, so `link_all`'s own pair for
+    "Equinor. (2020)" came back as MISSING REF for `Equinor2020txt` and
+    CITE WITHOUT REF for `Equinor2020`, under "2 equation bookmarks"."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Equinor (2020) reports and Smith (2019) agrees."))
+        + para(run("References"))
+        + para(run("Equinor. (2020). Energy Perspectives. Stavanger."))
+        + para(run("Smith, A. (2019). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["ref_bookmarks"], stats["cite_bookmarks"],
+            stats["eq_bookmarks"]) == (2, 2, 0)
+
+
+@pytest.mark.parametrize(("name", "equation"), [
+    ("Eq1", True), ("Eq12", True), ("Eq_3", True), ("EqA1", True),
+    ("Eq3txt", True), ("Equation7", True),
+    ("Eq2020", True),            # equation 2020 before a surname "Eq"
+    ("Equ2020", False),          # three letters and a year: a key
+    ("Equinor2020", False), ("Equinor2020txt", False),
+    ("Equifax2019a_2", False),
+    ("Smith2019", False), ("_Eq1", False),
+])
+def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
+    from docxkit._cite_audit import _equation_mark
+
+    assert _equation_mark(name) is equation
+
+
+def test_a_marker_an_entry_LICENSES_is_that_entrys_before_any_prefix():
+    """`EC2020` is the European Commission's by its initials — a key the
+    builder links by — and it is also the first two letters of
+    "Eckstein". The owner was the sole entry whose surname STARTS with
+    the name's letters, so the audit gave it to Eckstein."""
+    from docxkit._cite_audit import _marker_owner
+    from docxkit.citations import parse_reference
+
+    eckstein = parse_reference("Eckstein, Z. (2020). T. J.")
+    commission = parse_reference(
+        "European Commission. (2020). Report. Brussels.")
+    assert eckstein is not None and commission is not None
+    entries = [eckstein, commission]
+
+    assert _marker_owner("EC2020", entries) is commission
+    assert _marker_owner("EC2020txt", entries) is commission
+    # the prefix still speaks where nothing is licensed outright…
+    assert _marker_owner("Eck2020", entries) is eckstein
+    assert _marker_owner("EC2020", [eckstein]) is eckstein
+    # …and a name two entries license is still nobody's
+    other = parse_reference("Economic Council. (2020). Report. Paris.")
+    assert other is not None
+    assert _marker_owner("EC2020", [*entries, other]) is None
+
+
+def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():
+    """What the wrong owner printed, on a pair that was whole: MISPLACED
+    MARKER for `EC2020` "but its entry is" Eckstein's paragraph — and
+    Eckstein's own citation, linked nowhere, counted as a later mention
+    of a linked work."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("The "),
+               _mark("EC2020txt", 3,
+                     _link("EC2020", "European Commission (2020)")),
+               run(" and Eckstein (2020) agree."))
+        + para(run("References"))
+        + para(run("Eckstein, Z. (2020). T. J."))
+        + para(_mark("EC2020", 5),
+               _link("EC2020txt", "European Commission. (2020)"),
+               run(". Report. Brussels.")))
+
+    issues, stats = audit_links(parts)
+
+    assert [i[:35] for i in issues] == [
+        'UNLINKED: "Eckstein (2020)" (¶2) — '], issues
+    assert (stats["unlinked"], stats["later_unlinked"]) == (1, 0)
+
+
+_TRACKED = 'w:id="900" w:author="A" w:date="2026-01-01T00:00:00Z"'
+_KANBUR_RUN = '<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr>'
+_GONE = {
+    "deleted": (f"<w:del {_TRACKED}>"
+                '<w:hyperlink w:anchor="Kanbur2007">' + _KANBUR_RUN
+                + "<w:delText>Kanbur (2007)</w:delText></w:r></w:hyperlink>"
+                "</w:del>"),
+    "moved away": (f"<w:moveFrom {_TRACKED}>"
+                   '<w:hyperlink w:anchor="Kanbur2007">' + _KANBUR_RUN
+                   + "<w:t>Kanbur (2007)</w:t></w:r></w:hyperlink>"
+                   "</w:moveFrom>"),
+    "moved away, as a field": None,     # built below: it needs `_field`
+}
+
+
+@pytest.mark.parametrize("how", sorted(_GONE))
+def test_a_link_in_text_that_is_LEAVING_is_not_the_first_mention(how):
+    """LATE MARKER asks whether the work is linked in a paragraph before
+    the one holding its `<Key>txt`, and took the first link to the key
+    wherever it stood — inside a tracked deletion too. The author
+    deleted the earlier mention; the marker is on the first one LEFT,
+    which is where it belongs, and the audit said it was late. The
+    mention scan beside it already holds that a link inside deleted
+    text is not a link."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    gone = _GONE[how] or (f"<w:moveFrom {_TRACKED}>"
+                          + _field("Kanbur2007", "Kanbur (2007)")
+                          + "</w:moveFrom>")
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Start. "), gone, run(" Middle."))
+        + para(run("As "),
+               _mark("Kanbur2007txt", 7,
+                     _link("Kanbur2007", "Kanbur (2007)")),
+               run(" shows."))
+        + para(run("References"))
+        + para(_mark("Kanbur2007", 8),
+               _link("Kanbur2007txt", "Kanbur, R. (2007)"),
+               run(". T. J.")))
+
+    issues, _ = audit_links(parts)
+
+    assert issues == []
+
+
+def test_a_LIVE_earlier_link_is_still_a_LATE_MARKER():
+    from conftest import ins, make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Start. "), ins("new "),
+               _link("Kanbur2007", "Kanbur (2007)"), run(" Middle."))
+        + para(run("As "),
+               _mark("Kanbur2007txt", 7,
+                     _link("Kanbur2007", "Kanbur (2007)")),
+               run(" shows."))
+        + para(run("References"))
+        + para(_mark("Kanbur2007", 8),
+               _link("Kanbur2007txt", "Kanbur, R. (2007)"),
+               run(". T. J.")))
+
+    issues, _ = audit_links(parts)
+
+    (late,) = issues
+    assert late.startswith("LATE MARKER: 'Kanbur2007txt' sits at ¶3 but "
+                           "'Kanbur2007' is linked first at ¶2"), late
 
 
 # --- _span_findings ----------------------------------------------------------
@@ -206,6 +616,62 @@ def test_span_findings_says_WHICH_WAY_off_a_label_it_can_find_once():
     assert "reached past its mention" in found["Mod1986"].message
     assert found["Mod1986"].extra == ""
     assert f'"{long[:48]}"' in found["Oecd2019"].message
+
+
+def test_the_TILES_of_a_narrative_year_list_are_not_unbalanced_spans():
+    """"Sen (1985, 1992)" is two works, and the grammar cuts it at the
+    comma on purpose — "Sen (1985" and "1992)" — because two links over
+    the same words would be a DOUBLED LINK. `link_all` writes exactly
+    that, and this audit then called both links damaged: two findings a
+    paper could not clear, on the builder's own output."""
+    from conftest import make_parts, note, notes, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run("Sen (1985, 1992) argued this, and Rowe (1987, 1990, "
+                 "1997) agreed."))
+        + para(run("References"))
+        + "".join(para(run(f"Rowe, J. ({y}). T. J."))
+                  for y in (1987, 1990, 1997))
+        + "".join(para(run(f"Sen, A. ({y}). T. J.")) for y in (1985, 1992)),
+        footnotes=notes("footnotes",
+                        note("See Deaton (2013, 2015) on this.")))
+    link_all(parts)
+
+    issues, _ = audit_links(parts)
+
+    assert [i for i in issues if i.startswith("UNBALANCED")] == []
+
+
+@pytest.mark.parametrize(("text", "label"), [
+    ("As Sen (1985, 1992) argued", "Sen (1985"),
+    ("As Sen (1985, 1992) argued", "1992)"),
+    ("Rowe (1987, 1990, 1997) agreed", "Rowe (1987"),
+    ("Rowe (1987, 1990, 1997) agreed", "1997)"),
+    ("Sen (1985a,1985b) argued", "1985b)"),
+])
+def test_a_tile_is_known_by_the_YEAR_LIST_around_it(text, label):
+    from docxkit._cite_grammar import year_list_tile
+
+    assert year_list_tile(text, label)
+
+
+@pytest.mark.parametrize(("text", "label"), [
+    # the damage the finding exists for: nothing but ")" follows
+    ("Modigliani (1986) and then", "Modigliani (1986"),
+    ("see (Klimaviciute and Pestieau 2023) here", "Pestieau 2023)"),
+    # a locator is not a second work
+    ("Sen (1999, 45) wrote", "Sen (1999"),
+    # the label must END at the year, and open nothing else
+    ("Sen (1985, 1992) argued", "As (Sen (1985"),
+    ("a list (1985, 1992) of years", "92)"),
+    ("no such label here (1985, 1992)", "Sen (1985"),
+])
+def test_what_is_NOT_a_tile_is_still_reported(text, label):
+    from docxkit._cite_grammar import year_list_tile
+
+    assert not year_list_tile(text, label)
 
 
 # --- the whole audit, where a rule reads the document ------------------------

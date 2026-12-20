@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from ._cite_audit import _BOOKMARK_NAME_RE, _KEY_SHAPE_RE, _name_runs
 from ._cite_grammar import (
     _DEFAULT_HEADINGS,
-    _LEAD,
-    _REF_YEAR_RE,
     IGNORED_LEADS,
     Reference,
+    _answers,
+    _ascii_stem,
     _reads_as_prose,
+    _staying_text,
+    _stems,
     citations_clear_of,
     extend_to_name,
     find_citations,
@@ -56,8 +58,6 @@ from .errors import AnchorError
 
 # --------------------------------------------------- the link BUILDER ---
 
-_ACRONYM_RE = re.compile(r"\(([A-Z]{2,})\)")
-
 #: Word's hard limit on a bookmark NAME. Anything longer is truncated on
 #: save without retargeting the anchors that point at it.
 WORD_BOOKMARK_LIMIT = 40
@@ -85,46 +85,6 @@ def _hoist_tracked_links(parts: Parts) -> None:
         new, hoisted = hoist_links_out_of_tracked(xml, others)
         if hoisted:
             parts[name] = new.encode("utf-8")
-
-
-#: Cyrillic -> Latin, enough for the Russian and Kazakh names these papers
-#: cite. Not a standard transliteration: it exists so a bookmark name has
-#: Latin letters to be built from.
-_CYRILLIC = {
-    "А": "A", "Б": "B", "В": "V", "Г": "G", "Д": "D", "Е": "E", "Ж": "Zh",
-    "З": "Z", "И": "I", "К": "K", "Л": "L", "М": "M", "Н": "N", "О": "O",
-    "П": "P", "Р": "R", "С": "S", "Т": "T", "У": "U", "Ф": "F", "Х": "Kh",
-    "Ц": "Ts", "Ч": "Ch", "Ш": "Sh", "Щ": "Shch", "Ъ": "", "Ы": "Y",
-    "Ь": "", "Э": "E", "Ю": "Yu", "Я": "Ya",
-    "Ә": "A", "Ғ": "G", "Қ": "K", "Ң": "N", "Ө": "O", "Ұ": "U", "Ү": "U",
-    "Һ": "H", "І": "I", "Є": "Ye", "Ї": "Yi",
-}
-_CYRILLIC.update({k.lower(): v.lower() for k, v in list(_CYRILLIC.items())})
-
-
-def _ascii_stem(surname: str) -> str:
-    """The Latin letters a bookmark name is built from.
-
-    Stripping non-ASCII outright gave "Aczél" the stem "Aczl", and a Cyrillic
-    institution no stem at all — so its name became the bare year, "2026",
-    which :data:`_KEY_SHAPE_RE` does not accept as a key. :func:`link_all` then
-    failed to recognise its own marker on the next run and minted "2026_2",
-    then "2026_3": the pass advertises idempotency and quietly lost it.
-
-    Accents fold and Cyrillic transliterates, so the stem is stable and still
-    readable. A surname with no Latin letters at all falls back to "Ref", which
-    is key-shaped and therefore reusable.
-    """
-    out = []
-    for ch in unicodedata.normalize("NFKD", surname):
-        if unicodedata.combining(ch):
-            continue
-        out.append(_CYRILLIC.get(ch, ch))
-    # LETTERS only: _KEY_SHAPE_RE's alpha group is [A-Za-z][A-Za-z.]*, so a
-    # digit anywhere in the stem costs the name its key shape — which is the
-    # whole point of having one.
-    stem = re.sub(r"[^A-Za-z]", "", "".join(out))
-    return stem or "Ref"
 
 
 def _own_bookmark(para_xml: str, r: Reference, before: str = "") -> str | None:
@@ -198,35 +158,6 @@ def _foreign_bookmark(names: list[str], r: Reference,
     return None
 
 
-#: The particles a surname may OPEN on, in either case: the entry says
-#: "Van der Linden", the text "van der Linden", and a key often drops them.
-_LEADING_PARTICLES_RE = re.compile(rf"^(?:(?:{_LEAD}|della)\s+)+",
-                                   re.IGNORECASE)
-
-
-def _stems(r: Reference) -> set[str]:
-    """The spellings a bookmark may file this work's surname under.
-
-    BOTH stems: the current one, and the strip-only stem earlier runs
-    minted. A document linked before `_ascii_stem` existed carries
-    «Aczl1966», and recognising only «Aczel» would orphan it and mint a
-    second marker.
-
-    And each of them for the surname WITHOUT its leading particles too.
-    Misconceptions files "Van der Linden, S. (2015)" as ``Linden2015``,
-    the usual citation-key habit, and with only «vanderlinden» to go on
-    the entry's own bookmark was not recognised: a whole-document pass
-    minted a second one beside it, and ``only=["Linden2015"]`` selected
-    nothing and said nothing (BACKLOG, 2026-10-25; filed as a case
-    mismatch, which it was not — "Van" and "van" fail alike).
-    """
-    out: set[str] = set()
-    for name in {r.surname, _LEADING_PARTICLES_RE.sub("", r.surname)}:
-        out |= {_ascii_stem(name).casefold(),
-                re.sub(r"[^0-9A-Za-z]", "", name).casefold()}
-    return out
-
-
 def _names_work(name: str, r: Reference, stems: set[str]) -> bool:
     """Does this bookmark NAME name this work — in either end's form?
 
@@ -276,53 +207,6 @@ def _entry_of(twin: str, rule: tuple[str, str] | None) -> str | None:
         return twin[:-3] if twin.endswith("txt") else None
     was, now = rule
     return was + twin[len(now):] if twin.startswith(now) else None
-
-
-def _entry_keys(r: Reference) -> set[str]:
-    """Every citation key this entry can answer to.
-
-    Beyond the canonical key, an entry licenses (found on LE le15 and
-    API10):
-
-    - the acronym it names itself by — "Health Promotion Board (HPB).
-      (2023)." is what "(HPB 2023)" cites;
-    - its all-caps lead token — "UNDP (United Nations Development
-      Programme). (2025)." files under the acronym itself, which falls
-      out of the word-run rule below rather than needing its own;
-    - its own initialism — "United Nations, Department of..." is cited
-      "(UN 2024)" and "World Health Organization" "(WHO 2015)"; the
-      reader connects those without a map, so the audit must too;
-    - every word RUN of a multi-word institutional name, because the
-      citation grammar refuses free capitalised adjacency (or "As
-      Smith" would be a surname): a narrative "World Bank (2025a)" is
-      captured as "Bank (2025a)", and "(World Bank 2024)" must find
-      the entry filed under "World Bank Group".
-
-    An abbreviation that is neither named nor an initialism — a paper
-    citing "(GoK 2021)" for "Government of Kazakhstan" — stays a
-    finding; that map is the paper's, passed via ``aliases``.
-    """
-    keys = {r.key}
-    m = _REF_YEAR_RE.search(r.text)
-    head = r.text[:m.start()] if m else r.text
-    for acro in _ACRONYM_RE.findall(head):
-        keys.add(key_for(acro, r.year))
-    words = r.surname.split()
-    # The all-caps lead token needs no rule of its own. It had one, and
-    # four mutants lived in it because it could not change the answer:
-    # with a single word `words[0]` IS the surname, so its key is
-    # `r.key`; with more, the word RUN at i=0, j=1 is exactly that word.
-    # Found the same way as `label_extent`'s dead leftward walk
-    # (2026-08-16), and `test_an_ALL_CAPS_lead_token_is_a_key_of_its_own`
-    # holds the behaviour it was meant to provide.
-    if len(words) > 1:
-        for i in range(len(words)):
-            for j in range(i + 1, len(words) + 1):
-                keys.add(key_for(" ".join(words[i:j]), r.year))
-        initials = "".join(w[0] for w in words if w[0].isupper())
-        if len(initials) >= 2:
-            keys.add(key_for(initials, r.year))
-    return keys
 
 
 @dataclass
@@ -648,12 +532,39 @@ def _wanted(only: Collection[str] | None, entries: list[Reference],
                 | {s + r.year for s in _stems(r)}) & asked}
 
 
+class _Planned(NamedTuple):
+    """One mention the scan decided to wire, and WHERE it found it.
+
+    `at` is the mention's offset in the paragraph's visible text. The
+    plan carried the words alone until 2026-12-20, and the wiring looked
+    for them again: the first run of those characters is not the
+    citation the scan read when another work's citation ends in them —
+    "(Lee and Smith 2020)" ahead of "(Smith 2020)", "McDonald (2020)"
+    ahead of "Donald (2020)" — so the link and the `<Key>txt` bookmark
+    went on the tail of the other work, and the report said linked.
+    An offset survives the wiring of its neighbours: a wrap adds markup
+    and no visible character.
+
+    An EMPTY `cite` is the repair of a half-linked mention (see
+    :func:`_wire_mentions`): the link is there, so there is no place to
+    find, and `at` stays -1.
+    """
+
+    cite: str
+    name: str
+    at: int = -1
+
+
+#: paragraph index -> the mentions to wire in it, in reading order
+_Plan = dict[int, list[_Planned]]
+
+
 def _plan_notes(notes: dict[str, str],
                 scan: Callable[[list[re.Match[str]],
-                                dict[int, list[tuple[str, str]]],
+                                _Plan,
                                 tuple[int, int] | None], None],
                 ) -> tuple[dict[str, list[re.Match[str]]],
-                           dict[str, dict[int, list[tuple[str, str]]]]]:
+                           dict[str, _Plan]]:
     """Each note part's paragraphs, and the plan `scan` makes for them.
 
     No `skip`: a note holds mentions and never the reference block, so
@@ -662,7 +573,7 @@ def _plan_notes(notes: dict[str, str],
     """
     paras = {name: list(PARA_RE.finditer(xml)) if xml else []
              for name, xml in notes.items()}
-    plans: dict[str, dict[int, list[tuple[str, str]]]] = {
+    plans: dict[str, _Plan] = {
         name: {} for name, _ in _NOTE_PARTS}
     for name, _ in _NOTE_PARTS:
         scan(paras[name], plans[name], None)
@@ -671,7 +582,7 @@ def _plan_notes(notes: dict[str, str],
 
 def _rebuild_notes(notes: dict[str, str],
                    note_paras: dict[str, list[re.Match[str]]],
-                   note_plans: dict[str, dict[int, list[tuple[str, str]]]],
+                   note_plans: dict[str, _Plan],
                    rebuild: Callable[[int, str, str], str]) -> None:
     """Rewrite each note part bottom-up, from the plan made for it.
 
@@ -742,20 +653,27 @@ class _Mentions:
                               for ref in refs)
 
     def scan(self, matches: list[re.Match[str]],
-             into: dict[int, list[tuple[str, str]]],
+             into: _Plan,
              skip: tuple[int, int] | None) -> None:
         for i, m in enumerate(matches):
             if skip and skip[0] <= i <= skip[1]:
                 continue
-            text = visible_text(m.group(0))
-            # What is already a link here, by the words it shows. A
-            # citation inside one must not be wrapped again: nesting is
-            # exactly the shape `audit_links` calls DOUBLED LINK, and
-            # the click goes to the OUTER link, so the new one is both
-            # invisible and wrong. The audit knows the defect; the
-            # writer should not be able to create it (AFI r4 batch 23,
-            # 33 of them in one pass).
-            labelled = [label for _a, label in internal_links(m.group(0))]
+            # Less what a tracked move is taking away: `_staying_text`.
+            text = _staying_text(m.group(0))
+            # What is already a link here, by WHERE it sits. A citation
+            # inside one must not be wrapped again: nesting is exactly
+            # the shape `audit_links` calls DOUBLED LINK, and the click
+            # goes to the OUTER link, so the new one is both invisible
+            # and wrong. The audit knows the defect; the writer should
+            # not be able to create it (AFI r4 batch 23, 33 of them in
+            # one pass).
+            #
+            # By place and not by the words a link shows: "Smith 2020"
+            # is a substring of the label "Lee and Smith 2020", and
+            # asked of the label a new "(Smith 2020)" beside that link
+            # was refused as nested, its key claimed, and the work left
+            # unlinked for good (review, 2026-12-20).
+            masked = masked_visible_text(m.group(0))
             for found in find_citations(text, self._surnames()):
                 c = resolve_lead(found, known=self.answers,
                                  ignore=self.ignored)
@@ -778,11 +696,8 @@ class _Mentions:
                 hits = self.by_key[key]
                 if len(hits) > 1:
                     self.report.unmatched.append(
-                        f"{text[c.start:c.end]!r} (¶{i + 1}) matches "
-                        f"{len(hits)} entries "
-                        f"({hits[0].surname} {hits[0].year}) "
-                        f"-- give them 'a'/'b' year suffixes to tell them "
-                        f"apart")
+                        f"{text[c.start:c.end]!r} (¶{i + 1}) "
+                        + _ambiguity(hits))
                     continue
                 self.claimed.add(key)
                 name = self.names[hits[0].index]
@@ -793,7 +708,7 @@ class _Mentions:
                 # is `already`, not a refusal. What is left here is a
                 # citation sitting inside SOMEBODY ELSE'S link.
                 cited = text[c.start:c.end]
-                if any(cited in label for label in labelled):
+                if "\x00" in masked[c.start:c.end]:
                     # HALF-LINKED, and not the same thing as skipped.
                     # `unmarked` says a link DEMANDS this work's in-text
                     # twin and no such bookmark exists — the state an
@@ -809,7 +724,7 @@ class _Mentions:
                     # `citations` reports BROKEN LINK, `link_all` reports
                     # a benign skip, and both exit 0 (Aging_Well, R11).
                     if name in self.unmarked:
-                        into.setdefault(i, []).append(("", name))
+                        into.setdefault(i, []).append(_Planned("", name))
                         continue
                     self.report.skipped.append(
                         f"{cited!r} (\u00b6{i + 1}) is already inside a "
@@ -817,10 +732,31 @@ class _Mentions:
                         f"another, and the click goes to the outer one")
                     continue
                 c = extend_to_name(text, c, hits[0].surname)
-                into.setdefault(i, []).append((text[c.start:c.end], name))
+                into.setdefault(i, []).append(
+                    _Planned(text[c.start:c.end], name, c.start))
 
 
-def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
+def _ambiguity(hits: list[Reference]) -> str:
+    """What a report says of a citation several entries answer to.
+
+    One wording for both passes, because `link_rest` had none: it kept
+    one entry per key and linked to it (review, 2026-12-20).
+
+    Two entries under ONE key want a year letter. Two under different
+    keys, reached through a short form both license, do not: the remedy
+    there is to write the name out, or to tell the pass which is meant.
+    """
+    if len({r.key for r in hits}) == 1:
+        return (f"matches {len(hits)} entries "
+                f"({hits[0].surname} {hits[0].year}) "
+                f"-- give them 'a'/'b' year suffixes to tell them apart")
+    named = "; ".join(f"{r.surname} {r.year}" for r in hits)
+    return (f"matches {len(hits)} entries ({named}) -- the short form "
+            f"names more than one work: cite the one meant by its full "
+            f"name, or map it with `aliases`")
+
+
+def _wire_mentions(para: str, items: list[_Planned], *, at: str,
                    twin_name: dict[str, str], bids: Iterator[int],
                    report: LinkAllReport) -> str:
     """Wire this paragraph's planned mentions, and say which kind each was.
@@ -839,18 +775,29 @@ def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
     it is a repair and is counted as one: nothing new points anywhere,
     and something that already pointed somewhere can be followed back
     again.
+
+    BOTH HALVES OR NEITHER. The bookmark can refuse after the link is
+    written — a later mention in the paragraph already links to the
+    entry, say, so there are now two and it will not choose — and the
+    paragraph carrying the new link was kept: the report said skipped,
+    the file had a forward link with no twin and no back-link, and the
+    next run read the work as already linked (review, 2026-12-20). Each
+    mention is built on a copy and adopted only when both steps held.
     """
-    for cite, name in items:
+    for cite, name, found_at in items:
         repeats = 0
+        wired = para
         try:
             if cite:
-                para, repeats = _link_first_plain(para, cite, name)
-            para = wrap_link_in_bookmark(
-                para, name, twin_name[name], next(bids),
+                wired, repeats = _link_first_plain(
+                    wired, cite, name, found_at)
+            wired = wrap_link_in_bookmark(
+                wired, name, twin_name[name], next(bids),
                 which="first" if repeats else "only")
         except AnchorError as exc:
             report.skipped.append(f"{cite!r} {at}: {exc}")
             continue
+        para = wired
         where = report.linked if cite else report.repaired
         where.append(f"{name} @ {at}" + (
             f" (the first of {repeats + 1} in the paragraph)"
@@ -858,8 +805,9 @@ def _wire_mentions(para: str, items: list[tuple[str, str]], *, at: str,
     return para
 
 
-def _link_first_plain(para: str, cite: str, name: str) -> tuple[str, int]:
-    """Link the FIRST plain occurrence of `cite`; say how many follow it.
+def _link_first_plain(para: str, cite: str, name: str,
+                      at: int) -> tuple[str, int]:
+    """Link the plain `cite` the scan found at `at`; say how many follow.
 
     A first mention is not ambiguous because the paragraph repeats it:
     the first in document order is the first mention. Refusing it, as a
@@ -867,13 +815,19 @@ def _link_first_plain(para: str, cite: str, name: str) -> tuple[str, int]:
     for it was then removed as dangling — a reworded introduction that
     named "Lokshin (2026)" twice lost its link both ways
     (LFP_Inflows_ECA, 2026-11-12). The repeats are `link_rest`'s.
+
+    AT THE OFFSET, not at the first run of the same characters: see
+    :class:`_Planned`. What stands there must still be the citation and
+    still be plain — anything else means the paragraph is not the one
+    the scan read, and a link written on a guess is the defect.
     """
     plain = masked_visible_text(para)
-    first = plain.find(cite)
-    if first < 0:
-        return link_in_para(para, cite, name), 0    # says why it cannot
-    return (wrap_visible_span(para, first, first + len(cite), name),
-            plain.count(cite) - 1)
+    end = at + len(cite)
+    if at < 0 or plain[at:end] != cite:
+        raise AnchorError(
+            f"link_all: {cite!r} is not plain text at offset {at} of "
+            f"({visible_text(para)[:40]!r})")
+    return wrap_visible_span(para, at, end, name), plain.count(cite, end)
 
 
 def link_all(parts: Parts, *,
@@ -959,12 +913,7 @@ def link_all(parts: Parts, *,
     names, twin_name, demanded = _bookmark_names(
         entries, paras, gaps, taken=taken, naming=naming, report=report,
         targeted=linked_anchors)
-    answers: dict[str, str] = {}
-    by_key: dict[str, list[Reference]] = {}
-    for r in entries:
-        by_key.setdefault(r.key, []).append(r)
-        for k in _entry_keys(r):
-            answers.setdefault(k, r.key)
+    answers, by_key = _answers(entries)
 
     # The whole reference block is read either way: `only` decides what
     # is WRITTEN, not what is understood, and the block's bounds below
@@ -983,7 +932,7 @@ def link_all(parts: Parts, *,
     head_idx = min(r.index for r in entries)
     last_idx = max(r.index for r in entries)
     claimed: set[str] = set()
-    plan: dict[int, list[tuple[str, str]]] = {}       # para -> [(cite, name)]
+    plan: _Plan = {}       # para -> [(cite, name)]
     by_label = {label: name for name, label in _NOTE_PARTS}
 
     # A work whose in-text twin is DEMANDED by a link and does not
@@ -1221,16 +1170,16 @@ def link_rest(parts: Parts, *,
     if not entries:
         report.skipped.append("no reference section found")
         return report
-    names = _entry_names_from_document(doc, entries, paras)
+    # By ENTRY, not by key: two entries under one surname and year carry
+    # two names, and a mapping keyed by `r.key` keeps the last of them —
+    # which is the entry every "(Smith 2020)" was then linked to, the
+    # choice `link_all` had refused to make a moment before.
+    names = {r.index: own for r, own in _own_bookmarks(doc, entries, paras)}
     if not names:
         report.skipped.append(
             "entries carry no bookmarks — run link_all first")
         return report
-    answers: dict[str, str] = {}
-    by_key = {r.key: r for r in entries}
-    for r in entries:
-        for k in _entry_keys(r):
-            answers.setdefault(k, r.key)
+    answers, by_key = _answers(entries)
     head_idx = min(r.index for r in entries)
     last_idx = max(r.index for r in entries)
     # What the ENTRIES say the surnames are. The in-text grammar
@@ -1238,7 +1187,14 @@ def link_rest(parts: Parts, *,
     # guess at one; told, it matches "de São José et al. (2019)"
     # whole instead of linking "José et al. (2019)" and leaving the
     # rest of the name black.
-    surnames = tuple({r.surname for r in entries})
+    #
+    # `known_surnames`, as `link_all` and the audit ask it: the lead
+    # surnames AND each co-author's of two words. This pass kept the
+    # lead surnames alone after the other two were given the reader
+    # (2026-12-15), so a later "Ajwad and Berger Gonzalez (2018)" was
+    # read as "Gonzalez (2018)" here and nowhere else — reported
+    # unmatched, or linked to a Gonzalez the list also holds.
+    surnames = known_surnames(entries)
 
     def rewrite(part: str, matches: list[re.Match[str]],
                 skip: tuple[int, int] | None, where: str) -> str:
@@ -1247,7 +1203,7 @@ def link_rest(parts: Parts, *,
                 continue
             para = matches[i].group(0)
             masked = masked_visible_text(para)
-            text = visible_text(para)
+            text = _staying_text(para)
             todo: list[tuple[int, int, str]] = []
             for found in citations_clear_of(text, masked, surnames):
                 c = resolve_lead(found, known=answers, ignore=ignored)
@@ -1259,7 +1215,13 @@ def link_rest(parts: Parts, *,
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1})")
                     continue
-                name = names.get(key)
+                hits = by_key[key]
+                if hits[1:]:              # more than one entry answers
+                    report.unmatched.append(
+                        f"{text[c.start:c.end]!r} ({where}{i + 1}) "
+                        + _ambiguity(hits))
+                    continue
+                name = names.get(hits[0].index)
                 if name is None:
                     report.skipped.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1}): entry "
@@ -1268,7 +1230,7 @@ def link_rest(parts: Parts, *,
                 # Widen over the institution's name, but not into an
                 # existing link: the narrow span already cleared the mask,
                 # so falling back to it links less prettily, never worse.
-                wide = extend_to_name(text, c, by_key[key].surname)
+                wide = extend_to_name(text, c, hits[0].surname)
                 if "\x00" not in masked[wide.start:wide.end]:
                     c = wide
                 todo.append((c.start, c.end, name))
@@ -1291,6 +1253,59 @@ def link_rest(parts: Parts, *,
     parts[DOCUMENT] = doc.encode("utf-8")
     _hoist_tracked_links(parts)
     return report
+
+
+def _less_scaffolding(xml: str) -> str:
+    """`xml` without the runs that hold a field marker or instruction."""
+    return RUN_RE.sub(
+        lambda rm: ("" if ("<w:fldChar" in rm.group(0)
+                           or "<w:instrText" in rm.group(0))
+                    else rm.group(0)), xml)
+
+
+def _unwrap_field_links(xml: str,
+                        anchor_re: re.Pattern[str]) -> tuple[str, int]:
+    """One pass of :func:`unlink_by_anchor` over the FIELD form.
+
+    Each matching field is widened to whole runs; its own scaffolding
+    goes — the runs up to and including its ``separate``, and the run of
+    its ``end`` — and what it SHOWED stays exactly as it was.
+
+    Paired by depth (:func:`_xml.fields`), and the result kept whole,
+    because a label can hold a field of its own: a linked caption number
+    is a SEQ inside the HYPERLINK. Read begin-to-first-end, the link
+    stopped at the SEQ's ``end``; every marker and instruction in that
+    span was dropped, so the number went static and the HYPERLINK's own
+    ``end`` was left in the paragraph with no ``begin`` (review,
+    2026-12-20).
+    """
+    from ._xml import INSTR_ANCHOR_RE, fields
+    from .edit import _drop_link_style
+    close = "</w:r>"
+    out: list[str] = []
+    pos = n = 0
+    for f in fields(xml):
+        am = INSTR_ANCHOR_RE.search(f.instr)
+        if f.end < 0 or am is None or not anchor_re.search(am.group(1)):
+            continue
+        s = run_open_before(xml, f.start)
+        e = xml.find(close, f.end)
+        if s < 0 or e < 0 or s < pos:      # the last: nested in one taken
+            continue
+        e += len(close)
+        shown = (e, e)                     # no result: all of it scaffolding
+        if f.result is not None:
+            end_at = xml.rindex("<w:fldChar", f.start, f.end)
+            first = xml.index(close, end_at - len(f.result)) + len(close)
+            shown = (first, max(first, run_open_before(xml, end_at)))
+        out.append(xml[pos:s])
+        out.append(_drop_link_style(
+            _less_scaffolding(xml[s:shown[0]]) + xml[shown[0]:shown[1]]
+            + _less_scaffolding(xml[shown[1]:e])))
+        pos = e
+        n += 1
+    out.append(xml[pos:])
+    return "".join(out), n
 
 
 def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
@@ -1317,13 +1332,7 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     formatting decision, not a linking one.
     """
     anchor_re = re.compile(pattern)
-    from ._xml import (
-        _FIELD_RE,
-        _HYPERLINK_EL_RE,
-        _HYPERLINK_GHOST_RE,
-        INSTR_ANCHOR_RE,
-        INSTR_RE,
-    )
+    from ._xml import _HYPERLINK_EL_RE, _HYPERLINK_GHOST_RE
     from .edit import _drop_link_style
     unwrapped = 0
 
@@ -1345,31 +1354,12 @@ def unlink_by_anchor(xml: str, pattern: str) -> tuple[str, int, int]:
     xml = _HYPERLINK_EL_RE.sub(_unwrap, xml)
     xml = _HYPERLINK_GHOST_RE.sub(_drop_ghost, xml)
 
-    # field form: widen each matching span to whole runs, then drop the
-    # scaffolding runs (fldChar, instrText) and keep the label runs
-    out: list[str] = []
-    pos = 0
-    for m in _FIELD_RE.finditer(xml):
-        instr = html.unescape("".join(INSTR_RE.findall(m.group(1))))
-        am = INSTR_ANCHOR_RE.search(instr)
-        if am is None or not anchor_re.search(am.group(1)):
-            continue
-        s = run_open_before(xml, m.start())
-        e = xml.find("</w:r>", m.end())
-        if s < 0 or e < 0 or s < pos:      # pragma: no cover - defensive
-            continue
-        e += len("</w:r>")
-        span = RUN_RE.sub(
-            lambda rm: ("" if ("<w:fldChar" in rm.group(0)
-                               or "<w:instrText" in rm.group(0))
-                        else rm.group(0)),
-            xml[s:e])
-        out.append(xml[pos:s])
-        out.append(_drop_link_style(span))
-        pos = e
-        unwrapped += 1
-    out.append(xml[pos:])
-    xml = "".join(out)
+    # The field form, a pass at a time: a matching link inside another
+    # matching link's label overlaps it, and is taken on the next pass.
+    n = -1
+    while n:
+        xml, n = _unwrap_field_links(xml, anchor_re)
+        unwrapped += n
 
     removed = 0
     for bm in list(re.finditer(

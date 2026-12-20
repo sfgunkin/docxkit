@@ -71,9 +71,20 @@ _SURNAME = (rf"\b(?:{_PREFIX}\s+|{_LEAD}\s+)*{_NAME}"
 # citation was invisible to the finder. :func:`lead_surname` drops the
 # suffix again for the key; the SPAN keeps it, because it is what the
 # sentence says.
+#
+# The word that joins the last author on, and the phrase that stands for
+# the rest of them — each with its Russian twin, "и" and "и др.". The
+# entry reader has split a Russian author field on "и" since it learned
+# Cyrillic (`_AUTHOR_SEP_RE`), and the in-text grammar joined on "and"
+# and "&" alone: "(Иванов и Петров 2021)" was a citation of Петров, a
+# work the list does not hold, and Иванов's entry had no mention
+# (review, 2026-12-20). ONE spelling of each, for the four patterns
+# that have to agree on where an author ends.
+_AND = r"(?:and|&|и)"
+_ET_AL = r"(?:et\s+al|и\s+др)"
 _AUTHORS = (rf"{_SURNAME}"
-            r"(?:\s+et\s+al\.?)?"
-            rf"(?:(?:,\s+|,?\s+(?:and|&)\s+){_SURNAME})*"
+            rf"(?:\s+{_ET_AL}\.?)?"
+            rf"(?:(?:,\s+|,?\s+{_AND}\s+){_SURNAME})*"
             r"(?:['’]s)?")
 _YEAR = r"\d{4}[a-z]?"
 _YEAR_RE = re.compile(_YEAR)
@@ -203,7 +214,7 @@ DISCOURSE_LEADS = frozenset({
 _LEAD_ADVERB_RE = re.compile(r"^([A-ZÀ-ÿĀ-ſ][a-zà-ÿā-ſ]+),\s+(.+)$",
                              re.DOTALL)
 # Where one author ends and the next begins, in an in-text chain.
-_CHAIN_SPLIT_RE = re.compile(r",|\s+(?:and|&)\s+|\s+et\s+al")
+_CHAIN_SPLIT_RE = re.compile(rf",|\s+{_ET_AL}|\s+{_AND}\s+")
 # The possessive that ends a name in prose but never in a bibliography:
 # "Becker's" straight or typographic, and the plural "the Smiths' (2019)".
 _POSSESSIVE_RE = re.compile(r"['’]s?$")
@@ -398,6 +409,195 @@ def key_for(surname: str, year: str) -> str:
     return f"{slug.lower()}_{year}"
 
 
+# ------------------------------------ a surname as a bookmark spells it ---
+#
+# Here, and not in `_cite_build` where they were written, because BOTH
+# ends read a bookmark's name against a surname: the builder to mint a
+# marker and know it again, the audit to say whose marker it is. The
+# audit had the question and not the answer — see `_stems`.
+
+#: Cyrillic -> Latin, enough for the Russian and Kazakh names these papers
+#: cite. Not a standard transliteration: it exists so a bookmark name has
+#: Latin letters to be built from.
+_CYRILLIC = {
+    "А": "A", "Б": "B", "В": "V", "Г": "G", "Д": "D", "Е": "E", "Ж": "Zh",
+    "З": "Z", "И": "I", "К": "K", "Л": "L", "М": "M", "Н": "N", "О": "O",
+    "П": "P", "Р": "R", "С": "S", "Т": "T", "У": "U", "Ф": "F", "Х": "Kh",
+    "Ц": "Ts", "Ч": "Ch", "Ш": "Sh", "Щ": "Shch", "Ъ": "", "Ы": "Y",
+    "Ь": "", "Э": "E", "Ю": "Yu", "Я": "Ya",
+    "Ә": "A", "Ғ": "G", "Қ": "K", "Ң": "N", "Ө": "O", "Ұ": "U", "Ү": "U",
+    "Һ": "H", "І": "I", "Є": "Ye", "Ї": "Yi",
+}
+_CYRILLIC.update({k.lower(): v.lower() for k, v in list(_CYRILLIC.items())})
+
+
+def _ascii_stem(surname: str) -> str:
+    """The Latin letters a bookmark name is built from.
+
+    Stripping non-ASCII outright gave "Aczél" the stem "Aczl", and a Cyrillic
+    institution no stem at all — so its name became the bare year, "2026",
+    which `_cite_audit._KEY_SHAPE_RE` does not accept as a key. `link_all` then
+    failed to recognise its own marker on the next run and minted "2026_2",
+    then "2026_3": the pass advertises idempotency and quietly lost it.
+
+    Accents fold and Cyrillic transliterates, so the stem is stable and still
+    readable. A surname with no Latin letters at all falls back to "Ref", which
+    is key-shaped and therefore reusable.
+    """
+    out = []
+    for ch in unicodedata.normalize("NFKD", surname):
+        if unicodedata.combining(ch):
+            continue
+        out.append(_CYRILLIC.get(ch, ch))
+    # LETTERS only: _KEY_SHAPE_RE's alpha group is [A-Za-z][A-Za-z.]*, so a
+    # digit anywhere in the stem costs the name its key shape — which is the
+    # whole point of having one.
+    stem = re.sub(r"[^A-Za-z]", "", "".join(out))
+    return stem or "Ref"
+
+
+#: The particles a surname may OPEN on, in either case: the entry says
+#: "Van der Linden", the text "van der Linden", and a key often drops them.
+_LEADING_PARTICLES_RE = re.compile(rf"^(?:(?:{_LEAD}|della)\s+)+",
+                                   re.IGNORECASE)
+
+
+def _stems(r: Reference) -> set[str]:
+    """The spellings a bookmark may file this work's surname under.
+
+    BOTH stems: the current one, and the strip-only stem earlier runs
+    minted. A document linked before `_ascii_stem` existed carries
+    «Aczl1966», and recognising only «Aczel» would orphan it and mint a
+    second marker.
+
+    And each of them for the surname WITHOUT its leading particles too.
+    Misconceptions files "Van der Linden, S. (2015)" as ``Linden2015``,
+    the usual citation-key habit, and with only «vanderlinden» to go on
+    the entry's own bookmark was not recognised: a whole-document pass
+    minted a second one beside it, and ``only=["Linden2015"]`` selected
+    nothing and said nothing (BACKLOG, 2026-10-25; filed as a case
+    mismatch, which it was not — "Van" and "van" fail alike).
+
+    The AUDIT reads a marker by these too (`_cite_audit._marker_owner`,
+    `_foreign_owner`). It compared the name with the surname stripped of
+    punctuation and nothing else, so the builder's own `Muhlbach2020` on
+    "Mühlbach, N. (2020)" and `Ivanov2021` on «Иванов» had no owner: the
+    work was not known to be linked, and a later mention of it worded
+    unlike the linked one was an UNLINKED finding where the same
+    sentence about "Smith" is a later mention (review, 2026-12-20).
+    """
+    out: set[str] = set()
+    for name in {r.surname, _LEADING_PARTICLES_RE.sub("", r.surname)}:
+        out |= {_ascii_stem(name).casefold(),
+                re.sub(r"[^0-9A-Za-z]", "", name).casefold()}
+    return out
+
+
+# ------------------------------------ the keys an entry answers to ---
+#
+# Here for the same reason as the stems above: `_cite_build` wrote them
+# to decide what a citation links to, and `_cite_audit` asks the same
+# question to decide whether a citation's WORK is linked. It answered
+# from the canonical keys alone -- see `_answers`.
+
+_ACRONYM_RE = re.compile(r"\(([A-Z]{2,})\)")
+
+
+def _entry_keys(r: Reference) -> set[str]:
+    """Every citation key this entry can answer to.
+
+    Beyond the canonical key, an entry licenses (found on LE le15 and
+    API10):
+
+    - the acronym it names itself by — "Health Promotion Board (HPB).
+      (2023)." is what "(HPB 2023)" cites;
+    - its all-caps lead token — "UNDP (United Nations Development
+      Programme). (2025)." files under the acronym itself, which falls
+      out of the word-run rule below rather than needing its own;
+    - its own initialism — "United Nations, Department of..." is cited
+      "(UN 2024)" and "World Health Organization" "(WHO 2015)"; the
+      reader connects those without a map, so the audit must too;
+    - every word RUN of a multi-word institutional name, because the
+      citation grammar refuses free capitalised adjacency (or "As
+      Smith" would be a surname): a narrative "World Bank (2025a)" is
+      captured as "Bank (2025a)", and "(World Bank 2024)" must find
+      the entry filed under "World Bank Group".
+
+    An abbreviation that is neither named nor an initialism — a paper
+    citing "(GoK 2021)" for "Government of Kazakhstan" — stays a
+    finding; that map is the paper's, passed via ``aliases``.
+    """
+    keys = {r.key}
+    m = _REF_YEAR_RE.search(r.text)
+    head = r.text[:m.start()] if m else r.text
+    for acro in _ACRONYM_RE.findall(head):
+        keys.add(key_for(acro, r.year))
+    words = r.surname.split()
+    # The all-caps lead token needs no rule of its own. It had one, and
+    # four mutants lived in it because it could not change the answer:
+    # with a single word `words[0]` IS the surname, so its key is
+    # `r.key`; with more, the word RUN at i=0, j=1 is exactly that word.
+    # Found the same way as `label_extent`'s dead leftward walk
+    # (2026-08-16), and `test_an_ALL_CAPS_lead_token_is_a_key_of_its_own`
+    # holds the behaviour it was meant to provide.
+    if len(words) > 1:
+        for i in range(len(words)):
+            for j in range(i + 1, len(words) + 1):
+                keys.add(key_for(" ".join(words[i:j]), r.year))
+        initials = "".join(w[0] for w in words if w[0].isupper())
+        if len(initials) >= 2:
+            keys.add(key_for(initials, r.year))
+    return keys
+
+
+def _answers(entries: list[Reference],
+             ) -> tuple[dict[str, str], dict[str, list[Reference]]]:
+    """Which entries each citation key reaches: `(answers, by_key)`.
+
+    `answers` maps every key a citation can be written under to the key
+    its entries are filed by, and `by_key` holds those entries. One
+    entry is a link; several are a citation this pass cannot choose
+    between, and `_cite_build._ambiguity` says so.
+
+    The audit asks it too, of a mention it found unlinked: is the WORK
+    this names linked anywhere? It looked the citation's literal key up
+    among the entries' own, so "(WHO 2015)" after a linked "World Health
+    Organization (2015)" was an UNLINKED finding on a paper `link_all`
+    had just finished, where a later "Smith (2019)" is a later mention.
+
+    Two rules, in this order, and both were missing while the keys were
+    handed out by `setdefault` in list order (review, 2026-12-20):
+
+    * **An entry's OWN key is its own.** Every word run of an
+      institution's name is a key (:func:`_entry_keys`), so "Government
+      of Kazakhstan" licenses "Kazakhstan" — and, listed first, took
+      "(Kazakhstan 2020)" from the entry filed under exactly that name.
+    * **A short form two entries license belongs to neither.** "UN" is
+      a word of "UN Women" and the initials of "United Nations"; the
+      first in the list won, was linked and bookmarked, and the report
+      said linked. Filed under the short form itself, with both entries,
+      it is the two-Smiths case and is reported the same way. The
+      paper's `aliases` settle it: they map to a surname, which is an
+      exact key.
+    """
+    by_key: dict[str, list[Reference]] = {}
+    for r in entries:
+        by_key.setdefault(r.key, []).append(r)
+    licensed: dict[str, dict[str, Reference]] = {}
+    for r in entries:
+        for k in _entry_keys(r):
+            if k not in by_key:
+                licensed.setdefault(k, {}).setdefault(r.key, r)
+    answers = {key: key for key in by_key}
+    for k, owners in licensed.items():
+        if len(owners) == 1:
+            answers[k] = next(iter(owners))
+        else:
+            answers[k] = k
+            by_key[k] = list(owners.values())
+    return answers, by_key
+
+
 def resolve_lead(c: Citation, *,
                  known: Collection[str] = (),
                  ignore: Collection[str] = ()) -> Citation:
@@ -511,7 +711,7 @@ def extend_to_name(text: str, c: Citation, name: str) -> Citation:
 
 #: where one author ends and the NEXT begins — the same separators
 #: :data:`_AUTHORS` joins a chain with, read left to right
-_FIRST_SEP_RE = re.compile(r",\s+|,?\s+(?:and|&)\s+")
+_FIRST_SEP_RE = re.compile(rf",\s+|,?\s+{_AND}\s+")
 
 
 def _drop_ignored_head(authors: str, ignore: Collection[str]) -> str:
@@ -629,6 +829,46 @@ def _per_year(authors: str, years: str, *, at: int, years_at: int,
         narrative=narrative) for i, m in enumerate(found)]
 
 
+#: The two END tiles of a narrative year list, as :func:`_per_year` cuts
+#: them, each with the context that makes it one: "Sen (1985" is a tile
+#: when more years and the closing bracket follow it, "1992)" when an
+#: opened list of years runs up to it. The last tile "takes whatever
+#: closed the match", so it may carry the narrative form's locator.
+_TILE_OPENS_RE = re.compile(rf"\({_YEAR}$")
+_TILE_GOES_ON_RE = re.compile(rf"(?:\s*,\s*{_YEAR})+(?:,\s+pp?\.[^()]*)?\)")
+_TILE_CLOSES_RE = re.compile(rf"{_YEAR}(?:,\s+pp?\.[^()]*)?\)")
+_TILE_CAME_FROM_RE = re.compile(rf"\({_YEAR}(?:\s*,\s*{_YEAR})*\s*,\s*$")
+
+
+def year_list_tile(text: str, label: str) -> bool:
+    """Is `label`, somewhere in `text`, one tile of a narrative year list?
+
+    "Sen (1985, 1992)" is two works under two links, and the links TILE
+    the group — "Sen (1985" and "1992)" — because overlapping ones would
+    be a DOUBLED LINK (:func:`_per_year`). Each end tile holds one
+    bracket of the pair, which is also what a damaged span looks like,
+    and `audit_links` reported both halves of every such citation as
+    UNBALANCED SPAN on the output of `link_all` itself (review,
+    2026-12-20). The label cannot tell the two apart; what stands NEXT
+    to it can, and this reads that with the grammar's own year.
+
+    Middle tiles ("1990" of three) are balanced and never asked about.
+    """
+    found: list[int] = []
+    at = text.find(label) if label else -1
+    while at >= 0:
+        found.append(at)
+        at = text.find(label, at + 1)
+    first = _TILE_OPENS_RE.search(label)
+    if first is not None and "(" not in label[:first.start()] \
+            and ")" not in label:
+        return any(_TILE_GOES_ON_RE.match(text, at + len(label))
+                   for at in found)
+    if _TILE_CLOSES_RE.fullmatch(label):
+        return any(_TILE_CAME_FROM_RE.search(text[:at]) for at in found)
+    return False
+
+
 #: The in-text scanner, told what the reference list already knows.
 #:
 #: The grammar cannot read a surname of two capitalised words on its
@@ -656,8 +896,8 @@ def _patterns_for(names: tuple[str, ...]) -> tuple[re.Pattern[str],
                      sorted({n for n in names if n}, key=len, reverse=True))
     surname = rf"(?:{known}|{_SURNAME})"
     authors = (rf"{surname}"
-               r"(?:\s+et\s+al\.?)?"
-               rf"(?:(?:,\s+|,?\s+(?:and|&)\s+){surname})*"
+               rf"(?:\s+{_ET_AL}\.?)?"
+               rf"(?:(?:,\s+|,?\s+{_AND}\s+){surname})*"
                r"(?:['’]s)?")
     return (re.compile(rf"({authors})\s+({_YEARS})(?=\s*(?:[;,]|$))"),
             re.compile(rf"({authors})\s+\(({_YEARS})"
@@ -1103,19 +1343,43 @@ def wrap_visible_span(para_xml: str, at: int, end: int, anchor: str, *,
             + para_xml[last.end():])
 
 
-def masked_visible_text(para_xml: str) -> str:
+def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     """The paragraph's visible text with already-linked characters masked.
 
-    Characters inside a ``<w:hyperlink>`` element or a ``HYPERLINK`` field
-    span come back as ``\\x00``, so a scanner can find the occurrences of
-    a phrase that are still PLAIN — the only ones an every-mention pass
-    may touch. Same node walk as :func:`_xml.visible_text`, so offsets
-    line up with :func:`wrap_visible_span`.
+    Characters inside a ``<w:hyperlink>`` element or a field span come
+    back as ``\\x00``, so a scanner can find the occurrences of a phrase
+    that are still PLAIN — the only ones an every-mention pass may
+    touch. Same node walk as :func:`_xml.visible_text`, so offsets line
+    up with :func:`wrap_visible_span`.
+
+    EVERY field, because the question is where a link may be WRITTEN,
+    and the result of a TOC, a REF or a reference manager's field is not
+    such a place: its next update replaces what is there.
+
+    `links_only` asks the other question — is this character INSIDE a
+    link — and masks only the fields whose own instruction is a
+    HYPERLINK, read by depth (:func:`_xml.fields`) so one nested in
+    another field still counts and the field around it does not. The
+    audit needs that one: it read the builder's mask as "linked" and
+    counted every citation a reference manager holds as a linked
+    mention, "2 of 2, 0 unlinked" on a manuscript with no hyperlink in
+    it (review, 2026-12-20).
     """
-    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, T_RE
+    from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, _keyword, fields
     regions = [(m.start(), m.end())
                for m in _HYPERLINK_EL_RE.finditer(para_xml)]
-    regions += [(m.start(), m.end()) for m in _FIELD_RE.finditer(para_xml)]
+    if links_only:
+        regions += [(f.start, f.end) for f in fields(para_xml)
+                    if f.end > 0 and _keyword(f.instr) == "HYPERLINK"]
+    else:
+        regions += [(m.start(), m.end())
+                    for m in _FIELD_RE.finditer(para_xml)]
+    return _nul_inside(para_xml, regions)
+
+
+def _nul_inside(para_xml: str, regions: list[tuple[int, int]]) -> str:
+    """The visible text, a NUL for each character inside `regions`."""
+    from ._xml import T_RE
     out = []
     for tm in T_RE.finditer(para_xml):
         txt = html.unescape(tm.group(1))
@@ -1124,6 +1388,32 @@ def masked_visible_text(para_xml: str) -> str:
         else:
             out.append(txt)
     return "".join(out)
+
+
+#: A run of text the author MOVED away, tracked. The `(?<!/)>` keeps
+#: out the self-closing form, which marks a moved paragraph MARK from
+#: inside its `w:rPr`; `\b` keeps out `w:moveFromRangeStart`.
+_MOVED_AWAY_RE = re.compile(
+    r"<w:moveFrom\b[^>]*(?<!/)>.*?</w:moveFrom>", re.DOTALL)
+
+
+def _staying_text(para_xml: str) -> str:
+    """The visible text to look for MENTIONS in: what is moved away
+    comes back as NULs, at the same offsets.
+
+    A tracked deletion holds `w:delText`, which no reader returns. A
+    tracked MOVE's source holds ordinary `w:t` — Word shows it struck
+    through in green — so `visible_text` returns it, and it leaves the
+    document when the move is accepted just as a deletion does. The
+    scans read it as prose: `link_all` took the moved-away copy as a
+    work's first mention and put the link and the `<Key>txt` bookmark
+    there, leaving the copy that STAYS plain (review, 2026-12-20). A
+    citation cannot match across a NUL, so nothing in such a run is
+    found, claimed, linked or counted, and every offset still lines up
+    with :func:`wrap_visible_span`.
+    """
+    return _nul_inside(para_xml, [(m.start(), m.end())
+                                  for m in _MOVED_AWAY_RE.finditer(para_xml)])
 
 
 def _styled_run(run_xml: str, text: str, style: str) -> str:

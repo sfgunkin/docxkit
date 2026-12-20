@@ -113,7 +113,7 @@ def test_entry_keys_names_every_form_the_entry_answers_to(entry, expected):
     "World Bank (2025a)" as "Bank (2025a)", so the entry filed under
     "World Bank Group" has to answer to the word runs as well as to its
     initialism."""
-    from docxkit._cite_build import _entry_keys
+    from docxkit._cite_grammar import _entry_keys
     from docxkit.citations import references
 
     refs = references([entry], heading=("References",))  # no heading: direct
@@ -124,7 +124,7 @@ def test_entry_keys_names_every_form_the_entry_answers_to(entry, expected):
 
 
 def _keys_for(entry: str) -> set[str]:
-    from docxkit._cite_build import _entry_keys
+    from docxkit._cite_grammar import _entry_keys
     from docxkit.citations import references
 
     refs = references(["References", entry], heading=("References",))
@@ -347,10 +347,11 @@ def _refuse_kanbur(monkeypatch) -> None:
     from docxkit import _cite_build
     real = _cite_build._link_first_plain
 
-    def refusing(para: str, cite: str, name: str) -> tuple[str, int]:
+    def refusing(para: str, cite: str, name: str,
+                 at: int) -> tuple[str, int]:
         if cite.startswith("Kanbur"):
             raise AnchorError(f"{cite!r} cannot be wrapped here")
-        return real(para, cite, name)
+        return real(para, cite, name, at)
     monkeypatch.setattr(_cite_build, "_link_first_plain", refusing)
 
 

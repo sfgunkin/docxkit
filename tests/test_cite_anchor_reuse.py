@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from conftest import make_parts, para, run
 
-from docxkit._xml import BOOKMARK_NAME_RE, internal_links
+from docxkit._xml import BOOKMARK_NAME_RE, internal_links, visible_text
 from docxkit.citations import (
     link_all,
     link_rest,
@@ -255,20 +255,76 @@ def test_only_the_MATCHING_bookmarks_are_dropped_and_BOTH_their_ends():
     assert 'w:name="_Toc999"' in out and 'w:bookmarkEnd w:id="1"' in out
 
 
-# `if s < 0 or e < 0 or s < pos:` in the field walk is marked
-# `# pragma: no cover - defensive` in the source and its three mutants
-# are permanent residue by that decision, not by oversight: reaching it
-# needs a field whose opening run cannot be found or whose spans
-# overlap, which the regex that produced them cannot emit.
-#
-# Two more are EQUIVALENT and left alive:
-#
-# * `INSTR_RE.findall(m.group(1))` -> `m.group(0)`. Group 0 is group 1
-#   with the two `fldChar` markers around it, and neither holds an
-#   `instrText` — so the same instructions come back either way;
-# * `xml.replace(bm.group(0), "", 1)` -> `..., 2)`. The text being
-#   replaced carries the bookmark's own `w:id`, so it occurs once and a
-#   larger count has nothing to find.
+def _marker(kind: str) -> str:
+    return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
+
+
+def _instr(text: str) -> str:
+    return (f'<w:r><w:instrText xml:space="preserve"> {text} '
+            "</w:instrText></w:r>")
+
+
+def _markers(xml: str) -> dict[str, int]:
+    return {kind: xml.count(f'w:fldCharType="{kind}"')
+            for kind in ("begin", "separate", "end")}
+
+
+def test_a_field_NESTED_in_the_links_label_survives_the_unlink():
+    """A linked caption number is a SEQ field inside the HYPERLINK
+    field's result. The walk paired each `begin` with the FIRST `end`
+    after it — the SEQ's — so the link was cut short there: the SEQ lost
+    its instruction and its markers, the number became static text, and
+    the HYPERLINK's own `end` was left behind with no `begin`."""
+    seq = (_marker("begin") + _instr("SEQ Table \\* ARABIC")
+           + _marker("separate") + run("1") + _marker("end"))
+    xml = ("<w:p>" + _marker("begin") + _instr('HYPERLINK \\l "id.abc"')
+           + _marker("separate") + run("Table ") + seq + _marker("end")
+           + run(": Caption") + "</w:p>")
+
+    out, links, _ = unlink_by_anchor(xml, r"^id\.")
+
+    assert links == 1
+    assert out == "<w:p>" + run("Table ") + seq + run(": Caption") + "</w:p>"
+    assert _markers(out) == {"begin": 1, "separate": 1, "end": 1}
+
+
+def test_a_matching_link_INSIDE_another_fields_result_is_unwrapped_alone():
+    """…and the other way round: the legacy link is the INNER field. Its
+    own four scaffolding runs go and the field around it keeps all of
+    its own."""
+    xml = ("<w:p>" + _marker("begin") + _instr("REF Table1 \\h")
+           + _marker("separate") + run("see ")
+           + _field_link("id.abc", "Kanbur (2007)") + _marker("end")
+           + "</w:p>")
+
+    out, links, _ = unlink_by_anchor(xml, r"^id\.")
+
+    assert links == 1
+    assert _markers(out) == {"begin": 1, "separate": 1, "end": 1}
+    assert "REF Table1" in out and "id.abc" not in out
+    assert "<w:t>Kanbur (2007)</w:t>" in out
+
+
+def test_a_matching_link_NESTED_in_a_matching_link_goes_too():
+    """Both are the legacy scheme's, one inside the other's label: one
+    pass cannot rewrite overlapping spans, so the inner is taken on the
+    next, and nothing of either is left."""
+    xml = ("<w:p>" + _marker("begin") + _instr('HYPERLINK \\l "id.outer"')
+           + _marker("separate") + run("As ")
+           + _field_link("id.inner", "Kanbur (2007)") + _marker("end")
+           + run(" shows.") + "</w:p>")
+
+    out, links, _ = unlink_by_anchor(xml, r"^id\.")
+
+    assert links == 2
+    assert "fldChar" not in out and "instrText" not in out
+    assert visible_text(out) == "As Kanbur (2007) shows."
+
+
+# One mutant in the bookmark sweep is EQUIVALENT and left alive:
+# `xml.replace(bm.group(0), "", 1)` -> `..., 2)`. The text being replaced
+# carries the bookmark's own `w:id`, so it occurs once and a larger count
+# has nothing to find.
 
 
 def test_a_TRUNCATED_bookmark_is_still_the_entry_s_own():

@@ -537,3 +537,370 @@ def test_the_HALF_LINKED_line_is_printed_only_when_something_WAS_repaired():
     assert LinkAllReport(repaired=["Kanbur2007 @ ¶1"]).format() == (
         counts + "\n  half-linked, bookmark rebuilt under the surviving "
         "link: Kanbur2007 @ ¶1")
+
+
+# ------------------------------------- the review of 2026-12-20, cite-N --
+
+def _shown(parts: dict[str, bytes], part: str = "word/document.xml"
+           ) -> list[str]:
+    """Each paragraph as a reader of the apparatus sees it: an element
+    link as ``[[anchor: label]]`` and a bookmark's start as ``{name}``.
+
+    WHERE a link sits is the question in the tests below, and a list of
+    (anchor, label) pairs cannot ask it: "Smith 2020" is the label
+    whichever "Smith 2020" in the paragraph it was written on.
+    """
+    import re
+
+    from docxkit._xml import PARA_RE
+    xml = parts[part].decode("utf-8")
+    xml = re.sub(r'<w:hyperlink w:anchor="([^"]+)">(.*?)</w:hyperlink>',
+                 lambda m: (f"<w:r><w:t>[[{m.group(1)}: </w:t></w:r>"
+                            f"{m.group(2)}<w:r><w:t>]]</w:t></w:r>"),
+                 xml, flags=re.DOTALL)
+    xml = re.sub(r'<w:bookmarkStart[^>]*w:name="([^"]+)"[^>]*/>',
+                 lambda m: f"<w:r><w:t>{{{m.group(1)}}}</w:t></w:r>", xml)
+    return [_visible(m.group(0)) for m in PARA_RE.finditer(xml)]
+
+
+def test_a_first_mention_is_wired_WHERE_the_scan_found_it():
+    """The scan finds a citation at an offset and the wiring looked for
+    its TEXT again, so the link went on the first run of those
+    characters — here the tail of another work's citation, repeated
+    plain because its own first mention is a paragraph up. "(Lee and
+    Smith 2020)" came out half blue and pointing at Smith's entry, the
+    report said linked 2, and the audit had nothing to say.
+    """
+    parts = make_parts(
+        para(run("First, (Lee and Smith 2020) is discussed."))
+        + para(run("Later (Lee and Smith 2020) again, and then "
+                   "(Smith 2020) alone."))
+        + para(run("References"))
+        + para(run("Lee, A. and B. Smith. (2020). Title one. Journal."))
+        + para(run("Smith, B. (2020). Title two. Journal.")))
+
+    report = link_all(parts)
+
+    assert _shown(parts)[1] == (
+        "Later (Lee and Smith 2020) again, and then "
+        "({Smith2020txt}[[Smith2020: Smith 2020]]) alone."), report.format()
+
+
+def test_a_surname_that_ENDS_another_is_not_linked_inside_it():
+    """The same defect with no co-author in it: "Donald (2020)" is the
+    last thirteen characters of "McDonald (2020)"."""
+    parts = make_parts(
+        para(run("First, McDonald (2020) is discussed."))
+        + para(run("Later McDonald (2020) again, and then Donald (2020) "
+                   "alone."))
+        + para(run("References"))
+        + para(run("Donald, A. (2020). Title one. Journal."))
+        + para(run("McDonald, B. (2020). Title two. Journal.")))
+
+    link_all(parts)
+
+    assert _shown(parts)[1] == (
+        "Later McDonald (2020) again, and then "
+        "{Donald2020txt}[[Donald2020: Donald (2020)]] alone.")
+
+
+def test_NESTING_is_judged_by_where_the_citation_SITS_not_by_its_words():
+    """"Smith 2020" is inside the LABEL "Lee and Smith 2020" as a string
+    and inside no link as a citation. Read as text, the new mention was
+    refused as nested, its key was claimed, and the work was never linked
+    anywhere."""
+    lee = ('<w:hyperlink w:anchor="Lee2020">'
+           "<w:r><w:t>Lee and Smith 2020</w:t></w:r></w:hyperlink>")
+    entry = ('<w:p><w:bookmarkStart w:id="4" w:name="Lee2020"/>'
+             '<w:bookmarkEnd w:id="4"/>'
+             + run("Lee, A. and B. Smith. (2020). Title one. Journal.")
+             + "</w:p>")
+    parts = make_parts(
+        para(run("As ("), lee, run(") show, and (Smith 2020) alone."))
+        + para(run("References")) + entry
+        + para(run("Smith, B. (2020). Title two. Journal.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Smith2020 @ ¶1"], report.format()
+    assert _shown(parts)[0] == (
+        "As ([[Lee2020: Lee and Smith 2020]]) show, and "
+        "({Smith2020txt}[[Smith2020: Smith 2020]]) alone.")
+
+
+def test_link_rest_reads_a_TWO_WORD_co_author_as_link_all_does():
+    """`link_all` and the audit hand the scanner `known_surnames`, which
+    carries a co-author's surname of two capitalised words; `link_rest`
+    handed it the lead surnames alone. So a later "Ajwad and Berger
+    Gonzalez (2018)" was read as "Gonzalez (2018)" — linked to ANOTHER
+    WORK when the list holds a Gonzalez of that year."""
+    parts = make_parts(
+        para(run("First Ajwad and Berger Gonzalez (2018) and Gonzalez "
+                 "(2018) are cited."))
+        + para(run("Later Ajwad and Berger Gonzalez (2018) again."))
+        + para(run("References"))
+        + para(run("Ajwad, M. I., & Berger Gonzalez, J. (2018). T. J."))
+        + para(run("Gonzalez, A. (2018). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert _shown(parts)[1] == (
+        "Later [[Ajwad2018: Ajwad and Berger Gonzalez (2018)]] "
+        "again."), report.format()
+
+
+def test_link_rest_reports_the_co_author_citation_as_MATCHED():
+    """…and with no such Gonzalez it was reported UNMATCHED and left
+    plain: a correct citation of a listed work."""
+    parts = make_parts(
+        para(run("First Ajwad and Berger Gonzalez (2018) is cited."))
+        + para(run("Later Ajwad and Berger Gonzalez (2018) again."))
+        + para(run("References"))
+        + para(run("Ajwad, M. I., & Berger Gonzalez, J. (2018). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert report.unmatched == [], report.format()
+    assert report.linked == ["Ajwad2018 @ ¶2"], report.format()
+
+
+TWO_SMITHS = (
+    para(run("See (Smith 2020) and (Jones 2019)."))
+    + para(run("Again (Smith 2020) and (Jones 2019)."))
+    + para(run("References"))
+    + para(run("Jones, A. (2019). T. J."))
+    + para(run("Smith, A. (2020). Title A. Journal."))
+    + para(run("Smith, J. (2020). Title J. Journal.")))
+
+
+def test_link_rest_does_not_CHOOSE_between_two_entries_under_one_key():
+    """`link_all` refuses "(Smith 2020)" when the list holds two Smiths
+    of 2020 and says so. `link_rest` kept its names in a dict keyed by
+    surname and year, so the LAST entry won, and every mention
+    `link_all` had just declined was linked to it without a word."""
+    parts = make_parts(TWO_SMITHS)
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert [a for a, _ in _links(parts) if a.startswith("Smith")] == [], \
+        _shown(parts)
+    # sorted: this pass rewrites bottom-up, and reports in that order
+    assert sorted(report.unmatched) == [
+        "'Smith 2020' (¶1) matches 2 entries (Smith 2020) -- give them "
+        "'a'/'b' year suffixes to tell them apart",
+        "'Smith 2020' (¶2) matches 2 entries (Smith 2020) -- give them "
+        "'a'/'b' year suffixes to tell them apart"], report.format()
+    # …and the work beside it, which has nothing wrong with it, is linked
+    assert report.linked == ["Jones2019 @ ¶2"], report.format()
+
+
+def test_an_entrys_OWN_key_beats_an_earlier_entrys_word_run():
+    """Every word run of an institution's name is a key it answers to,
+    and the keys were handed out in list order: "Government of
+    Kazakhstan" comes first, licenses "Kazakhstan", and took "(Kazakhstan
+    2020)" from the entry filed under exactly that — and with it the
+    `txt` bookmark, so its own mention was then a later one and stayed
+    plain."""
+    parts = make_parts(
+        para(run("The law (Kazakhstan 2020) predates the Government of "
+                 "Kazakhstan (2020) programme."))
+        + para(run("References"))
+        + para(run("Government of Kazakhstan. (2020). Programme. Astana."))
+        + para(run("Kazakhstan. (2020). Law on pensions. Astana.")))
+
+    report = link_all(parts)
+
+    assert _shown(parts)[0] == (
+        "The law ({Kazakhstan2020txt}[[Kazakhstan2020: Kazakhstan 2020]]) "
+        "predates the {GovernmentofKazakhstan2020txt}"
+        "[[GovernmentofKazakhstan2020: Government of Kazakhstan (2020)]] "
+        "programme."), report.format()
+
+
+UN_AND_UN_WOMEN = (
+    para(run("Population is ageing (UN 2019), as UN Women (2019) notes."))
+    + para(run("Again (UN 2019) and UN Women (2019)."))
+    + para(run("References"))
+    + para(run("UN Women. (2019). Progress of the World's Women. New York."))
+    + para(run("United Nations. (2019). World Population Prospects. "
+               "New York.")))
+
+
+def test_a_short_form_TWO_entries_license_is_reported_not_guessed():
+    """"UN" is a word of "UN Women" and the initials of "United
+    Nations". Nothing in "(UN 2019)" says which, and the first entry in
+    the list took it: linked, bookmarked, reported as linked. It is the
+    two-Smiths case with the collision one step removed, so it gets the
+    same answer — both named, neither linked."""
+    parts = make_parts(UN_AND_UN_WOMEN)
+
+    report = link_all(parts)
+
+    assert report.unmatched == [
+        "'UN 2019' (¶1) matches 2 entries (UN Women 2019; United Nations "
+        "2019) -- the short form names more than one work: cite the one "
+        "meant by its full name, or map it with `aliases`",
+        "'UN 2019' (¶2) matches 2 entries (UN Women 2019; United Nations "
+        "2019) -- the short form names more than one work: cite the one "
+        "meant by its full name, or map it with `aliases`"], report.format()
+    assert _shown(parts)[0] == (
+        "Population is ageing (UN 2019), as {UNWomen2019txt}"
+        "[[UNWomen2019: UN Women (2019)]] notes.")
+
+
+def test_the_papers_ALIAS_settles_a_contested_short_form():
+    """…and the way out the message names works: `aliases` maps the
+    short form to the entry's surname, which is an exact key."""
+    parts = make_parts(UN_AND_UN_WOMEN)
+
+    report = link_all(parts, aliases={"UN": "United Nations"})
+
+    assert report.unmatched == [], report.format()
+    assert _shown(parts)[0].startswith(
+        "Population is ageing ({UnitedNations2019txt}"
+        "[[UnitedNations2019: UN 2019]])")
+
+
+def test_link_rest_does_not_guess_a_contested_short_form_either():
+    parts = make_parts(UN_AND_UN_WOMEN)
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert _shown(parts)[1] == (
+        "Again (UN 2019) and [[UNWomen2019: UN Women (2019)]].")
+    assert len(report.unmatched) == 2, report.format()
+
+
+_OLD_LINK = ('<w:hyperlink w:anchor="Kanbur2007">'
+             + run("his 2007 paper") + "</w:hyperlink>")
+#: An entry whose back-link DEMANDS `Kanbur2007txt`, which nothing holds.
+_KANBUR_ENTRY = para(
+    '<w:bookmarkStart w:id="40" w:name="Kanbur2007"/>'
+    '<w:bookmarkEnd w:id="40"/>'
+    '<w:hyperlink w:anchor="Kanbur2007txt">' + run("Kanbur, R. (2007)")
+    + "</w:hyperlink>", run(". T. J."))
+
+
+def test_a_mention_whose_BOOKMARK_is_refused_is_not_left_half_linked():
+    """The pair is written in two steps — the link, then the bookmark
+    round it — and the second can refuse. The paragraph holding the
+    first step's link was kept: the report said "linked 0 … SKIPPED",
+    the file held a new forward link with no `<Key>txt` and no
+    back-link, and the next run called the work already linked.
+
+    Here the refusal is the plain one, on the state an author round
+    leaves (the entry's back-link survives, the in-text bookmark does
+    not): a later mention in the same paragraph already links to the
+    entry, so after the first step the paragraph holds two links to it
+    and the bookmark will not choose."""
+    parts = make_parts(
+        para(run("Kanbur (2007) says so, and "), _OLD_LINK,
+             run(" says it again."))
+        + para(run("References"))
+        + _KANBUR_ENTRY)
+    before = _shown(parts)[0]
+
+    report = link_all(parts)
+
+    assert report.linked == [], report.format()
+    assert any("Kanbur (2007)" in s for s in report.skipped), report.format()
+    assert _shown(parts)[0] == before == (
+        "Kanbur (2007) says so, and [[Kanbur2007: his 2007 paper]] says "
+        "it again.")
+
+
+def test_a_refused_mention_does_not_undo_the_one_wired_BEFORE_it():
+    """Restoring is per MENTION: the paragraph goes back to what it was
+    before the refused one, and a mention already wired in it stays."""
+    parts = make_parts(
+        para(run("Kanbur (2007) and Lee (2011) say so, and "), _OLD_LINK,
+             run(" says it again."))
+        + para(run("References"))
+        + _KANBUR_ENTRY
+        + para(run("Lee, A. (2011). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Lee2011 @ ¶1"], report.format()
+    assert _shown(parts)[0] == (
+        "Kanbur (2007) and {Lee2011txt}[[Lee2011: Lee (2011)]] say so, "
+        "and [[Kanbur2007: his 2007 paper]] says it again.")
+
+
+_REV = 'w:author="A" w:date="2026-01-01T00:00:00Z"'
+
+
+def _moved_from(text: str, rid: int = 900) -> str:
+    return f'<w:moveFrom w:id="{rid}" {_REV}>{run(text)}</w:moveFrom>'
+
+
+def _moved_to(text: str, rid: int = 901) -> str:
+    return f'<w:moveTo w:id="{rid}" {_REV}>{run(text)}</w:moveTo>'
+
+
+#: A sentence the author MOVED, tracked: the copy it left is `w:moveFrom`
+#: and goes when the move is accepted; the copy that stays is `w:moveTo`.
+_A_TRACKED_MOVE = (
+    para(run("Start. "), _moved_from("As Kanbur (2007) shows. "),
+         run("Middle."))
+    + para(_moved_to("As Kanbur (2007) shows. "), run("End.")))
+
+
+def test_the_FIRST_mention_is_not_the_copy_a_tracked_move_left_behind():
+    """A deleted run holds `w:delText` and no reader returns it; a
+    moved-away one holds `w:t`, so the scan read it, called it the
+    first mention, and put the link and the `<Key>txt` bookmark on text
+    that leaves the document when the move is accepted. The copy that
+    stays was the "later" mention, and plain."""
+    parts = make_parts(
+        _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Kanbur2007 @ ¶2"], report.format()
+    assert _shown(parts)[:2] == [
+        "Start. As Kanbur (2007) shows. Middle.",
+        "As {Kanbur2007txt}[[Kanbur2007: Kanbur (2007)]] shows. End."]
+
+
+def test_link_rest_does_not_link_the_moved_AWAY_copy_either():
+    parts = make_parts(
+        para(run("First, Kanbur (2007) says so."))
+        + _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert report.linked == ["Kanbur2007 @ ¶3"], (
+        report.format())
+    assert _shown(parts)[1:3] == [
+        "Start. As Kanbur (2007) shows. Middle.",
+        "As [[Kanbur2007: Kanbur (2007)]] shows. End."]
+
+
+def test_the_AUDIT_does_not_count_the_moved_away_copy_as_a_mention():
+    """…or the paper could not clear it: nothing will link text that is
+    on its way out, so a finding about it is one no pass can satisfy."""
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run("An opening paragraph long enough to be read as the "
+                 "paper's prose and not as part of its title block, which "
+                 "the audit skips."))
+        + _A_TRACKED_MOVE
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts, later_mentions=True)
+
+    assert issues == []
+    assert (stats["mentions"], stats["mentions_linked"]) == (1, 1)

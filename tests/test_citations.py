@@ -2347,7 +2347,8 @@ def test_no_backlink_survives_a_refused_in_text_wrap(monkeypatch):
     from docxkit import _cite_build
     from docxkit.citations import audit_links, link_all
 
-    def refusing(para: str, cite: str, name: str) -> tuple[str, int]:
+    def refusing(para: str, cite: str, name: str,
+                 at: int) -> tuple[str, int]:
         raise AnchorError(f"{cite!r} cannot be wrapped here")
     monkeypatch.setattr(_cite_build, "_link_first_plain", refusing)
     parts = _parts(

@@ -33,12 +33,10 @@ from ._cite_audit import _doubled_links as _doubled_links
 from ._cite_audit import audit_links as audit_links
 from ._cite_audit import balanced_span as balanced_span
 from ._cite_audit import unbalanced_span as unbalanced_span
-from ._cite_build import _ACRONYM_RE as _ACRONYM_RE
 
 # re-exported from _cite_build: `as` form marks it deliberate
 from ._cite_build import LinkAllReport as LinkAllReport
 from ._cite_build import LinkRestReport as LinkRestReport
-from ._cite_build import _entry_keys as _entry_keys
 from ._cite_build import (
     _entry_names_from_document as _entry_names_from_document,
 )
@@ -47,6 +45,7 @@ from ._cite_build import _own_bookmarks as _own_bookmarks
 from ._cite_build import link_all as link_all
 from ._cite_build import link_rest as link_rest
 from ._cite_build import unlink_by_anchor as unlink_by_anchor
+from ._cite_grammar import _ACRONYM_RE as _ACRONYM_RE
 
 # re-exported from _cite_grammar: `as` form marks it deliberate
 from ._cite_grammar import AUTHORS_PATTERN as AUTHORS_PATTERN
@@ -58,6 +57,7 @@ from ._cite_grammar import YEAR_PATTERN as YEAR_PATTERN
 from ._cite_grammar import Citation as Citation
 from ._cite_grammar import Reference as Reference
 from ._cite_grammar import _author_list as _author_list
+from ._cite_grammar import _entry_keys as _entry_keys
 from ._cite_grammar import anchor_names as anchor_names
 from ._cite_grammar import bookmark as bookmark
 from ._cite_grammar import citation_shape as citation_shape
@@ -79,6 +79,7 @@ from ._cite_grammar import references as references
 from ._cite_grammar import resolve_lead as resolve_lead
 from ._cite_grammar import strip_lead as strip_lead
 from ._cite_grammar import wrap_visible_span as wrap_visible_span
+from ._cite_grammar import year_list_tile as year_list_tile
 
 # re-exported from _cite_repair: `as` form marks it deliberate
 from ._cite_repair import delete_bookmark as delete_bookmark
@@ -145,6 +146,7 @@ __all__ = [
     "unlink_by_anchor",
     "wrap_link_in_bookmark",
     "wrap_visible_span",
+    "year_list_tile",
 ]
 
 
