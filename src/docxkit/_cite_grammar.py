@@ -521,12 +521,16 @@ def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
     re-check, 2026-12-20). Only then are the names tried as CASE forms
     of an entry's (:func:`_same_russian_name`).
 
-    A TAIL of the chain is enough for a join: in "По данным Росстат,
-    Иванов и Сидоров (2020)" the comma has made the sentence's own noun
-    the chain's head, and the list joins only the two after it. Whether
-    that head goes is :func:`resolve_lead`'s question, asked of the
-    whole chain and on evidence — cut here to "Сидоров (2020)", it
-    never was asked.
+    KNOWN GAP. The WHOLE chain must be an entry's. In "По данным
+    Росстат, Иванов и Сидоров (2020)" the comma has made the sentence's
+    own noun the chain's head, no entry has those three, and the
+    citation is cut to an unmatched "Сидоров (2020)" although Иванов
+    and Сидоров's paper is listed. Accepting a listed TAIL and leaving
+    the head to :func:`resolve_lead` was tried and withdrawn the same
+    day: when the head has an entry of its own in that year
+    `resolve_lead` keeps it, and the whole span was linked to Росстат
+    (2020) with no finding anywhere (third re-check, 2026-12-20). An
+    unmatched citation is reported; a wrong link is not.
     """
     joins = list(_RU_JOIN_RE.finditer(authors))
     if not joins:
@@ -547,13 +551,12 @@ def _unlicensed_join(authors: str, years: str, known: KnownSurnames) -> int:
 def _listed_together(said: Sequence[str],
                      chains: Iterable[tuple[str, str, frozenset[str]]],
                      same: Callable[[str, str], bool]) -> bool:
-    """Does an entry have these names — or the last few of them — as its
-    first author and co-authors, by the given test of sameness?"""
+    """Does an entry have these names — ALL of them — as its first
+    author and co-authors, by the given test of sameness?"""
     return any(
-        same(tail[0], first)
-        and all(any(same(n, c) for c in co) for n in tail[1:])
-        for _, first, co in chains
-        for tail in (said[k:] for k in range(len(said) - 1)))
+        same(said[0], first)
+        and all(any(same(n, c) for c in co) for n in said[1:])
+        for _, first, co in chains)
 
 
 def key_for(surname: str, year: str) -> str:

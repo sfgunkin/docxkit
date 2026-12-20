@@ -538,30 +538,44 @@ def test_a_DIFFERENT_suffix_is_a_different_name(said, filed):
     assert not _same_russian_name(said, filed)
 
 
-def test_a_head_before_a_listed_pair_is_left_for_resolve_lead():
-    """"По данным Росстат, Иванов и Сидоров (2020)" is the Russian twin
-    of "In the United Kingdom, Chan and Koo (2011)": the comma makes
-    the head part of the chain, the list does not join Росстат to
-    anybody, and the citation was cut to "Сидоров (2020)" before
-    `resolve_lead` could drop the head."""
+_PAIR_2020 = "Иванов, И., и Сидоров, С. (2020). Статья. Журнал."
+
+
+@pytest.mark.parametrize("entries", [
+    [_PAIR_2020],
+    [_PAIR_2020, "Росстат. (2020). Ежегодник. Москва."],
+], ids=["head-unlisted", "head-listed-this-year"])
+def test_KNOWN_GAP_a_lead_in_before_a_listed_pair_costs_the_pair_its_link(
+        entries):
+    """KNOWN GAP, pinned so that it is not closed by accident.
+
+    "По данным Росстат, Иванов и Сидоров (2020)": the comma makes the
+    sentence's own noun the head of the chain, no entry has those three
+    names, and the citation is cut to "Сидоров (2020)" — unmatched and
+    UNLINKED, with the pair's entry uncited. That is wrong, and it is
+    VISIBLE. Accepting a listed tail and leaving the head to
+    `resolve_lead` linked the first case — and linked the whole span of
+    the second to Росстат (2020), with no finding (third re-check,
+    2026-12-20). Whatever closes the gap must pass both rows: the pair
+    linked, and never a link to the head's entry across the pair."""
     from docxkit.citations import audit_links, link_all
 
     parts = make_parts(
         para(run("Длинный вводный абзац, чтобы аудит не принял его за "
                  "титульный блок статьи: в нём достаточно обычных слов."))
         + para(run("По данным Росстат, Иванов и Сидоров (2020) оценили "
-                   "рост, а Минфин, Росстат и Иванов (2020) — нет."))
+                   "рост."))
         + para(run("Литература"))
-        + para(run("Иванов, И., и Сидоров, С. (2020). Статья. Журнал.")))
+        + "".join(para(run(e)) for e in entries))
 
     report = link_all(parts, heading="Литература")
 
-    assert report.linked == ["Ivanov2020 @ ¶2"], report.format()
-    # the second chain ends in a pair nobody wrote: the last name alone
-    assert report.unmatched == []
-    issues, stats = audit_links(parts, heading="Литература")
-    assert issues == []
-    assert (stats["mentions"], stats["unlinked"]) == (2, 0)
+    assert report.linked == [], report.format()
+    assert report.unmatched == ["'Сидоров (2020)' (¶2)"]
+    issues, _ = audit_links(parts, heading="Литература")
+    assert any(i.startswith('UNLINKED: "Сидоров (2020)"') for i in issues)
+    assert any(i.startswith("REF WITHOUT CITE: 'Ivanov2020'")
+               for i in issues)
 
 
 def test_a_Russian_chain_is_LINKED_to_the_entry_it_names():
