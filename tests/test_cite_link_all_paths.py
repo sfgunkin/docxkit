@@ -13,6 +13,7 @@ not notice — and that text is what a paper's build log shows.
 """
 from __future__ import annotations
 
+import pytest
 from conftest import make_parts, note, notes, para, run
 
 from docxkit._xml import BOOKMARK_NAME_RE, internal_links
@@ -904,3 +905,59 @@ def test_the_AUDIT_does_not_count_the_moved_away_copy_as_a_mention():
 
     assert issues == []
     assert (stats["mentions"], stats["mentions_linked"]) == (1, 1)
+
+
+# ------------------------------------------ the re-check of 2026-12-20 --
+
+_ADB = "Asian Development Bank. (2020). Outlook. Manila."
+_WB = "World Bank. (2020). Report. Washington."
+_WBG = "World Bank Group. (2020). Report. Washington."
+_NB = "\u00a0"
+
+
+@pytest.mark.parametrize(("text", "entries", "linked", "name"), [
+    # the name the list files a work under, cut short in the citation
+    ("The World Bank (2020) reports growth; (World Bank 2020).",
+     [_ADB, _WBG], "WorldBankGroup2020", "World Bank"),
+    ("The World Bank (2020) reports growth; (World Bank 2020).",
+     [_WBG, _ADB], "WorldBankGroup2020", "World Bank"),
+    # a no-break space inside the name, so the scanner sees "Bank" alone
+    (f"The World{_NB}Bank (2020) reports growth; (World{_NB}Bank 2020).",
+     [_ADB, _WB], "WorldBank2020", "World Bank"),
+    (f"The Asian Development{_NB}Bank (2020) reports; "
+     f"(Asian Development{_NB}Bank 2020).",
+     [_ADB, _WB], "AsianDevelopmentBank2020", "Asian Development Bank"),
+])
+def test_a_SHARED_last_word_is_settled_by_the_words_before_it(
+        text, entries, linked, name):
+    """Two institutions end in "Bank", and the grammar takes a plain
+    institution from its LAST word, so "The World Bank (2020)" reached
+    the pass as "Bank (2020)" — a short form both entries license.
+    While keys went to the first entry listed it linked (rightly or
+    wrongly, by list order); reported as ambiguous instead, it linked
+    nothing, and the words that settle it were standing in the sentence
+    (re-check, 2026-12-20)."""
+    parts = make_parts(para(run(text)) + para(run("References"))
+                       + "".join(para(run(e)) for e in entries))
+
+    report = link_all(parts)
+    rest = link_rest(parts)
+
+    assert report.unmatched == rest.unmatched == [], report.format()
+    assert [a for a, _ in _links(parts) if not a.endswith("txt")] == [
+        linked, linked]
+    shown = _shown(parts)[0].replace(_NB, " ")
+    assert f"[[{linked}: {name} (2020)]]" in shown, shown
+    assert f"([[{linked}: {name} 2020]])" in shown, shown
+
+
+def test_a_short_form_the_words_before_it_do_NOT_settle_is_still_reported():
+    parts = make_parts(
+        para(run("The Bank (2020) reports growth, says One Bank (2020)."))
+        + para(run("References")) + para(run(_ADB)) + para(run(_WB)))
+
+    report = link_all(parts)
+
+    assert report.linked == []
+    assert len(report.unmatched) == 2, report.format()
+    assert all("matches 2 entries" in u for u in report.unmatched)

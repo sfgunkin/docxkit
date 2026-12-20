@@ -780,6 +780,47 @@ def extend_to_name(text: str, c: Citation, name: str) -> Citation:
     return c
 
 
+def _settled_by_context(text: str, c: Citation,
+                       hits: list[Reference]) -> list[Reference]:
+    """Of the entries a SHORT FORM reached, those the words before it name.
+
+    The grammar takes a plain institution from its last word, so "The
+    World Bank (2020)" arrives as "Bank (2020)" — and with an Asian
+    Development Bank of that year in the list, two entries license it.
+    That is reported as ambiguous, rightly, when "Bank (2020)" is all
+    the sentence says. Here it is not: the capitalised words standing
+    before it are part of the name, and the pass that reported it had
+    linked nothing where the old first-in-the-list rule linked one —
+    the right one or the wrong one, by list order (re-check,
+    2026-12-20).
+
+    So the name is widened leftwards through that run, longest first,
+    across a no-break space as :func:`extend_to_name` walks it, and the
+    entries kept are those that license the wider name (their own key,
+    or a word run of it: "World Bank" for "World Bank Group"). The
+    first width any entry answers to decides. `hits` comes back as it
+    was when one entry or one key is all there is, or when no width
+    helps — the caller reports what is left.
+    """
+    if len({r.key for r in hits}) < 2:
+        return hits
+    run: list[str] = []
+    before = text[:c.start]
+    while (m := _PREV_WORD_RE.search(before)):
+        word = m.group(1).lstrip(_OPENS_A_PHRASE)
+        if not word[:1].isupper() or word[-1] in _STOPS_A_NAME:
+            break
+        run.insert(0, word)
+        before = before[:m.start(1)]
+        if word != m.group(1):             # it opened the phrase
+            break
+    for k in range(len(run)):
+        key = key_for(" ".join([*run[k:], c.surname]), c.year)
+        if left := [r for r in hits if key in _entry_keys(r)]:
+            return left
+    return hits
+
+
 #: where one author ends and the NEXT begins — the same separators
 #: :data:`_AUTHORS` joins a chain with, read left to right
 _FIRST_SEP_RE = re.compile(rf",\s+|,?\s+{_AND}\s+")

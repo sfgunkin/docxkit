@@ -22,6 +22,7 @@ from ._cite_grammar import (
     _answers,
     _ascii_stem,
     _reads_as_prose,
+    _settled_by_context,
     _staying_text,
     _stems,
     citations_clear_of,
@@ -685,6 +686,12 @@ class _Mentions:
                     self.report.unmatched.append(
                         f"{text[c.start:c.end]!r} (¶{i + 1})")
                     continue
+                # A short form several entries license ("Bank") may be
+                # settled by the words before it ("World Bank"), and then
+                # the work it names is that entry's, key and all.
+                hits = _settled_by_context(text, c, self.by_key[key])
+                if not hits[1:]:
+                    key = hits[0].key
                 if key in self.claimed:
                     continue
                 if self.wanted is not None and key not in self.wanted:
@@ -693,7 +700,6 @@ class _Mentions:
                 # this pass cannot choose. Linking it to either sends the
                 # reader to a work the sentence may not mean, silently --
                 # so it is REPORTED, which is what an author can act on.
-                hits = self.by_key[key]
                 if len(hits) > 1:
                     self.report.unmatched.append(
                         f"{text[c.start:c.end]!r} (¶{i + 1}) "
@@ -1215,7 +1221,7 @@ def link_rest(parts: Parts, *,
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1})")
                     continue
-                hits = by_key[key]
+                hits = _settled_by_context(text, c, by_key[key])
                 if hits[1:]:              # more than one entry answers
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1}) "
