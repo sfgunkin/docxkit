@@ -634,7 +634,9 @@ def test_set_result_writes_the_SE_into_a_blank_second_line():
 
 def test_set_result_refills_an_SE_line_that_flatten_emptied():
     """`set_cell(flatten=True)` blanks the SE line and leaves its three
-    runs. The SE goes back into them, each in its role, and italic."""
+    runs. The line is used again, and the SE is dressed as a NEW line's
+    would be — one run, in the number's properties — because a blank
+    paragraph's runs say nothing reliable about what they were for."""
     xml = doc(tbl(tr(tc("Var"), tc("(1)")),
                   tr(tc("Age"), tc(p(r("0.25")) + SE_LINE)), grid=2))
     flat = tables.set_cell(xml, only(xml), 1, 1, "0.26", flatten=True)
@@ -642,8 +644,60 @@ def test_set_result_refills_an_SE_line_that_flatten_emptied():
 
     out = tables.set_result(flat, only(flat), 1, 1, "0.27", se="0.06")
 
-    assert cell_lines(out, 1, 1) == [
-        [("0.27", False)], [("(", False), ("0.06", True), (")", False)]]
+    assert cell_lines(out, 1, 1) == [[("0.27", False)], [("(0.06)", False)]]
+    assert len(RUN_RE.findall(cell_xml(out, 1, 1))) == 2
+
+
+SMALL_TYPE = '<w:sz w:val="20"/>'
+
+
+@pytest.mark.parametrize("spacer", ['<w:sz w:val="2"/>', SUP,
+                                    "<w:vanish/>"])
+def test_a_blank_lines_OWN_run_properties_do_not_dress_the_SE(spacer):
+    """The blank paragraph is a 1 pt spacer, or its run is raised, or
+    hidden: written into that run, the SE printed in 1 pt (recheck of
+    2026-12-20). The reused line gets the run a new line would have."""
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(p(r("0.32", SMALL_TYPE))
+                                   + p(r("", spacer)))), grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.35", se="0.051")
+
+    assert cell_xml(out, 1, 1) == (
+        "<w:tc>" + p(r("0.35", SMALL_TYPE)) + p(r("(0.051)", SMALL_TYPE))
+        + "</w:tc>")
+
+
+def test_the_SE_does_not_go_into_a_table_NESTED_in_the_cell():
+    """One printing line, then a nested table with a blank cell: the
+    search for a blank second line walked into the inner table and the
+    SE was written there. Only the cell's own paragraphs are its lines."""
+    inner = "<w:tbl><w:tr><w:tc>" + p(r("")) + "</w:tc></w:tr></w:tbl>"
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(p(r("0.32")) + inner + "<w:p/>")),
+                  grid=2))
+
+    out = tables.set_result(xml, tables.read_all(xml)[0], 1, 1, "0.35",
+                            se="0.051")
+
+    t = tables.read_all(out)[0]
+    cell = tables.cells_of(tables.rows_of(out[t.start:t.end])[1].group(0))[1]
+    assert cell.group(0) == (
+        "<w:tc>" + p(r("0.35")) + p(r("(0.051)")) + inner + "<w:p/></w:tc>")
+
+
+def test_a_blank_line_holding_more_than_runs_is_left_and_a_line_added():
+    """A bookmark in the blank paragraph: rewriting its content would
+    drop the anchor, so the paragraph is left alone, as before."""
+    mark = '<w:bookmarkStart w:id="7" w:name="se"/><w:bookmarkEnd w:id="7"/>'
+    blank = f"<w:p>{mark}{r('')}</w:p>"
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(p(r("0.32")) + blank)), grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.35", se="0.051")
+
+    assert cell_xml(out, 1, 1) == (
+        "<w:tc>" + p(r("0.35")) + p(r("(0.051)")) + blank + "</w:tc>")
 
 
 def test_set_result_still_adds_the_line_a_one_paragraph_cell_lacks():

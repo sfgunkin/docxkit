@@ -1314,6 +1314,43 @@ def _is_italic(run_xml: str) -> bool:
         live_properties(own[2])) is not None
 
 
+#: Everything a blank line may hold after its `w:pPr`: runs of nothing
+#: but properties and empty text.
+_BLANK_RUNS_RE = re.compile(
+    r"(?:<w:r(?:\s[^>]*)?>"
+    r"(?:<w:rPr\b[^>]*(?<!/)>(?:(?!</?w:r\b).)*?</w:rPr>|<w:rPr\b[^>]*/>)?"
+    r"(?:<w:t(?:\s[^>]*)?(?<!/)>\s*</w:t>|<w:t(?:\s[^>]*)?/>)*</w:r>)+",
+    re.DOTALL)
+
+
+def _blank_line_below(cell: str, start: int) -> tuple[int, int] | None:
+    """Where the runs of the cell's blank SE line are, or None.
+
+    The line is the first of the cell's OWN paragraphs after `start`
+    that has a run to write into. Own: a paragraph of a table nested in
+    the cell is that table's, and the search walked into one and wrote
+    the SE there. And blank all through — empty runs and nothing else —
+    because its runs are about to be replaced: a bookmark, a break or a
+    drawing beside them would go too, so such a paragraph is no
+    candidate and the caller adds a line, as it always did (recheck of
+    2026-12-20).
+    """
+    nested = element_spans(cell[start:], "tbl")
+    for m in PARA_RE.finditer(cell, start):
+        if any(s <= m.start() - start < e for s, e in nested):
+            continue
+        para = m.group(0)
+        if not _text_runs(para):
+            continue
+        ppr = own_properties(para, "pPr")
+        at = ppr[1] if ppr else para.index(">") + 1
+        end = len(para) - len("</w:p>")
+        if _BLANK_RUNS_RE.fullmatch(para, at, end) is None:
+            return None
+        return m.start() + at, m.start() + end
+    return None
+
+
 def _fill_se(para_xml: str, se: str) -> str:
     """The standard error into its line, each run keeping its ROLE.
 
@@ -1332,11 +1369,6 @@ def _fill_se(para_xml: str, se: str) -> str:
     open_at = next((i for i, t in enumerate(texts) if "(" in t), None)
     close_at = next((i for i in reversed(range(len(texts)))
                      if ")" in texts[i]), None)
-    if not any(texts) and len(runs) > 2:
-        # A BLANK line of three runs or more is the house line emptied
-        # (`set_cell(flatten=True)` does it): the brackets went with
-        # the text, the roles did not — first, last, and between them.
-        open_at, close_at = 0, len(runs) - 1
     fill: dict[int, str]
     if open_at is not None and close_at is not None \
             and close_at - open_at > 1:
@@ -1406,19 +1438,10 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
     if first is None:
         raise AnchorError(f"{where} has no run to write into")
     new_first = _fill_result(first.group(0), number, stars)
-    # The SE line: the second line that prints, or — in a cell with one
-    # printing line or none — the paragraph below the first that has a
-    # run to write into. That one is there and BLANK: a coefficient not
-    # estimated before, or an SE `flatten` emptied. Counting only lines
-    # that print, such a cell "had no second line", a new paragraph went
-    # in under the first and the blank one stayed below it: three
-    # paragraphs and a row one line taller (review of 2026-12-20).
-    second = lines[1] if len(lines) > 1 else next(
-        (m for m in PARA_RE.finditer(cell, first.end())
-         if _text_runs(m.group(0))), None)
     if se is None:
         new_tc = cell[:first.start()] + new_first + cell[first.end():]
-    elif second is not None:
+    elif len(lines) > 1:
+        second = lines[1]
         new_tc = (cell[:first.start()] + new_first
                   + cell[first.end():second.start()]
                   + _fill_se(second.group(0), se) + cell[second.end():])
@@ -1426,12 +1449,24 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
         runs = _text_runs(first.group(0))
         plain = next((m for m in runs if not _is_superscript(m.group(0))),
                      runs[0])
-        ppr = own_properties(first.group(0), "pPr")
-        props = f"<w:pPr>{live_properties(ppr[2])}</w:pPr>" if ppr else ""
-        line = (f"<w:p>{props}"
-                f"{_run_like(plain.group(0), f'({se})', raised=False)}</w:p>")
-        new_tc = (cell[:first.start()] + new_first + line
-                  + cell[first.end():])
+        se_run = _run_like(plain.group(0), f"({se})", raised=False)
+        blank = _blank_line_below(cell, first.end())
+        if blank is not None:
+            # There and BLANK — a coefficient not estimated before, or
+            # an SE `flatten` emptied — so it is the SE line. Counting
+            # only lines that print, the cell "had no second line", a
+            # new paragraph went in under the first and the blank one
+            # stayed below: three paragraphs, a row one line taller
+            # (review of 2026-12-20). It gets the run a NEW line would:
+            # its own runs are a spacer's, and say nothing about an SE.
+            at, end = blank
+            new_tc = (cell[:first.start()] + new_first
+                      + cell[first.end():at] + se_run + cell[end:])
+        else:
+            ppr = own_properties(first.group(0), "pPr")
+            props = f"<w:pPr>{live_properties(ppr[2])}</w:pPr>" if ppr else ""
+            new_tc = (cell[:first.start()] + new_first
+                      + f"<w:p>{props}{se_run}</w:p>" + cell[first.end():])
     new_tr = tr.group(0)[:tc.start()] + new_tc + tr.group(0)[tc.end():]
     new_body = body[:tr.start()] + new_tr + body[tr.end():]
     return xml[:table.start] + new_body + xml[table.end:]
