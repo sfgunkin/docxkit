@@ -1280,7 +1280,14 @@ def link_rest(parts: Parts, *,
     # guess at one; told, it matches "de São José et al. (2019)"
     # whole instead of linking "José et al. (2019)" and leaving the
     # rest of the name black.
-    surnames = tuple({r.surname for r in entries})
+    #
+    # `known_surnames`, as `link_all` and the audit ask it: the lead
+    # surnames AND each co-author's of two words. This pass kept the
+    # lead surnames alone after the other two were given the reader
+    # (2026-12-15), so a later "Ajwad and Berger Gonzalez (2018)" was
+    # read as "Gonzalez (2018)" here and nowhere else — reported
+    # unmatched, or linked to a Gonzalez the list also holds.
+    surnames = known_surnames(entries)
 
     def rewrite(part: str, matches: list[re.Match[str]],
                 skip: tuple[int, int] | None, where: str) -> str:

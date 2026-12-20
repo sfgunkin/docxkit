@@ -626,3 +626,41 @@ def test_NESTING_is_judged_by_where_the_citation_SITS_not_by_its_words():
     assert _shown(parts)[0] == (
         "As ([[Lee2020: Lee and Smith 2020]]) show, and "
         "({Smith2020txt}[[Smith2020: Smith 2020]]) alone.")
+
+
+def test_link_rest_reads_a_TWO_WORD_co_author_as_link_all_does():
+    """`link_all` and the audit hand the scanner `known_surnames`, which
+    carries a co-author's surname of two capitalised words; `link_rest`
+    handed it the lead surnames alone. So a later "Ajwad and Berger
+    Gonzalez (2018)" was read as "Gonzalez (2018)" — linked to ANOTHER
+    WORK when the list holds a Gonzalez of that year."""
+    parts = make_parts(
+        para(run("First Ajwad and Berger Gonzalez (2018) and Gonzalez "
+                 "(2018) are cited."))
+        + para(run("Later Ajwad and Berger Gonzalez (2018) again."))
+        + para(run("References"))
+        + para(run("Ajwad, M. I., & Berger Gonzalez, J. (2018). T. J."))
+        + para(run("Gonzalez, A. (2018). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert _shown(parts)[1] == (
+        "Later [[Ajwad2018: Ajwad and Berger Gonzalez (2018)]] "
+        "again."), report.format()
+
+
+def test_link_rest_reports_the_co_author_citation_as_MATCHED():
+    """…and with no such Gonzalez it was reported UNMATCHED and left
+    plain: a correct citation of a listed work."""
+    parts = make_parts(
+        para(run("First Ajwad and Berger Gonzalez (2018) is cited."))
+        + para(run("Later Ajwad and Berger Gonzalez (2018) again."))
+        + para(run("References"))
+        + para(run("Ajwad, M. I., & Berger Gonzalez, J. (2018). T. J.")))
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert report.unmatched == [], report.format()
+    assert report.linked == ["Ajwad2018 @ ¶2"], report.format()
