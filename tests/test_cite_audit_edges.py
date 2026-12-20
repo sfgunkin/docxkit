@@ -889,6 +889,73 @@ def test_what_is_NOT_a_tile_is_still_reported(text, label):
     assert not year_list_tile(text, label)
 
 
+@pytest.mark.parametrize(("damaged", "anchor"), [
+    # the closing half, damaged — and the same characters stand
+    # elsewhere in the paragraph as the end of a real year list
+    (lambda link, run: (run("As Sen (1985, 1992) shows; damaged: Sen ")
+                        + link("Sen1992", "1992)") + run(" again.")),
+     "Sen1992"),
+    # the opening half, likewise
+    (lambda link, run: (run("As ") + link("Sen1985", "Sen (1985")
+                        + run(") shows; Sen (1985, 1992).")),
+     "Sen1985"),
+], ids=["closing", "opening"])
+def test_a_tile_is_judged_WHERE_THE_LINK_IS_not_wherever_its_words_recur(
+        damaged, anchor):
+    """The label was looked up in the paragraph's text, and any place
+    it stood as a tile excused it — so a damaged span passed when the
+    same characters ended a real year list elsewhere in the paragraph
+    (re-check, 2026-12-20). Only an occurrence that IS a link counts."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD)) + para(damaged(_link, run))
+        + para(run("References"))
+        + para(_mark("Sen1985", 1), run("Sen, A. (1985). T. J."))
+        + para(_mark("Sen1992", 2), run("Sen, A. (1992). T. J.")))
+
+    found = [i for i in audit_links(parts)[0] if i.startswith("UNBALANCED")]
+
+    assert len(found) == 1 and f"'{anchor}'" in found[0], found
+
+
+@pytest.mark.parametrize(("tiled", "findings"), [(True, 0), (False, 1)])
+def test_a_tile_in_a_FOOTNOTE_is_judged_where_its_link_is_too(
+        tiled, findings):
+    """A note store is read as one text, so the words that recur may be
+    another note's. Two tiles that are links: nothing to report. One
+    damaged link whose words end a PLAIN year list in the note before:
+    reported."""
+    from conftest import make_parts, notes, para, run
+
+    from docxkit.citations import audit_links
+
+    def first(label: str) -> str:
+        return _link("Sen1992", label) if tiled else run(label)
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD)) + para(run("Body."))
+        + para(run("References"))
+        + para(_mark("Sen1985", 1), run("Sen, A. (1985). T. J."))
+        + para(_mark("Sen1992", 2), run("Sen, A. (1992). T. J.")))
+    parts["word/footnotes.xml"] = notes(
+        "footnotes",
+        '<w:footnote w:id="2">'
+        + para(run("As Sen (1985, "), first("1992)"), run(" shows."))
+        + "</w:footnote>",
+        '<w:footnote w:id="3">'
+        + (para(run("Plain.")) if tiled else
+           para(run("Damaged: Sen "), _link("Sen1992", "1992)"),
+                run(" again.")))
+        + "</w:footnote>").encode("utf-8")
+
+    found = [i for i in audit_links(parts)[0] if i.startswith("UNBALANCED")]
+
+    assert len(found) == findings, found
+
+
 # --- the whole audit, where a rule reads the document ------------------------
 
 

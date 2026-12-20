@@ -710,11 +710,35 @@ def balanced_span(text: str, at: int, end: int) -> str | None:
     return None
 
 
+def _link_masks(parts: Parts, paras: list[re.Match[str]],
+                ) -> Callable[[int], str | None]:
+    """Where the links ARE, for a site as the audit files it: a body
+    paragraph by its index, a note store by its `_NOTE_AT` sentinel.
+
+    The same text :func:`_span_findings` reads around a label, with the
+    characters inside a link masked — so a year-list tile is judged at
+    the place its link is, not wherever its words recur. Made on
+    demand: only a link with an unmatched bracket asks.
+    """
+    stores = {at: part for part, at in _NOTE_AT.items() if parts.get(part)}
+
+    def mask(i: int) -> str | None:
+        if i in stores:
+            return masked_visible_text(parts[stores[i]].decode("utf-8"),
+                                       links_only=True)
+        if 0 <= i < len(paras):
+            return masked_visible_text(paras[i].group(0), links_only=True)
+        return None
+    return mask
+
+
 def _span_findings(links: dict[str, list[tuple[int, str]]],
                    bookmarks: dict[str, int],
                    where: Callable[[int], str],
                    texts: list[str] | None = None,
-                   notes: dict[int, str] | None = None) -> list[_Finding]:
+                   notes: dict[int, str] | None = None, *,
+                   linked: Callable[[int], str | None] | None = None,
+                   ) -> list[_Finding]:
     """Links whose label does not close what it opens.
 
     A BROKEN one is reported elsewhere and reported first: an anchor
@@ -726,7 +750,8 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
     And not of the end tiles of a narrative YEAR LIST, which hold one
     bracket each by construction (:func:`_cite_grammar.year_list_tile`).
     `notes` is each note store's text under its `_NOTE_AT` sentinel, so
-    a tile in a footnote is read against the words around it too.
+    a tile in a footnote is read against the words around it too, and
+    `linked` is :func:`_link_masks` — which of those words are links.
     """
     out: list[_Finding] = []
     for anchor, sites in sorted(links.items()):
@@ -737,7 +762,8 @@ def _span_findings(links: dict[str, list[tuple[int, str]]],
                 continue
             around = (notes or {}).get(i) if i < 0 else (
                 texts[i] if texts is not None and i < len(texts) else None)
-            if around is not None and year_list_tile(around, label):
+            if around is not None and year_list_tile(
+                    around, label, linked(i) if linked else None):
                 continue
             # WHERE the boundary went wrong, which the message used to
             # assert one way for both. An unmatched bracket means the
@@ -1356,7 +1382,8 @@ def _audit_findings(parts: Parts, *,
     issues += _span_findings(
         links, bookmarks, where, texts,
         {at: visible_text(parts[part].decode("utf-8"))
-         for part, at in _NOTE_AT.items() if parts.get(part)})
+         for part, at in _NOTE_AT.items() if parts.get(part)},
+        linked=_link_masks(parts, paras))
     issues += _bracketed_findings(links, bookmarks, where)
     issues += _off_link_findings(parts, where)
     issues += _self_link_findings(parts, bookmarks, where)

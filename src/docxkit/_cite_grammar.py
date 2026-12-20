@@ -952,7 +952,8 @@ _TILE_CLOSES_RE = re.compile(rf"{_YEAR}(?:,\s+pp?\.[^()]*)?\)")
 _TILE_CAME_FROM_RE = re.compile(rf"\({_YEAR}(?:\s*,\s*{_YEAR})*\s*,\s*$")
 
 
-def year_list_tile(text: str, label: str) -> bool:
+def year_list_tile(text: str, label: str,
+                   linked: str | None = None) -> bool:
     """Is `label`, somewhere in `text`, one tile of a narrative year list?
 
     "Sen (1985, 1992)" is two works under two links, and the links TILE
@@ -965,11 +966,19 @@ def year_list_tile(text: str, label: str) -> bool:
     to it can, and this reads that with the grammar's own year.
 
     Middle tiles ("1990" of three) are balanced and never asked about.
+
+    `linked` is the same text with every character inside a link masked
+    (`masked_visible_text(links_only=True)`), and given it only a place
+    where the label IS a link is asked. Without it "somewhere" excused
+    a damaged span whenever the same characters ended a real year list
+    elsewhere in the paragraph, in plain text (re-check, 2026-12-20).
     """
     found: list[int] = []
     at = text.find(label) if label else -1
     while at >= 0:
-        found.append(at)
+        if linked is None or linked[at:at + len(label)].count("\x00") \
+                == len(label):
+            found.append(at)
         at = text.find(label, at + 1)
     first = _TILE_OPENS_RE.search(label)
     if first is not None and "(" not in label[:first.start()] \
