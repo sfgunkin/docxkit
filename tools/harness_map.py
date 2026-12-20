@@ -422,11 +422,18 @@ HARNESS: dict[str, list[str]] = {
                         "tests/test_cite_anchor_reuse.py",
                         "tests/test_cite_repair_edges.py"],
     # test_parts_gaps holds the FURNITURE layer's tests, beside the
-    # three-section fixture `hygiene.furniture_pages` is tested on
+    # three-section fixture `hygiene.furniture_pages` is tested on; and
+    # test_section_gates the SECTIONS layer's, beside the redline gates
+    # that read the same properties. That file was missing here until
+    # 2026-12-21, and `compare_sections` read 29 survivors of which the
+    # one test it had there kills 23: a figure measuring the harness
+    # rather than the module (docs/mutation-testing.md, the eighth
+    # sweep).
     "_compare_diff.py": ["tests/test_compare.py",
                          "tests/test_compare_math_edges.py",
                          "tests/test_compare_paragraph.py",
-                         "tests/test_parts_gaps.py"],
+                         "tests/test_parts_gaps.py",
+                         "tests/test_section_gates.py"],
     "_compare_render.py": ["tests/test_compare.py",
                            "tests/test_compare_math_edges.py",
                            "tests/test_compare_paragraph.py"],

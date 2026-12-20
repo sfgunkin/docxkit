@@ -176,3 +176,90 @@ def test_compare_GATES_a_section_turned_landscape(tmp_path):
         "to": ["pgSz h 11906", "pgSz orient landscape", "pgSz w 16838"]}]
     assert code == 1 and "section 1 of 1" in out.getvalue()
     assert compare(a, a)["sections"] == []
+
+
+def _sectioned(*sections: str) -> dict[str, bytes]:
+    """One section per argument — its page properties — each closing a
+    paragraph of its own but the last, which is the body's."""
+    *inner, last = sections
+    body = "".join(
+        f"<w:p><w:pPr><w:sectPr>{props}</w:sectPr></w:pPr>"
+        f"{run(f'Part {k} of the paper.')}</w:p>"
+        for k, props in enumerate(inner, 1))
+    return make_parts(body + para(run("The appendix.")) + _sect(last))
+
+
+def _layers(a: dict[str, bytes], b: dict[str, bytes]):
+    from docxkit.compare import compare_docs, load_parts
+
+    return compare_docs(load_parts(a), load_parts(b))
+
+
+def test_compare_says_WHICH_sections_turned_of_how_many():
+    """Five sections, the second and the fourth turned landscape. The
+    entry's `at` is what sends a reader to the page, and a one-section
+    document cannot tell a section number from a constant: every
+    arithmetic slip that maps 0 to 1 passes there. The second and the
+    fourth are positions 1 and 3, where adding one differs from setting
+    a bit (`1 | 1` is 1) and from flipping it (`3 ^ 1` is 2)."""
+    upright = [PG + MAR] * 5
+    turned = [PG + MAR, LANDSCAPE + MAR, PG + MAR, LANDSCAPE + MAR,
+              PG + MAR]
+
+    said = _layers(_sectioned(*upright), _sectioned(*turned))["sections"]
+
+    assert [(s["at"], s["of"]) for s in said] == [(2, 5), (4, 5)]
+    assert all(s["to"] == ["pgSz h 11906", "pgSz orient landscape",
+                           "pgSz w 16838"] for s in said)
+
+
+def test_a_document_of_sections_PAST_THE_INT_CACHE_still_reports_one():
+    """One section break per chapter page of a long report, and the
+    third section loses its different first page. Both positional layers
+    first ask whether the two sides have the same NUMBER of sections,
+    and past the int cache two equal counts are two objects: asked with
+    `is`, every such pair of documents reads as "a section gained or
+    lost" and both layers go quiet about a change they are there for."""
+    from conftest import PAST_THE_INT_CACHE as n
+
+    def footers(parts: dict[str, bytes]) -> dict[str, bytes]:
+        parts["word/_rels/document.xml.rels"] = (
+            b'<Relationships><Relationship Id="rId4" Target="footer1.xml"/>'
+            b'<Relationship Id="rId5" Target="footer2.xml"/></Relationships>')
+        parts["word/footer1.xml"] = (
+            f"<w:ftr>{para(run('Working paper'))}</w:ftr>".encode())
+        parts["word/footer2.xml"] = (
+            f"<w:ftr>{para(run('Not for citation'))}</w:ftr>".encode())
+        return parts
+
+    refs = ('<w:footerReference w:type="default" r:id="rId4"/>'
+            '<w:footerReference w:type="first" r:id="rId5"/>')
+    a = footers(_sectioned(*[refs + PG + MAR + TITLE] * n))
+    b = footers(_sectioned(*[refs + PG + MAR + (TITLE if k != 2 else "")
+                             for k in range(n)]))
+
+    report = _layers(a, b)
+
+    assert [(s["at"], s["of"], s["from"], s["to"])
+            for s in report["sections"]] == [(3, n, ["titlePg on"], [])]
+    assert [(f["kind"], f["at"]) for f in report["furniture"]] == [
+        ("footer", ["3 first"])]
+
+
+@pytest.mark.parametrize(("before", "after"), [(5, 3), (3, 5)])
+def test_a_section_GAINED_or_LOST_silences_the_positional_layers(
+        before, after):
+    """SECTIONS and FURNITURE pair sections by position, so with a
+    section break added or removed neither says anything — every section
+    after the break would be compared with its neighbour — and STRUCTURE
+    reports the break. Both ways round: five sections against three
+    must be as quiet as three against five, and must not stop the
+    comparison on the two sections that have no partner."""
+    def doc(n: int) -> dict[str, bytes]:
+        return _sectioned(*[LANDSCAPE + MAR if k % 2 else PG + MAR + TITLE
+                            for k in range(n)])
+
+    report = _layers(doc(before), doc(after))
+
+    assert report["sections"] == []
+    assert report["furniture"] == []
