@@ -852,15 +852,66 @@ class _Mentions:
                     _Planned(text[c.start:c.end], name, c.start))
 
 
+def _answers(entries: list[Reference],
+             ) -> tuple[dict[str, str], dict[str, list[Reference]]]:
+    """Which entries each citation key reaches: `(answers, by_key)`.
+
+    `answers` maps every key a citation can be written under to the key
+    its entries are filed by, and `by_key` holds those entries. One
+    entry is a link; several are a citation this pass cannot choose
+    between, and :func:`_ambiguity` says so.
+
+    Two rules, in this order, and both were missing while the keys were
+    handed out by `setdefault` in list order (review, 2026-12-20):
+
+    * **An entry's OWN key is its own.** Every word run of an
+      institution's name is a key (:func:`_entry_keys`), so "Government
+      of Kazakhstan" licenses "Kazakhstan" — and, listed first, took
+      "(Kazakhstan 2020)" from the entry filed under exactly that name.
+    * **A short form two entries license belongs to neither.** "UN" is
+      a word of "UN Women" and the initials of "United Nations"; the
+      first in the list won, was linked and bookmarked, and the report
+      said linked. Filed under the short form itself, with both entries,
+      it is the two-Smiths case and is reported the same way. The
+      paper's `aliases` settle it: they map to a surname, which is an
+      exact key.
+    """
+    by_key: dict[str, list[Reference]] = {}
+    for r in entries:
+        by_key.setdefault(r.key, []).append(r)
+    licensed: dict[str, dict[str, Reference]] = {}
+    for r in entries:
+        for k in _entry_keys(r):
+            if k not in by_key:
+                licensed.setdefault(k, {}).setdefault(r.key, r)
+    answers = {key: key for key in by_key}
+    for k, owners in licensed.items():
+        if len(owners) == 1:
+            answers[k] = next(iter(owners))
+        else:
+            answers[k] = k
+            by_key[k] = list(owners.values())
+    return answers, by_key
+
+
 def _ambiguity(hits: list[Reference]) -> str:
     """What a report says of a citation several entries answer to.
 
     One wording for both passes, because `link_rest` had none: it kept
     one entry per key and linked to it (review, 2026-12-20).
+
+    Two entries under ONE key want a year letter. Two under different
+    keys, reached through a short form both license, do not: the remedy
+    there is to write the name out, or to tell the pass which is meant.
     """
-    return (f"matches {len(hits)} entries "
-            f"({hits[0].surname} {hits[0].year}) "
-            f"-- give them 'a'/'b' year suffixes to tell them apart")
+    if len({r.key for r in hits}) == 1:
+        return (f"matches {len(hits)} entries "
+                f"({hits[0].surname} {hits[0].year}) "
+                f"-- give them 'a'/'b' year suffixes to tell them apart")
+    named = "; ".join(f"{r.surname} {r.year}" for r in hits)
+    return (f"matches {len(hits)} entries ({named}) -- the short form "
+            f"names more than one work: cite the one meant by its full "
+            f"name, or map it with `aliases`")
 
 
 def _wire_mentions(para: str, items: list[_Planned], *, at: str,
@@ -1009,12 +1060,7 @@ def link_all(parts: Parts, *,
     names, twin_name, demanded = _bookmark_names(
         entries, paras, gaps, taken=taken, naming=naming, report=report,
         targeted=linked_anchors)
-    answers: dict[str, str] = {}
-    by_key: dict[str, list[Reference]] = {}
-    for r in entries:
-        by_key.setdefault(r.key, []).append(r)
-        for k in _entry_keys(r):
-            answers.setdefault(k, r.key)
+    answers, by_key = _answers(entries)
 
     # The whole reference block is read either way: `only` decides what
     # is WRITTEN, not what is understood, and the block's bounds below
@@ -1280,12 +1326,7 @@ def link_rest(parts: Parts, *,
         report.skipped.append(
             "entries carry no bookmarks — run link_all first")
         return report
-    answers: dict[str, str] = {}
-    by_key: dict[str, list[Reference]] = {}
-    for r in entries:
-        by_key.setdefault(r.key, []).append(r)
-        for k in _entry_keys(r):
-            answers.setdefault(k, r.key)
+    answers, by_key = _answers(entries)
     head_idx = min(r.index for r in entries)
     last_idx = max(r.index for r in entries)
     # What the ENTRIES say the surnames are. The in-text grammar

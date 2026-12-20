@@ -695,3 +695,81 @@ def test_link_rest_does_not_CHOOSE_between_two_entries_under_one_key():
         "'a'/'b' year suffixes to tell them apart"], report.format()
     # …and the work beside it, which has nothing wrong with it, is linked
     assert report.linked == ["Jones2019 @ ¶2"], report.format()
+
+
+def test_an_entrys_OWN_key_beats_an_earlier_entrys_word_run():
+    """Every word run of an institution's name is a key it answers to,
+    and the keys were handed out in list order: "Government of
+    Kazakhstan" comes first, licenses "Kazakhstan", and took "(Kazakhstan
+    2020)" from the entry filed under exactly that — and with it the
+    `txt` bookmark, so its own mention was then a later one and stayed
+    plain."""
+    parts = make_parts(
+        para(run("The law (Kazakhstan 2020) predates the Government of "
+                 "Kazakhstan (2020) programme."))
+        + para(run("References"))
+        + para(run("Government of Kazakhstan. (2020). Programme. Astana."))
+        + para(run("Kazakhstan. (2020). Law on pensions. Astana.")))
+
+    report = link_all(parts)
+
+    assert _shown(parts)[0] == (
+        "The law ({Kazakhstan2020txt}[[Kazakhstan2020: Kazakhstan 2020]]) "
+        "predates the {GovernmentofKazakhstan2020txt}"
+        "[[GovernmentofKazakhstan2020: Government of Kazakhstan (2020)]] "
+        "programme."), report.format()
+
+
+UN_AND_UN_WOMEN = (
+    para(run("Population is ageing (UN 2019), as UN Women (2019) notes."))
+    + para(run("Again (UN 2019) and UN Women (2019)."))
+    + para(run("References"))
+    + para(run("UN Women. (2019). Progress of the World's Women. New York."))
+    + para(run("United Nations. (2019). World Population Prospects. "
+               "New York.")))
+
+
+def test_a_short_form_TWO_entries_license_is_reported_not_guessed():
+    """"UN" is a word of "UN Women" and the initials of "United
+    Nations". Nothing in "(UN 2019)" says which, and the first entry in
+    the list took it: linked, bookmarked, reported as linked. It is the
+    two-Smiths case with the collision one step removed, so it gets the
+    same answer — both named, neither linked."""
+    parts = make_parts(UN_AND_UN_WOMEN)
+
+    report = link_all(parts)
+
+    assert report.unmatched == [
+        "'UN 2019' (¶1) matches 2 entries (UN Women 2019; United Nations "
+        "2019) -- the short form names more than one work: cite the one "
+        "meant by its full name, or map it with `aliases`",
+        "'UN 2019' (¶2) matches 2 entries (UN Women 2019; United Nations "
+        "2019) -- the short form names more than one work: cite the one "
+        "meant by its full name, or map it with `aliases`"], report.format()
+    assert _shown(parts)[0] == (
+        "Population is ageing (UN 2019), as {UNWomen2019txt}"
+        "[[UNWomen2019: UN Women (2019)]] notes.")
+
+
+def test_the_papers_ALIAS_settles_a_contested_short_form():
+    """…and the way out the message names works: `aliases` maps the
+    short form to the entry's surname, which is an exact key."""
+    parts = make_parts(UN_AND_UN_WOMEN)
+
+    report = link_all(parts, aliases={"UN": "United Nations"})
+
+    assert report.unmatched == [], report.format()
+    assert _shown(parts)[0].startswith(
+        "Population is ageing ({UnitedNations2019txt}"
+        "[[UnitedNations2019: UN 2019]])")
+
+
+def test_link_rest_does_not_guess_a_contested_short_form_either():
+    parts = make_parts(UN_AND_UN_WOMEN)
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert _shown(parts)[1] == (
+        "Again (UN 2019) and [[UNWomen2019: UN Women (2019)]].")
+    assert len(report.unmatched) == 2, report.format()
