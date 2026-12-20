@@ -44,6 +44,7 @@ from docxkit import guard, package, revision
 from docxkit.errors import (
     BaselinePending,
     DocumentLocked,
+    DocxKitError,
     HandbackLoss,
     MathResolved,
     ProtocolError,
@@ -2387,9 +2388,229 @@ def test_promote_refuses_when_the_PROMOTE_itself_did_not_land(
         return real(src, dst, *a, **k)
 
     write(project.batch, make_parts(para(run("the batch"))))
+    _rename_refused(monkeypatch, project)
     monkeypatch.setattr(shutil, "copyfile", _bad_onto_live)
-    with pytest.raises(ProtocolError, match="copy did not land"):
+    with pytest.raises(ProtocolError, match="copy did not land") as caught:
         revision.promote(project)
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value), "the way back is not named"
+    assert project.redlines() == [], "a redline records a promote: none was"
+
+
+def _rename_refused(monkeypatch, project) -> None:
+    """OneDrive holds the manuscript: the rename onto it is refused, and
+    `promote` falls back to the copy in place it made before 2026-12-20
+    — the only route on which the bytes that land can still be wrong."""
+    import os
+    real = os.replace
+
+    def _replace(src, dst, *a, **k):
+        if Path(dst) == project.working:
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", _replace)
+
+
+# --- the manuscript is never left PART-WRITTEN (review of 2026-12-20) ---
+#
+# `promote` wrote the manuscript in place. A copy that died part way
+# left a truncated zip under the author's file name and said "the
+# manuscript is as it was"; the re-run said "The author has edited it.
+# Re-baseline from the live file" — advice to make the wreck the truth.
+# Now the batch is staged beside the manuscript, verified, and renamed
+# over it. FAULT-INJECTED, all of it: what a disk really leaves after a
+# failed copy was not measured.
+
+def _beside(project, path) -> bool:
+    """Is this a write into the manuscript's own folder — the staged
+    copy or the manuscript — and not the rescue or the redline?"""
+    return Path(path).parent == project.working.parent
+
+
+def _dying_copy(monkeypatch, project, *, times: int) -> list[Path]:
+    """`shutil.copyfile` writes 100 bytes and fails, `times` times."""
+    import shutil
+    real, died = shutil.copyfile, []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst) and len(died) < times:
+            died.append(Path(dst))
+            Path(dst).write_bytes(b"x" * 100)
+            raise OSError(28, "No space left on device", str(dst))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    return died
+
+
+def test_a_copy_that_DIES_part_way_does_not_touch_the_manuscript(
+        project, monkeypatch):
+    """One failed write. The manuscript holds the file it held or the
+    batch, whole — here the batch, because the copy in place is still
+    tried — and never the hundred bytes."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    before = project.working.read_bytes()
+    died = _dying_copy(monkeypatch, project, times=1)
+
+    with contextlib.suppress(DocxKitError):
+        revision.promote(project)
+
+    assert died, "the fault was never injected"
+    assert project.working.read_bytes() in (before,
+                                            project.batch.read_bytes())
+    assert sorted(p.name for p in project.working.parent.iterdir()
+                  if "promoting" in p.name) == [], "the staged copy stayed"
+
+
+def test_a_PART_WRITTEN_manuscript_is_said_to_be_one(project, monkeypatch):
+    """Both writes fail, the second onto the manuscript itself. The
+    refusal used to say "the manuscript is as it was" over a file of a
+    hundred bytes; it says what happened and names the copy to put
+    back, and no redline records a promote that did not happen."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    _dying_copy(monkeypatch, project, times=2)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    (rescue,) = revision.rescues(project)
+    assert project.working.read_bytes() == b"x" * 100
+    assert "as it was, and" not in said
+    assert "part way" in said and rescue.name in said
+    assert rescue.read_bytes() == project.prev.read_bytes()
+    assert project.redlines() == []
+
+
+def test_a_wrecked_manuscript_is_not_called_the_AUTHORS_edit(project):
+    """The re-run, or a promote after anything else cut the file short.
+    "Re-baseline from the live file" is the stale-batch advice, and
+    here it would make a truncated zip the paper's truth."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    project.working.write_bytes(b"x" * 100)
+
+    with pytest.raises(ProtocolError) as caught:
+        revision.promote(project)
+
+    said = str(caught.value)
+    assert not isinstance(caught.value, StaleBatch)
+    assert "Re-baseline" not in said and "has edited it" not in said
+    assert project.prev.name in said, "the copy to put back is not named"
+    assert revision.rescues(project) == [], "a wreck was kept as the undo"
+
+
+def test_an_author_edit_is_still_a_STALE_batch(project):
+    """The control for the test above: a manuscript that opens, and is
+    not the baseline, is the author's."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    write(project.working, make_parts(para(run("The author typed this."))))
+
+    with pytest.raises(StaleBatch, match="Re-baseline from the live file"):
+        revision.promote(project)
+
+
+def test_a_manuscript_nothing_could_WRITE_is_as_it_was(project, monkeypatch):
+    """Refused before a byte went: the old message, and still true."""
+    import shutil
+    real = shutil.copyfile
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst):
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst, *a, **k)
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    before = project.working.read_bytes()
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+
+    with pytest.raises(DocumentLocked, match="is as it was") as caught:
+        revision.promote(project)
+
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+    assert project.working.read_bytes() == before
+    assert project.redlines() == []
+
+
+def test_a_REFUSED_rename_falls_back_to_the_copy_in_place(project,
+                                                          monkeypatch):
+    """OneDrive holds the manuscript for a moment and `os.replace` onto
+    it raises PermissionError, where the copy in place has always gone
+    through. A promote that worked before the staging must still work."""
+    write(project.batch, make_parts(para(run("the batch"))))
+    _rename_refused(monkeypatch, project)
+
+    report = revision.promote(project)
+
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    assert report.redline.exists()
+    assert [p.name for p in project.working.parent.iterdir()
+            if "promoting" in p.name] == []
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_a_STAGED_copy_that_is_not_the_batch_is_never_renamed(
+        project, monkeypatch, below):
+    """The staged file is hashed before it replaces anything. Two
+    payloads, one hashing each side of the batch, for the reason
+    `_bytes_hashing` gives."""
+    import os
+    import shutil
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    wrong = (_bytes_hashing(below=guard.sha256(project.batch)) if below
+             else b"\xff" * 64)
+    assert (_sha_of(wrong) < guard.sha256(project.batch)) is below
+    real_copy, real_replace, renamed = shutil.copyfile, os.replace, []
+
+    def _copyfile(src, dst, *a, **k):
+        if _beside(project, dst) and Path(dst) != project.working:
+            return Path(dst).write_bytes(wrong)
+        return real_copy(src, dst, *a, **k)
+
+    def _replace(src, dst, *a, **k):
+        renamed.append(Path(dst))
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copyfile", _copyfile)
+    monkeypatch.setattr(os, "replace", _replace)
+
+    revision.promote(project)
+
+    assert project.working not in renamed
+    assert project.working.read_bytes() == project.batch.read_bytes()
+
+
+def _sha_of(blob: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(blob).hexdigest()
+
+
+def test_a_promote_that_LANDED_is_in_the_ledger_whatever_fails_after(
+        project, monkeypatch):
+    """The stamp could not be carried (a read-only stamp file, say).
+    The manuscript IS the batch by then, and a bare PermissionError
+    left it promoted with no ledger line and "internal error", exit
+    70. The event is recorded when it happens, and the refusal says
+    which state the paper is in and names the rescue."""
+    from docxkit.revision import _ledger
+
+    def _carry(_src, _dst):
+        raise PermissionError(13, "Access is denied")
+
+    write(project.batch, make_parts(para(run("the batch"))))
+    monkeypatch.setattr(guard, "carry", _carry)
+
+    with pytest.raises(ProtocolError, match="HAS been promoted") as caught:
+        revision.promote(project)
+
+    (rescue,) = revision.rescues(project)
+    assert rescue.name in str(caught.value)
+    assert project.working.read_bytes() == project.batch.read_bytes()
+    (event,) = [json.loads(line) for line in _ledger.ledger_path(
+        project).read_text(encoding="utf-8").splitlines()]
+    assert event["event"] == _ledger.PROMOTED
 
 
 def _bytes_hashing(*, below: str) -> bytes:
@@ -2454,6 +2675,7 @@ def test_promote_refuses_ITS_OWN_copy_that_hashes_BELOW_the_batch(
             return Path(dst).write_bytes(landed)
         return real(src, dst, *a, **k)
 
+    _rename_refused(monkeypatch, project)
     monkeypatch.setattr(shutil, "copyfile", _bad_onto_live)
 
     with pytest.raises(ProtocolError, match="copy did not land"):
