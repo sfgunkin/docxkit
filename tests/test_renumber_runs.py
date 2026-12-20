@@ -1,0 +1,84 @@
+"""`renumber.shift` writes the digits where they stand, not the run.
+
+A run is not always one `w:t`. Word stores a tab typed inside one
+formatting run as `<w:r><w:t>Table 3:</w:t><w:tab/><w:t>Title</w:t></w:r>`,
+and a line break the same way. The shift rewrote such a run through
+`set_run_text`, which puts ALL the text in the first `w:t` and blanks
+the rest — so the title crossed the tab: `Table 4:Title<tab>`, with a
+report that said `mentions 1` and nothing else (review, 2026-12-20).
+
+The same reading — `visible_text`, where a tab and a break are nothing —
+joined `See Table 3<br/>for the estimates` into `Table 3for`, which is
+the suffixed number this module refuses to guess at: flagged, not
+shifted. A tab or a break is whitespace to a reader, and is read as
+whitespace here.
+"""
+from __future__ import annotations
+
+from conftest import NS, para, run
+
+from docxkit._xml import printed_text
+from docxkit.renumber import audit, shift
+
+
+def doc(body: str) -> str:
+    return f"<w:document {NS}><w:body>{body}</w:body></w:document>"
+
+
+def test_a_number_before_a_TAB_in_its_own_run_leaves_the_title_in_place():
+    cap = ("<w:p><w:r><w:t>Table 3:</w:t><w:tab/>"
+           "<w:t>Summary statistics</w:t></w:r></w:p>")
+    out, report = shift(doc(cap), "Table", frm=3)
+
+    assert printed_text(out) == "Table 4:\tSummary statistics", out
+    assert report.mentions == 1
+    # the second w:t is untouched, byte for byte
+    assert "<w:tab/><w:t>Summary statistics</w:t></w:r>" in out, out
+
+
+def test_a_number_AFTER_a_tab_is_written_into_the_w_t_that_holds_it():
+    xml = doc("<w:p><w:r><w:t>Notes</w:t><w:tab/>"
+              "<w:t>as in Table 3 above</w:t></w:r></w:p>")
+    out, _ = shift(xml, "Table", frm=3)
+
+    assert printed_text(out) == "Notes\tas in Table 4 above", out
+    assert "<w:t>Notes</w:t><w:tab/>" in out, out
+
+
+def test_a_LINE_BREAK_after_the_number_is_whitespace_not_a_suffix():
+    xml = doc("<w:p><w:r><w:t>See Table 3</w:t><w:br/>"
+              "<w:t>for the estimates.</w:t></w:r></w:p>")
+    out, report = shift(xml, "Table", frm=3)
+
+    assert printed_text(out) == "See Table 4\nfor the estimates.", out
+    assert report.flagged == [], report.flagged
+
+
+def test_digits_split_across_two_w_t_of_ONE_run_keep_an_edge_space():
+    """12 -> 9 across the boundary leaves the second `w:t` opening on a
+    space, which Word eats unless the element says to preserve it."""
+    xml = doc("<w:p><w:r><w:t>Table 1</w:t><w:t>2 shows</w:t></w:r></w:p>")
+    out, _ = shift(xml, "Table", frm=12, by=-3)
+
+    assert printed_text(out) == "Table 9 shows", out
+    assert '<w:t xml:space="preserve"> shows</w:t>' in out, out
+
+
+def test_a_run_that_does_not_hold_the_number_is_not_rewritten():
+    """The byte invariant inside the paragraph: `&#8211;` in a neighbour
+    run stays spelled the way it came."""
+    other = "<w:r><w:t>pages 5&#8211;7; </w:t></w:r>"
+    xml = doc(para(other, run("see Table 3")))
+    out, _ = shift(xml, "Table", frm=3)
+
+    assert other in out, out
+    assert "see Table 4" in out, out
+
+
+def test_audit_reads_a_mention_that_ends_at_a_tab():
+    xml = doc(para(run("Table 1. Means"))
+              + "<w:p><w:r><w:t>as in Table 7</w:t><w:tab/>"
+              "<w:t>above</w:t></w:r></w:p>")
+
+    assert any("mentions 7" in p for p in audit(xml, "Table")), \
+        audit(xml, "Table")
