@@ -5032,3 +5032,124 @@ def test_a_fragment_is_read_from_its_FIRST_character():
     assert _furniture_print(b"<w:t>Page</w:t>") == "Page | | 0"
     assert _furniture_print(
         b"<mc:Fallback><w:t>A</w:t></mc:Fallback><w:t>B</w:t>") == "B | | 0"
+
+
+def test_comment_counts_leaves_out_the_note_with_NO_TEXT_whoever_wrote_it():
+    """The count a build asks where a dropped copy came from. An empty
+    comment is no note and is not counted, though it has an author; a
+    note is counted though it has none."""
+    from collections import Counter
+
+    from docxkit.hygiene import _comment_counts
+
+    parts = {"word/comments.xml": _comments_part(
+        *(_comment(i, "M. Lokshin", "Same note.") for i in (1, 2, 3)),
+        _comment(4, "M. Lokshin", ""),
+        _comment(5, "", "Unsigned."))}
+
+    assert _comment_counts(parts) == Counter(
+        {("M. Lokshin", "Same note."): 3, ("", "Unsigned."): 1})
+
+
+# --- the smaller halves, read by their mutants (2026-12-21) --------------
+
+
+@pytest.mark.parametrize(("theirs", "said"), [
+    ('<w:view w:val="masterPages"/>',
+     'settings.xml: <w:view w:val="normal"/> -> '
+     '<w:view w:val="masterPages"/>'),
+    ("", 'settings.xml: <w:view w:val="normal"/> -> none (Print Layout)'),
+], ids=["a view that sorts lower", "no view"])
+def test_show_markup_SAYS_which_view_took_the_draft_view_s_place(theirs,
+                                                                 said):
+    """The clean copy's view replaces Compare's whenever the two differ,
+    and `masterPages` sorts below `normal`: differing is not sorting
+    higher. The line a build prints names the view that went in, or says
+    that none did and what Word then shows."""
+    from docxkit.hygiene import show_markup
+
+    built = _view_settings('<w:view w:val="normal"/>')
+
+    assert show_markup(built, _view_settings(theirs)) == [said]
+    assert built["word/settings.xml"].decode() == _VIEW_SET.format(theirs)
+
+
+def test_a_glyph_the_source_does_NOT_have_is_neither_removed_nor_declined():
+    """The source spells the equation with an ASCII hyphen and the built
+    document holds a true minus. The repair puts glyphs BACK: a source
+    spelling with no glyph in it explains nothing and restores nothing,
+    so the minus stays, and one plain spelling is not "the sources spell
+    it several ways" either."""
+    built = _parts_with("a − b")
+    declined: list[str] = []
+
+    restored = restore_math_glyphs(built, _parts_with("a - b"),
+                                   declined=declined)
+
+    assert restored == []
+    assert built == _parts_with("a − b")
+    assert declined == []
+
+
+def test_a_PICTURE_listed_first_does_not_hide_the_equation_left_as_written():
+    """The report of what was left walks every part, and a package lists
+    its pictures wherever it likes. A part that is not XML is passed
+    over, and the ambiguous equation in the document after it is still
+    reported."""
+    built = {"word/media/image1.png": b"PNG",
+             **_runs("a", "- b", "- c")}
+    declined: list[str] = []
+
+    restore_math_glyphs(built, _runs("a", "− b", "- c"),
+                        _runs("a", "- b", "− c"), declined=declined)
+
+    assert declined == [
+        "word/document.xml: equation 'a- b- c' left as written — the "
+        "sources spell it 2 ways: 'a- b− c', 'a− b- c'"]
+
+
+def _figure_package(shown: str) -> dict[str, bytes]:
+    """A document whose relationships are a hyperlink and two pictures,
+    drawing the picture `shown`; and a styles part, which has no
+    relationships of its own, listed last."""
+    rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/relationships">'
+            '<Relationship Id="rId4" Type="hyperlink" '
+            'Target="https://example.org/" TargetMode="External"/>'
+            '<Relationship Id="rId5" Type="image" Target="media/image1.png"/>'
+            '<Relationship Id="rId6" Type="image" Target="media/image2.png"/>'
+            "</Relationships>")
+    parts = make_parts(f"<w:p>{_drawing(shown)}</w:p>",
+                       extra={"word/_rels/document.xml.rels": rels})
+    parts.update({"word/media/image1.png": b"ONE",
+                  "word/media/image2.png": b"TWO",
+                  "word/styles.xml": b"<w:styles/>"})
+    return parts
+
+
+def test_prune_media_drops_the_picture_UNDRAWN_and_keeps_the_one_DRAWN():
+    """One figure replaced by another. The old picture goes; the new one
+    is what the change DREW, and "no longer drawn" does not run both
+    ways. Nor does the walk that finds what is drawn stop early in a
+    package as Word writes one: at a part with no relationships of its
+    own (the styles), or at a relationship that names no part (a
+    hyperlink, written before the pictures)."""
+    from docxkit.hygiene import prune_media
+
+    was, now = _figure_package("rId5"), _figure_package("rId6")
+
+    assert prune_media(now, was=was) == ["word/media/image1.png"]
+    assert now["word/media/image2.png"] == b"TWO"
+    assert '"rId5"' not in now["word/_rels/document.xml.rels"].decode()
+
+
+def test_prune_media_keeps_a_picture_STILL_drawn_in_that_package():
+    """The same package on both sides: everything drawn before is drawn
+    now, hyperlink and styles part or not, and nothing is removed."""
+    from docxkit.hygiene import prune_media
+
+    now = _figure_package("rId5")
+    before = dict(now)
+
+    assert prune_media(now, was=_figure_package("rId5")) == []
+    assert now == before
