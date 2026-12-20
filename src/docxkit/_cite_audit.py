@@ -267,8 +267,8 @@ def _para_below(doc: str, paras: list[re.Match[str]], name: str) -> int:
                 len(paras))
 
 
-def _equation_mark(name: str) -> bool:
-    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqA1`?
+def _equation_mark(name: str, entries: list[Reference]) -> bool:
+    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqSolow1956`?
 
     They are kept out of the reference marks, and the test for one was
     the prefix alone. A surname has it too: `link_all` names "Equinor.
@@ -276,22 +276,28 @@ def _equation_mark(name: str) -> bool:
     pair as equations — MISSING REF for the mention and CITE WITHOUT
     REF for the entry, on a pair that was whole (review, 2026-12-20).
 
-    So: the prefix, and after it anything but a WORD going on. "Eq" then
-    a capital, a digit, a dot, an underscore or "n" and a digit starts
-    something new — `EqSolow1956`, `Eq2020`, `Eq.A2020`, `Eqn2020` are
-    equations named for what they are, and reading the first as a key
-    with no entry made it a STALE BOOKMARK whose deletion the repair
-    plan proposed, under a live link (re-check, 2026-12-20). Only a
-    lower-case letter continues a surname, "Equinor", and that name is
-    a citation's when it has the shape of a key and an equation's
-    (`Equation7`) when it has not.
+    The spelling cannot tell the two apart, and two rules on it were
+    each wrong for somebody: "the shape of a citation key" made
+    `EqSolow1956` a STALE BOOKMARK, and "a lower-case letter going on"
+    did the same to `Equilibrium1954` and `Eqs2021a` (the two
+    re-checks, 2026-12-20). The reference list can. A name beginning
+    "Eq" is an equation's — exactly as it always was — UNLESS an entry
+    owns it: in full (:func:`_owns_exactly`) or by a short form the
+    entry licenses (:func:`_marker_keys`). Not by its first letters
+    alone; `Equ2020` beside Equinor is still an equation.
+
+    So nothing that was an equation mark before this question was asked
+    can become a reference mark without an entry to be the mark of.
     """
     if not name.startswith("Eq"):
         return False
-    rest = name[2:]
-    if not rest[:1].islower() or (rest[0] == "n" and rest[1:2].isdigit()):
+    km = _KEY_SHAPE_RE.match(name)
+    if km is None:
         return True
-    return _KEY_SHAPE_RE.match(name) is None
+    alpha, year = km.group(1), km.group(2)
+    return not any(_owns_exactly(r, alpha, year)
+                   or key_for(alpha, year) in _marker_keys(r)
+                   for r in entries)
 
 
 def _marker_keys(r: Reference) -> set[str]:
@@ -1356,7 +1362,9 @@ def _audit_findings(parts: Parts, *,
 
     cite_marks = {n: i for n, i in bookmarks.items()
                   if not n.startswith("_") and n.endswith("txt")}
-    eq_marks = {n: i for n, i in bookmarks.items() if _equation_mark(n)}
+    listed = references(texts, heading=heading)
+    eq_marks = {n: i for n, i in bookmarks.items()
+                if _equation_mark(n, listed)}
     ref_marks = {n: i for n, i in bookmarks.items()
                  if not n.startswith("_") and n not in cite_marks
                  and n not in eq_marks}
@@ -1373,7 +1381,7 @@ def _audit_findings(parts: Parts, *,
     def where(i: int) -> str:
         return _WHERE.get(i) or f"¶{i + 1}"
 
-    entry_years = {r.year[:4] for r in references(texts, heading=heading)}
+    entry_years = {r.year[:4] for r in listed}
 
     def names_a_missing_entry(name: str) -> bool:
         """Does this key-shaped bookmark name a work the list no longer has?
