@@ -421,6 +421,59 @@ def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
     assert _equation_mark(name) is equation
 
 
+def test_a_marker_an_entry_LICENSES_is_that_entrys_before_any_prefix():
+    """`EC2020` is the European Commission's by its initials — a key the
+    builder links by — and it is also the first two letters of
+    "Eckstein". The owner was the sole entry whose surname STARTS with
+    the name's letters, so the audit gave it to Eckstein."""
+    from docxkit._cite_audit import _marker_owner
+    from docxkit.citations import parse_reference
+
+    eckstein = parse_reference("Eckstein, Z. (2020). T. J.")
+    commission = parse_reference(
+        "European Commission. (2020). Report. Brussels.")
+    assert eckstein is not None and commission is not None
+    entries = [eckstein, commission]
+
+    assert _marker_owner("EC2020", entries) is commission
+    assert _marker_owner("EC2020txt", entries) is commission
+    # the prefix still speaks where nothing is licensed outright…
+    assert _marker_owner("Eck2020", entries) is eckstein
+    assert _marker_owner("EC2020", [eckstein]) is eckstein
+    # …and a name two entries license is still nobody's
+    other = parse_reference("Economic Council. (2020). Report. Paris.")
+    assert other is not None
+    assert _marker_owner("EC2020", [*entries, other]) is None
+
+
+def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():
+    """What the wrong owner printed, on a pair that was whole: MISPLACED
+    MARKER for `EC2020` "but its entry is" Eckstein's paragraph — and
+    Eckstein's own citation, linked nowhere, counted as a later mention
+    of a linked work."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("The "),
+               _mark("EC2020txt", 3,
+                     _link("EC2020", "European Commission (2020)")),
+               run(" and Eckstein (2020) agree."))
+        + para(run("References"))
+        + para(run("Eckstein, Z. (2020). T. J."))
+        + para(_mark("EC2020", 5),
+               _link("EC2020txt", "European Commission. (2020)"),
+               run(". Report. Brussels.")))
+
+    issues, stats = audit_links(parts)
+
+    assert [i[:35] for i in issues] == [
+        'UNLINKED: "Eckstein (2020)" (¶2) — '], issues
+    assert (stats["unlinked"], stats["later_unlinked"]) == (1, 0)
+
+
 # --- _span_findings ----------------------------------------------------------
 
 

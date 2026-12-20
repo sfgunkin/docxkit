@@ -19,10 +19,12 @@ from ._cite_grammar import (
     IGNORED_LEADS,
     Reference,
     _answers,
+    _entry_keys,
     _staying_text,
     _stems,
     citation_shape,
     find_citations,
+    key_for,
     known_surnames,
     masked_visible_text,
     reference_bounds,
@@ -282,10 +284,24 @@ def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
 
     The surname is read by its STEMS (:func:`_cite_grammar._stems`),
     which is how the builder spells it into the name.
+
+    An entry that LICENSES the name outright comes before any prefix:
+    its own key first, then the short forms a citation may use for it
+    (:func:`_cite_grammar._entry_keys`). A paper's `EC2020` on "European
+    Commission. (2020)" is that entry's by its initials, and by prefix
+    alone it was Eckstein's — MISPLACED MARKER on a pair that was
+    whole, and Eckstein's unlinked citation cleared as a later mention
+    (review, 2026-12-20). The prefix is what is left for a name nothing
+    licenses: a truncated one, or one minted from a folded surname.
     """
     km = _KEY_SHAPE_RE.match(name)
     if km is not None:
         alpha, year = km.group(1).casefold(), km.group(2)
+        key = key_for(km.group(1), year)
+        licensed = ([r for r in entries if r.key == key]
+                    or [r for r in entries if key in _entry_keys(r)])
+        if licensed:
+            return _sole(licensed)
         owners = [r for r in entries if r.year == year
                   and any(a.startswith(alpha) for a in _stems(r))]
         return _sole(owners)
