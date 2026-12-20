@@ -55,7 +55,7 @@ parts dict for the caller to save.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -528,6 +528,34 @@ def _bare(text: str, pos: int = 0) -> list[re.Match[str]]:
             if not any(lo <= m.start() < hi for lo, hi in taken)]
 
 
+def _answered(number: str, known: Collection[str]) -> str:
+    """`number` as deep as a HEADING answers it.
+
+    A mention is read to any depth since 2026-12-20, and a paper whose
+    third level is run-in paragraphs — "2.1.2 Calibration. We set …" —
+    has no heading 2.1.2 and never had: its "Section 2.1.2" breached a
+    healthy audit and stopped `renumber` (review of that fix, the same
+    day). So a number no heading carries is read at the nearest heading
+    above it, PROVIDED that heading has no numbered heading under it:
+    where Section 2.1 has 2.1.1 and 2.1.2, "Section 2.1.9" names one of
+    them and there is none.
+
+    Never above the second level: "Section 2.3" under a Section 2 with
+    no subsections was a breach when two levels were all a mention had,
+    and is one.
+    """
+    if number in known:
+        return number
+    parts = number.split(".")
+    for depth in range(len(parts) - 1, 1, -1):
+        above = ".".join(parts[:depth])
+        if above in known:
+            if any(k.startswith(above + ".") for k in known):
+                return number
+            return above
+    return number
+
+
 def _check_mentions(paras: list[str], exists: set[str],
                     report: SectionReport) -> None:
     bad = report.breaches
@@ -536,19 +564,22 @@ def _check_mentions(paras: list[str], exists: set[str],
             report.mentions += 1
             members = _JOIN_RE.split(m.group(1))
             joins = _JOIN_RE.findall(m.group(1))
+            # as typed, for the range's direction and for the report;
+            # answered, for whether a heading is there (`_answered`)
+            there = {x for x in members if _answered(x, exists) in exists}
             for member in members:
-                if member not in exists:
+                if member not in there:
                     bad.append(f"Sections {m.group(1)}: no Section {member}"
                                f"  {_around(text, m)}")
             for lo, join, hi in zip(members, joins, members[1:],
                                     strict=False):
-                if (_RANGE_JOIN_RE.match(join) and lo in exists
-                        and hi in exists and _key(lo) >= _key(hi)):
+                if (_RANGE_JOIN_RE.match(join) and lo in there
+                        and hi in there and _key(lo) >= _key(hi)):
                     bad.append(f"Sections {lo}–{hi}: the range does not run "
                                f"upward  {_around(text, m)}")
         for m in _ONE_RE.finditer(text):
             report.mentions += 1
-            if m.group(1) not in exists:
+            if _answered(m.group(1), exists) not in exists:
                 bad.append(f"Section {m.group(1)}: no such section  "
                            f"{_around(text, m)}")
         for m in (*_APX_RE.finditer(text), *_bare(text)):
@@ -745,6 +776,12 @@ def _new_numbers(heads: list[Heading]) -> dict[str, str]:
 
 
 def _look(number: str, full: Mapping[str, str], where: str) -> str:
+    """`number` in the new numbering. One deeper than the headings go
+    moves with the heading that answers it (:func:`_answered`) and
+    keeps its own tail: 3.1.2 under a 3.1 that becomes 2.1 is 2.1.2."""
+    read = _answered(number, full)
+    if read != number:
+        return full[read] + number[len(read):]
     if number not in full:
         raise AnchorError(
             f"renumber: {where}: Section {number} is mentioned and no heading "

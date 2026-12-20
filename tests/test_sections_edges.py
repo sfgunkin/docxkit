@@ -828,6 +828,59 @@ def test_renumber_moves_a_three_level_mention_WITH_its_heading():
     assert sections.audit(done.parts).ok
 
 
+# A mention is read as deep as a HEADING answers it. A paper whose third
+# level is run-in paragraphs ("2.1.2 Calibration. We set …") has no
+# heading 2.1.2, and never had: read to three levels, its mention of
+# Section 2.1.2 breached a healthy audit and stopped `renumber` (review
+# of the fix, 2026-12-20). Where Section 2.1 has no numbered heading
+# under it, the mention is read at 2.1, as it was before.
+
+RUN_IN = (H("1 Intro") + H("3 Model") + H("3.1 Setup", 2)
+          + P("3.1.2 Calibration. We set beta to 0.96.")
+          + P("The calibration in Section 3.1.2 follows the literature.")
+          + P("Sections 3.1.1 and 3.1.2, and Sections 3.1.1 to 3.1.2.")
+          + H("4 Conclusion"))
+
+
+def test_a_mention_DEEPER_than_the_headings_is_read_at_the_heading():
+    report = sections.audit(make_parts(RUN_IN))
+
+    assert report.mentions == 3
+    assert report.breaches == [
+        "the top-level headings run 1 3 4 — expected 1 2 3"]
+
+
+def test_renumber_moves_the_heading_under_a_deeper_mention():
+    done = sections.renumber(make_parts(RUN_IN))
+    body = done.parts["word/document.xml"].decode()
+
+    assert done.numbers == {"3": "2", "3.1": "2.1", "4": "3"}
+    assert "The calibration in Section 2.1.2 follows the literature." in body
+    # (a range of two is written "X and Y", as for any range)
+    assert "Sections 2.1.1 and 2.1.2, and Sections 2.1.1 and 2.1.2." in body
+    # the run-in paragraph is prose, not a heading: it is the author's
+    assert "3.1.2 Calibration." in body
+    assert sections.audit(done.parts).ok
+
+
+def test_a_deeper_mention_is_dangling_where_the_level_HAS_headings():
+    """Section 2.1 has numbered headings under it, so 2.1.9 names one of
+    them, and there is none."""
+    with pytest.raises(sections.AnchorError,
+                       match=r"Section 2\.1\.9 is mentioned"):
+        sections.renumber(make_parts(
+            DEEP + H("2.1.3 Firms", 3) + P("See Section 2.1.9.")))
+
+
+def test_the_SECOND_level_is_never_read_at_the_first():
+    """"Section 2.3" where Section 2 has no subsections was a breach
+    before three levels were read, and is one."""
+    report = sections.audit(make_parts(
+        H("1 Intro") + H("2 Model") + P("See Section 2.3 for it.")))
+
+    assert [b.split(":")[0] for b in report.breaches] == ["Section 2.3"]
+
+
 def test_a_sentence_ending_on_a_section_number_keeps_its_full_stop():
     """The number ends at its last digit: "Section 2.1." is 2.1 and a
     full stop, at any depth."""
