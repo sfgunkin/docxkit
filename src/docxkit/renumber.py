@@ -251,8 +251,13 @@ def _shift_names(xml: str, label: str, prefix: str,
     # hold the name. Under a PERMUTATION nothing dangles — the set of names
     # is unchanged — so an audit sees no broken anchors and the reader is
     # simply sent to the wrong table.
+    #
+    # PAGEREF and NOTEREF name a bookmark exactly as REF does, and `\bREF`
+    # cannot begin inside either: "on page 12" went on naming `Table3`
+    # after the bookmark had become `Table4` (review, 2026-12-20).
     field_re = re.compile(
-        rf'(\bREF\s+|\bHYPERLINK\s+\\l\s+"){base}(\d+)(txt)?\b')
+        rf'(\b(?:PAGEREF|NOTEREF|REF)\s+|\bHYPERLINK\s+\\l\s+"){base}'
+        rf'(\d+)(txt)?\b')
 
     def field_sub(m: re.Match[str]) -> str:
         new = bump(m.group(2))

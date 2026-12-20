@@ -15,7 +15,8 @@ whitespace here.
 """
 from __future__ import annotations
 
-from conftest import NS, para, run
+import pytest
+from conftest import NS, field, para, run
 
 from docxkit._xml import printed_text
 from docxkit.renumber import audit, shift
@@ -73,6 +74,23 @@ def test_a_run_that_does_not_hold_the_number_is_not_rewritten():
 
     assert other in out, out
     assert "see Table 4" in out, out
+
+
+@pytest.mark.parametrize("keyword", ["PAGEREF", "NOTEREF", "REF"])
+def test_a_PAGEREF_field_follows_the_bookmark_it_names(keyword):
+    r"""`\bREF` cannot begin inside `PAGEREF`, so "on page 12" went on
+    naming `Table3` after the bookmark had become `Table4` — and under a
+    permutation `Table3` still exists, on another exhibit, so nothing
+    dangles and the page printed is the wrong table's."""
+    cap = ('<w:p><w:bookmarkStart w:id="1" w:name="Table3"/>'
+           + run("Table 3. Title") + '<w:bookmarkEnd w:id="1"/></w:p>')
+    xml = doc(cap + para(run("on page "),
+                         field(f"{keyword} Table3 \\h", "12")))
+    out, report = shift(xml, "Table", frm=3)
+
+    assert 'w:name="Table4"' in out, out
+    assert f"{keyword} Table4 \\h" in out, out
+    assert report.fields == 1, report
 
 
 def test_audit_reads_a_mention_that_ends_at_a_tab():
