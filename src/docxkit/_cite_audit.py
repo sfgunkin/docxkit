@@ -251,6 +251,25 @@ def _para_below(doc: str, paras: list[re.Match[str]], name: str) -> int:
                 len(paras))
 
 
+def _equation_mark(name: str) -> bool:
+    """Is this bookmark an EQUATION's — `Eq3`, `Eq_12`, `EqA1`?
+
+    They are kept out of the reference marks, and the test for one was
+    the prefix alone. A surname has it too: `link_all` names "Equinor.
+    (2020)" `Equinor2020`, and the audit then filed both ends of that
+    pair as equations — MISSING REF for the mention and CITE WITHOUT
+    REF for the entry, on a pair that was whole (review, 2026-12-20).
+
+    So: the prefix, and NOT the shape of a citation key. `Eq2020` is
+    still an equation's — two letters and a number is what an equation
+    mark looks like, and no entry is filed under "Eq".
+    """
+    if not name.startswith("Eq"):
+        return False
+    key = _KEY_SHAPE_RE.match(name)
+    return key is None or len(key.group(1)) < 3
+
+
 def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
     """The entry a key-shaped bookmark names, when exactly one answers.
 
@@ -1158,8 +1177,7 @@ def _audit_findings(parts: Parts, *,
 
     cite_marks = {n: i for n, i in bookmarks.items()
                   if not n.startswith("_") and n.endswith("txt")}
-    eq_marks = {n: i for n, i in bookmarks.items()
-                if not n.startswith("_") and n.startswith("Eq")}
+    eq_marks = {n: i for n, i in bookmarks.items() if _equation_mark(n)}
     ref_marks = {n: i for n, i in bookmarks.items()
                  if not n.startswith("_") and n not in cite_marks
                  and n not in eq_marks}

@@ -382,6 +382,45 @@ def test_the_BUILDERS_mask_still_covers_every_field():
         "As Kanbur (2007) and " + "\x00" * 3)
 
 
+def test_a_surname_that_STARTS_with_Eq_is_not_an_equation():
+    """Every bookmark beginning "Eq" was filed as an equation's and
+    taken out of the reference marks, so `link_all`'s own pair for
+    "Equinor. (2020)" came back as MISSING REF for `Equinor2020txt` and
+    CITE WITHOUT REF for `Equinor2020`, under "2 equation bookmarks"."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Equinor (2020) reports and Smith (2019) agrees."))
+        + para(run("References"))
+        + para(run("Equinor. (2020). Energy Perspectives. Stavanger."))
+        + para(run("Smith, A. (2019). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["ref_bookmarks"], stats["cite_bookmarks"],
+            stats["eq_bookmarks"]) == (2, 2, 0)
+
+
+@pytest.mark.parametrize(("name", "equation"), [
+    ("Eq1", True), ("Eq12", True), ("Eq_3", True), ("EqA1", True),
+    ("Eq3txt", True), ("Equation7", True),
+    ("Eq2020", True),            # equation 2020 before a surname "Eq"
+    ("Equ2020", False),          # three letters and a year: a key
+    ("Equinor2020", False), ("Equinor2020txt", False),
+    ("Equifax2019a_2", False),
+    ("Smith2019", False), ("_Eq1", False),
+])
+def test_an_EQUATION_mark_is_Eq_and_not_a_citation_key(name, equation):
+    from docxkit._cite_audit import _equation_mark
+
+    assert _equation_mark(name) is equation
+
+
 # --- _span_findings ----------------------------------------------------------
 
 
