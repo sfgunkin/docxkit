@@ -14,6 +14,7 @@ accepted or the original side.
 """
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
@@ -1615,7 +1616,9 @@ def _render_value(old: str, value: object, *,
     standard error) — so a regenerated 0.3171 lands in a cell showing
     "0.32**" as "0.32**", not as a 16-digit float that torpedoes the
     layout, and in a cell showing "0,32**" as "0,32**". Strings are
-    written verbatim; None empties the cell. `decimal` settles a
+    written verbatim; None empties the cell, and so does NaN, which is
+    how a DataFrame spells a missing value; an infinity is refused
+    (:func:`_missing_as_none`). `decimal` settles a
     ``1,234``-shaped old value, as in :func:`parse_number`.
     """
     _check_decimal(decimal)
@@ -1626,6 +1629,11 @@ def _render_value(old: str, value: object, *,
     if not isinstance(value, int | float):
         raise TypeError(f"cell value must be str, number or None, "
                         f"not {type(value).__name__}")
+    if isinstance(value, float) and not math.isfinite(value):
+        # what `update` settles before it gets here, for a direct caller
+        if math.isnan(value):
+            return ""
+        raise ValueError(f"cell value {value!r} is not a finite number")
     old = old.strip()
     shown = _leading(old)
     if not shown:
@@ -1643,6 +1651,26 @@ def _render_value(old: str, value: object, *,
     if "−" in shown:
         text = text.replace("-", "−")
     return text + old[len(shown):]
+
+
+def _missing_as_none(value: object, where: str) -> object:
+    """`value`, with NaN read as the missing value it is.
+
+    A DataFrame holds a missing value as NaN — `None` put into a float
+    column comes back as one — so NaN means what `None` means here: the
+    cell is emptied. Printed instead, the blank cell of a model without
+    that regressor read "nan", "0.32**" became "nan**", and a
+    regeneration from the same data reported a change (review of
+    2026-12-20). An infinity is nobody's missing value and no table
+    prints one, so it is refused, with the cell named.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return None
+        raise AnchorError(
+            f"update: {where} was given {value!r}, which is not a finite "
+            f"number - pass None to empty the cell")
+    return value
 
 
 def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
@@ -1714,9 +1742,10 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             raise AnchorError(
                 f"row {row0 + i} of table {table.index} has {len(tcs)} "
                 f"cells; {len(incoming)} values at column {col0} overrun it")
-        for j, value in enumerate(incoming):
+        for j, given in enumerate(incoming):
             tc = tcs[col0 + j]
             old = _cell_text(tc.group(0))
+            value = _missing_as_none(given, f"row {row0 + i} col {col0 + j}")
             new = _render_value(old, value, decimal=mark)
             if new == old:
                 continue

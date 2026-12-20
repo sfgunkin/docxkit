@@ -68,6 +68,7 @@ HARNESS: dict[str, list[str]] = {
                          "tests/test_tables_decimals.py",
                          "tests/test_tables_pin_stub.py",
                          "tests/test_tables_regrid.py",
+                         "tests/test_tables_winter_review.py",
                          "tests/test_width_model.py"],
     "cli.py": ["tests/test_cli.py", "tests/test_cli_guards.py",
                "tests/test_cli_revision.py",
@@ -406,6 +407,7 @@ HARNESS: dict[str, list[str]] = {
     # CONTRIBUTING records for `comments` and `_table_layout`, walked
     # into again with a map that was supposed to prevent it.
     "_table_core.py": ["tests/test_tables_api.py",
+                       "tests/test_tables_winter_review.py",
                        "tests/test_tables_results.py",
                        "tests/test_tables.py",
                        "tests/test_tables_update.py",
@@ -557,6 +559,7 @@ HARNESS: dict[str, list[str]] = {
     "tables.py": ["tests/test_tables_api.py", "tests/test_tables.py",
                   "tests/test_tables_results.py",
                   "tests/test_tables_update.py", "tests/test_tables_nested.py",
+                  "tests/test_tables_winter_review.py",
                   "tests/test_booktabs_plan.py"],
     "testing.py": ["tests/test_testing_helpers.py"],
     "word.py": ["tests/test_word_session_ruler.py",
