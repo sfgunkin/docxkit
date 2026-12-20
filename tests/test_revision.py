@@ -5211,10 +5211,14 @@ def test_cross_references_RENUMBERED_by_an_inserted_figure_are_not_lost(
         _three(("Figure 1", "Figure 2", "Figure 3"), _OLD_NAMES),
         _three(("Figure 2", "Figure 3", "Figure 4"), names))
 
+    # By name each field is followed to what it reads now. Re-minted,
+    # there is no name to follow: equal labels pair first, so the lines
+    # say less than happened — one, for the label with no twin.
     assert lost == []
-    assert [(r.was, r.now) for r in relabelled] == [
-        ("Figure 1", "Figure 2"), ("Figure 2", "Figure 3"),
-        ("Figure 3", "Figure 4")]
+    assert [(r.was, r.now) for r in relabelled] == (
+        [("Figure 1", "Figure 2"), ("Figure 2", "Figure 3"),
+         ("Figure 3", "Figure 4")] if names == _OLD_NAMES
+        else [("Figure 1", "Figure 4")])
 
 
 def test_THREE_in_one_sentence_renumbered_are_not_lost():
@@ -5250,9 +5254,15 @@ def test_a_field_GONE_among_renumbered_ones_is_the_one_named():
         ("Figure 1", "Figure 2"), ("Figure 2", "Figure 3")]
 
 
-def test_a_cross_reference_EATEN_is_not_re_labelled_by_one_INSERTED():
-    """The review's case. `_Ref102` still stands, so the names are this
-    round's own: `_Ref111` gone is a field gone, whatever was added."""
+def test_KNOWN_RESIDUE_one_EATEN_and_one_INSERTED_reads_as_a_re_label():
+    """THE ORIGINAL rev-3 DEFECT, STILL OPEN — pinned so that it is not
+    taken for a pass. `_Ref111`'s field was flattened to words and a
+    cross-reference to another table inserted elsewhere: one `_Ref`
+    field unmatched on each side, so the family's count did not drop
+    and the pair prints as a re-label. This asserted a REFUSAL until
+    the second recheck of 2026-12-20: "a name that is gone is a field
+    that is gone" refused a caption deleted and re-inserted, which is
+    the same two files. `Figure 4 -> Table 5` is all a reader gets."""
     lost, relabelled = _xref_changes(
         para(run("See "), _xref("_Ref111", "Figure 4"),
              run(" for the detail of it."))
@@ -5263,15 +5273,14 @@ def test_a_cross_reference_EATEN_is_not_re_labelled_by_one_INSERTED():
                _xref("_Ref222", "Table 5"), run(" goes to show."))
         + para(run("And "), _xref("_Ref102", "Table 1"), run(" as before.")))
 
-    assert [str(x) for x in lost] == [
-        "link \"<Word's own anchor> (Figure 4)\""]
-    assert relabelled == []
+    assert lost == []
+    assert [(r.was, r.now) for r in relabelled] == [("Figure 4", "Table 5")]
 
 
 def test_after_a_RE_MINT_a_dropped_COUNT_is_still_a_loss():
-    """No name survives, so the fields are paired in reading order —
-    and there is one fewer. The labels that still stand pair with
-    themselves, and what is left over is the loss."""
+    """No name survives, and there is one field fewer. The labels that
+    still stand pair with themselves, and what is left over is the
+    loss."""
     lost, relabelled = _xref_changes(
         _three(("Figure 1", "Table 2", "Figure 3"), _OLD_NAMES),
         para(run("As "), _xref("_Ref901", "Figure 1"),
@@ -5303,12 +5312,10 @@ def test_after_a_RE_MINT_MORE_fields_than_before_lose_nothing():
 
 
 def test_KNOWN_RESIDUE_one_eaten_and_one_inserted_with_NO_name_surviving():
-    """A missed loss, pinned so that it is not taken for a pass. With
-    no `_Ref` name in common — a Compare re-minted them all, or these
-    were the paper's only cross-references — and the same NUMBER of
-    fields in the story, one eaten and another inserted is the same
-    two files as one renumbered. It reads as a re-label; refusing it
-    would refuse every renumbering after a Compare."""
+    """The same missed loss where no `_Ref` name is common to the two
+    files — a Compare re-minted them all, or these were the paper's
+    only cross-references. One eaten and another inserted is the same
+    two files as one renumbered."""
     lost, relabelled = _xref_changes(
         para(run("See "), _xref("_Ref111", "Figure 4"),
              run(" for the detail of it."))
@@ -5321,21 +5328,161 @@ def test_KNOWN_RESIDUE_one_eaten_and_one_inserted_with_NO_name_surviving():
     assert [(r.was, r.now) for r in relabelled] == [("Figure 4", "Table 5")]
 
 
-def test_a_field_in_the_NOTES_is_not_paired_with_one_in_the_body():
-    """Reading order is within a story. A cross-reference gone from a
-    footnote is not made good by one that appeared in the text."""
-    def doc(body: str, in_note: str):
-        return make_parts(body, footnotes=notes(
-            "footnotes", f'<w:footnote w:id="2">{in_note}</w:footnote>'))
+# --- the count rule (second recheck of 2026-12-20) ---
+#
+# a89f8bd matched fields inside one part and asked ONCE, of every
+# underscore anchor in the file, whether "some name survives". Both
+# refused innocent hand-backs that the code before the pass baselined.
 
-    prev = doc(para(run("Body prose.")),
-               para(run("See "), _xref("_Ref101", "Table 1"), run(".")))
-    work = doc(para(run("Body prose, and "), _xref("_Ref901", "Table 9"),
-                    run(".")),
-               para(run("See Table 1.")))
+def _body_and_note(body: str, in_note: str) -> dict[str, bytes]:
+    return make_parts(body, footnotes=notes(
+        "footnotes", f'<w:footnote w:id="2">{in_note}</w:footnote>'))
 
-    assert [str(x) for x in revision.losses(work, prev)] == [
-        "link \"<Word's own anchor> (Table 1)\""]
+
+def _link_changes_of(work, prev):
+    return ([str(x) for x in revision.losses(work, prev)
+             if x.kind == "link"],
+            [(r.was, r.now) for r in revision.relabelled_links(work, prev)])
+
+
+@pytest.mark.parametrize("name", ["_Ref102", "_Ref902"])
+def test_a_cross_reference_whose_sentence_MOVED_into_a_note_is_not_lost(
+        name):
+    """I2, I2b. The sentence went from the body into a footnote and its
+    field went with it — under the same name, or a re-minted one."""
+    prev = _body_and_note(
+        para(run("As "), _xref("_Ref101", "Figure 1"), run(" shows."))
+        + para(run("The detail is in "), _xref("_Ref102", "Table 2"),
+               run(".")),
+        para(run("A note of plain words.")))
+    work = _body_and_note(
+        para(run("As "), _xref("_Ref101" if name == "_Ref102" else "_Ref901",
+                               "Figure 1"), run(" shows.")),
+        para(run("The detail is in "), _xref(name, "Table 2"), run(".")))
+
+    assert _link_changes_of(work, prev) == ([], [])
+
+
+def test_a_caption_RE_INSERTED_re_mints_only_its_own_cross_references():
+    """I1, the partial re-mint. Table 2's caption was deleted and put
+    back, so its three cross-references carry a new `_Ref`; Figure 1's
+    is untouched. "Some name survives, so a name gone is a field gone"
+    refused all three."""
+    def story(table: str) -> str:
+        return (para(run("As "), _xref("_Ref101", "Figure 1"),
+                     run(" shows."))
+                + "".join(para(run(f"Claim {k} rests on "),
+                               _xref(table, "Table 2"), run("."))
+                          for k in (3, 5, 7)))
+
+    lost, relabelled = _xref_changes(story("_Ref102"), story("_Ref777"))
+
+    assert lost == [] and relabelled == []
+
+
+def test_a_REBUILT_table_of_contents_is_not_three_lost_links():
+    """I3. Every `_Toc` name is new and every line reads as it did,
+    while the one `_Ref` kept its name."""
+    def story(*toc: str) -> str:
+        return ("".join(para(_linked(name, line)) for name, line in zip(
+            toc, ("1 Introduction 2", "2 Data 4", "3 Results 9"),
+            strict=True))
+            + para(run("As "), _xref("_Ref101", "Figure 1"), run(" shows.")))
+
+    lost, relabelled = _xref_changes(story("_Toc1", "_Toc2", "_Toc3"),
+                                     story("_Toc7", "_Toc8", "_Toc9"))
+
+    assert lost == [] and relabelled == []
+
+
+def test_an_ENREF_that_kept_its_name_says_nothing_about_the_REFs():
+    """I4. A Compare re-minted the `_Ref` names; the citation add-in's
+    `_ENREF_1` is not Word's to re-mint and stayed."""
+    def story(*refs: str) -> str:
+        return (para(run("See "), _linked("_ENREF_1", "Smith 2020"),
+                     run("."))
+                + para(run("As "), _xref(refs[0], "Figure 1"), run(" and "),
+                       _xref(refs[1], "Table 2"), run(" show.")))
+
+    lost, relabelled = _xref_changes(story("_Ref1", "_Ref2"),
+                                     story("_Ref8", "_Ref9"))
+
+    assert lost == [] and relabelled == []
+
+
+def test_one_FAMILY_of_anchor_never_stands_in_for_another():
+    """A cross-reference flattened, and a line added to the table of
+    contents: the `_Ref` family is one short and a `_Toc` link is not a
+    cross-reference. (Counted together this read `Figure 4 -> 3
+    Results 9`.) Three of each, so the counts cannot agree by luck."""
+    toc = ("1 Introduction 2", "2 Data 4", "3 Method 6")
+
+    def story(lines, refs) -> str:
+        return ("".join(para(_linked(f"_Toc{k}", line))
+                        for k, line in enumerate(lines))
+                + "".join(para(run(f"Claim {k}: "), body)
+                          for k, body in enumerate(refs)))
+
+    prev = make_parts(story(toc, [_xref("_Ref1", "Figure 4"),
+                                  _xref("_Ref2", "Table 2"),
+                                  _xref("_Ref3", "Table 3")]))
+    work = make_parts(story((*toc, "4 Results 9"),
+                            [run("Figure 4"), _xref("_Ref2", "Table 2"),
+                             _xref("_Ref3", "Table 3")]))
+
+    assert _link_changes_of(work, prev) == (
+        ["link \"<Word's own anchor> (Figure 4)\""], [])
+
+
+def test_a_pairing_NOT_by_name_prints_its_re_label_line():
+    """M3: after a re-mint, one of three eaten and two inserted. The
+    count went UP, so nothing refuses — and a89f8bd printed nothing at
+    all. The two labels that still stand pair with themselves, the
+    eaten field pairs with the first new one in reading order, and
+    that pair is the line a reader can stop at. (The second new field
+    is not listed: a re-label line needs an old label, and nothing in
+    the report says "new".)"""
+    lost, relabelled = _xref_changes(
+        _three(("Figure 4", "Table 2", "Table 3"), _OLD_NAMES),
+        para(run("Figure 4 in plain words. As "),
+             _xref("_Ref902", "Table 2"), run(" and "),
+             _xref("_Ref903", "Table 3"), run(" show, with "),
+             _xref("_Ref904", "Table 5"), run(" and "),
+             _xref("_Ref905", "Table 6"), run(".")))
+
+    assert lost == []
+    assert [(r.was, r.now) for r in relabelled] == [("Figure 4", "Table 5")]
+
+
+def test_the_SAME_anchor_cited_five_times_and_now_four_is_one_loss():
+    """I6, I6b: refused, as before — a count that dropped is the one
+    thing this rule still sees. With the name kept and with it
+    re-minted."""
+    def story(name: str, times: int) -> str:
+        return "".join(para(run(f"Point {k} follows "),
+                            _xref(name, "Figure 1"), run("."))
+                       for k in range(times))
+
+    for name in ("_Ref1", "_Ref9"):
+        lost, relabelled = _xref_changes(story("_Ref1", 5), story(name, 4))
+        assert [str(x) for x in lost] == [
+            "link \"<Word's own anchor> (Figure 1)\""]
+        assert relabelled == []
+
+
+def test_KNOWN_RESIDUE_a_field_eaten_in_the_BODY_and_one_gained_in_a_NOTE():
+    """M7, a missed loss. Fields are counted over the whole document,
+    because a sentence moves between the body and a note with its
+    field (the tests above); so a cross-reference flattened in the
+    body is made good, in the count, by another typed into a note."""
+    prev = _body_and_note(
+        para(run("As "), _xref("_Ref101", "Figure 4"), run(" shows.")),
+        para(run("A note of plain words.")))
+    work = _body_and_note(
+        para(run("As Figure 4 shows.")),
+        para(run("See "), _xref("_Ref901", "Table 5"), run(".")))
+
+    assert _link_changes_of(work, prev) == ([], [("Figure 4", "Table 5")])
 
 
 def test_a_cross_reference_RENUMBERED_where_it_stands_is_a_re_label():
