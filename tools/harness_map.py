@@ -559,8 +559,13 @@ HARNESS: dict[str, list[str]] = {
                           "tests/test_parts_gaps.py",
                           "tests/test_table_spacing.py",
                           "tests/test_comment_writer.py"],
+    # `test_section_gates.py` joined on 2026-12-21, measured: the half's
+    # first run read 21 survivors in `section_properties`, whose tests
+    # are in that file with the gates that read it, and 18 of the 21 died
+    # the moment it was in the run with no test written.
     "_hygiene_furniture.py": ["tests/test_parts_gaps.py",
-                              "tests/test_table_spacing.py"],
+                              "tests/test_table_spacing.py",
+                              "tests/test_section_gates.py"],
     "_hygiene_settings.py": ["tests/test_parts_gaps.py"],
     "_hygiene_comments.py": ["tests/test_parts_gaps.py",
                              "tests/test_comment_writer.py"],
