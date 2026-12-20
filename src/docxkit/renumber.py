@@ -43,7 +43,7 @@ from ._xml import (
 )
 from .crossrefs import LABEL_FORMS, NUMBER_END, find_captions
 from .errors import AnchorError
-from .find import paragraphs
+from .find import COUNT_UNIT, paragraphs
 from .footnotes import _reserved as _reserved_note
 
 __all__ = [
@@ -128,11 +128,13 @@ def _count_re(label: str, prefix: str) -> re.Pattern[str]:
     be a list: the label as the caller spelled it, which is the
     SINGULAR ("Tables 3, 12 …" stays a list, and so does every inflected
     form, whose number this cannot tell), one integer after the comma,
-    and then a word that does not carry a list on ("Table 3, 4 and 5").
+    and then a UNIT (`find.COUNT_UNIT`, which says why nothing looser:
+    "then a word" took "Table 3, 4 show the results" for a mention and
+    a count, and shifted it to "Table 4, 4 show" with nothing flagged).
     """
     return re.compile(
-        rf"\b{re.escape(label)}\s+{re.escape(prefix)}\d+,\s*\d+\s+"
-        rf"(?!(?:and|or|to|through|и|или)\b)[^\W\d_]",
+        rf"\b{re.escape(label)}\s+{re.escape(prefix)}\d+,\s*\d+"
+        rf"{COUNT_UNIT}",
         re.IGNORECASE)
 
 
