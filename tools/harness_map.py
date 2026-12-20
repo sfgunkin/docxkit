@@ -578,6 +578,17 @@ HARNESS: dict[str, list[str]] = {
                    "tests/test_pathological.py",
                    "tests/test_package_relationships.py",
                    "tests/test_package_rels_read.py"],
+    # The relationship helpers left `package.py` (and three hygiene
+    # halves, and `_compare_read`) for `_rels.py` on 2026-12-20. The
+    # first four are the files that run a line of it beyond import and
+    # together reach all but one (measured that day, 97 % with
+    # branches); `test_figures` holds the two tests of `next_rid` by
+    # name. No figure has been recorded against it yet.
+    "_rels.py": ["tests/test_package_relationships.py",
+                 "tests/test_package_rels_read.py",
+                 "tests/test_parts_gaps.py",
+                 "tests/test_pathological.py",
+                 "tests/test_figures.py"],
     "house.py": ["tests/test_house.py"],
     "pages.py": ["tests/test_pages.py", "tests/test_locate.py",
                  "tests/test_pages_number.py"],

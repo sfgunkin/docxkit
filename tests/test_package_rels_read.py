@@ -259,3 +259,51 @@ def test_a_picture_drawn_through_a_CLOSE_TAG_relationship_is_REACHED():
 
     assert prune_media(parts, was=was) == ["word/media/image2.png"]
     assert "word/media/image1.png" in parts
+
+
+# ------------------------------------------------- one `_rels`, 2026-12-20 --
+# The helpers above live in `docxkit._rels` since 2026-12-20, moved there
+# as they stood from `package`, three `hygiene` halves and
+# `_compare_read`. The import path did not move: the papers and the rest
+# of the package read them where they always did.
+
+#: module -> every name that left it for `_rels`, and must still be there.
+_MOVED = {
+    "package": """
+        Relationship add_relationship next_rid read_relationship
+        relationships rels_name resolve_target rid_for target_of
+        _RELATIONSHIP_OPEN_RE _RELS_EMPTY_RE _RELS_XML _REL_ID_RE
+        _REL_TARGET_RE""",
+    "_hygiene_parts": "_is_rels",
+    "_hygiene_furniture": "_DOC_RELS _ID_RE _free_rid _references",
+    "_hygiene_settings": "_PKG_RELS",
+    "_compare_read": "_rel_targets",
+    # the facade offered each of them too, and one from `package`
+    "hygiene": """
+        _DOC_RELS _ID_RE _PKG_RELS _free_rid _is_rels _references
+        next_rid relationships rels_name target_of""",
+}
+
+
+@pytest.mark.parametrize("module", sorted(_MOVED))
+def test_a_name_that_moved_to_rels_is_still_where_it_WAS(module):
+    """Not a copy left behind: the same object, so there is one reading
+    of a rels part and a fix to it reaches every caller."""
+    import importlib
+
+    rels = importlib.import_module("docxkit._rels")
+    was = importlib.import_module(f"docxkit.{module}")
+    names = _MOVED[module].split()
+
+    assert names, module
+    for name in names:
+        assert getattr(was, name) is getattr(rels, name), (
+            f"docxkit.{module}.{name} is not docxkit._rels.{name}")
+
+
+def test_everything_rels_DECLARES_is_declared_by_package():
+    """`_rels` is private; `package` is the surface a paper imports."""
+    from docxkit import _rels, package
+
+    assert len(_rels.__all__) == 9
+    assert set(_rels.__all__) <= set(package.__all__)

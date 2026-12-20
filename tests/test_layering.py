@@ -48,6 +48,10 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("comments", "body", "paragraph", "guard", "hygiene", "authors", "save",
      "batch"),
     ("edit", "find", "revisions", "styles", "package", "lint", "word"),
+    # 2026-12-20: the relationship helpers, out of `package` and three
+    # private halves. It reads `_xml` and `errors` and nothing else, and
+    # `package` re-exports it, so it sits under `package` alone.
+    ("_rels",),
     ("_xml", "_report", "errors", "console", "timings"),
 )
 
@@ -173,7 +177,7 @@ def test_every_module_is_placed():
 def test_a_module_imports_only_what_is_BELOW_it(module):
     here = _LAYER_OF[module]
     for dep in sorted(GRAPH.get(module, ())):
-        if dep.startswith("_") and not dep.startswith("_xml"):
+        if dep.startswith("_") and dep not in ("_xml", "_rels"):
             continue                      # facade halves: see below
         assert _LAYER_OF[dep] > here, (
             f"docxkit.{module} imports docxkit.{dep}, which is at or "

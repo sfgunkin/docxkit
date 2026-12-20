@@ -120,6 +120,11 @@ FLOORS = {
     "tracked.py": 99,
     "_tracked_gates.py": 97,
     "_tracked_report.py": 100,
+    # The relationship helpers, out of `package.py` and four private
+    # modules on 2026-12-20 and measured that day (97.1; `package.py`,
+    # which has no entry, was at 93.0 after they left). Its one unrun
+    # line is `add_relationship`'s refusal of a rels part with no root.
+    "_rels.py": 97,
     # The repair passes, out of `tracked.py` on 2026-12-20 and measured
     # that day (98.5), for the same reason: a new file sits on DEFAULT.
     "_tracked_repairs.py": 98,

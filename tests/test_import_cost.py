@@ -39,8 +39,12 @@ import pytest
 #: Measured: 2.3 ms of a 68 ms import, and `lint` imports `_xml` alone.
 #: `_report` came with `save`'s report the same day: an enum, a frozen
 #: dataclass and a Protocol, standard library only.
+#: `_rels` on 2026-12-20: the relationship helpers `package` held, moved
+#: out as they stood and imported back by it. No new cost — its own
+#: imports are `posixpath`, `re` and `typing`, which `package` had.
 BASE_CHAIN = {
-    "docxkit", "docxkit._report", "docxkit._xml", "docxkit.console",
+    "docxkit", "docxkit._rels", "docxkit._report", "docxkit._xml",
+    "docxkit.console",
     "docxkit.edit", "docxkit.errors", "docxkit.find", "docxkit.lint",
     "docxkit.package", "docxkit.save",
 }

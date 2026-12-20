@@ -23,8 +23,14 @@ from dataclasses import dataclass
 from ._hygiene_parts import (
     _CONTENT_TYPES,
     CUSTOM_XML,
-    _is_rels,
     strip_parts,
+)
+from ._rels import (
+    _DOC_RELS,
+    _ID_RE,
+    _free_rid,
+    _is_rels,
+    _references,
 )
 from ._xml import (
     DOCUMENT,
@@ -37,7 +43,6 @@ from ._xml import append_before_close as _append_before_close
 from ._xml import section_spans as _section_spans
 from .errors import PackageError
 from .package import (
-    next_rid,
     relationships,
     rels_name,
     target_of,
@@ -46,18 +51,10 @@ from .package import (
     rid_for as _rid_for,  # `restore_parts` keeps a `rid_for` map of its own
 )
 
-_DOC_RELS = "word/_rels/document.xml.rels"
-_ID_RE = re.compile(r'\bId="rId(\d+)"')
 # `_HDR_FTR_RE` (`_xml.HDR_FTR_PART_RE`): the two part kinds a section
 # references BY NAME as well as by relationship, so restoring the part
 # is only half of putting one back.
 _SECT_REF_RE = re.compile(r"<w:(?:header|footer)Reference\b[^>]*/>")
-
-
-def _free_rid(rels_xml: str, wanted: str) -> str:
-    """`wanted` if no relationship uses it, otherwise `package.next_rid`."""
-    taken = {f"rId{n}" for n in _ID_RE.findall(rels_xml)}
-    return wanted if wanted and wanted not in taken else next_rid(rels_xml)
 
 
 def restore_parts(parts: Parts, source: Parts,
@@ -771,18 +768,6 @@ def section_properties(parts: Parts) -> list[dict[str, str]]:
 # `_resolve` and `_rid_for` are `package.resolve_target` and
 # `package.rid_for` since 2026-12-16, and `_external` is the
 # `part is None` of a `package.Relationship`.
-
-
-def _references(parts: Parts) -> dict[str, str]:
-    """Each part some relationship points at -> the rels part holding it."""
-    hit: dict[str, str] = {}
-    for name, blob in parts.items():
-        if not _is_rels(name):
-            continue
-        for rel in relationships(blob.decode("utf-8", "replace"), name):
-            if rel.part is not None:
-                hit.setdefault(rel.part, name)
-    return hit
 
 
 def _section_bound(pkg: Parts, part: str) -> bool:

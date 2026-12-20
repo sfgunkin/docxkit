@@ -752,6 +752,23 @@ on `cli` (`_save`, `_package`, `cmd_revision_build`). No seam moved. A
 NEW test that rebinds a name under any other handler has to name the
 half that reads it, as `revision`'s do.
 
+The relationship helpers followed on 2026-12-20, and this one is not a
+facade and its halves: `_rels` is one private module UNDER `package`,
+holding what knows the `.rels` format and nothing else. Most of it was
+`package`'s already (`rels_name`, `relationships`, `target_of`,
+`rid_for`, `next_rid`, `add_relationship`); the rest came from three
+`hygiene` halves and `_compare_read` (`_is_rels`, `_free_rid`,
+`_references`, `_rel_targets`, two part names). Each stands as it stood
+and is imported back where it was, so `docxkit.package.relationships`
+and every other path is the same object as before, and
+`tests/test_package_rels_read.py` holds that name by name. The suite
+rebinds none of them, so no seam moved. What a relationship is FOR
+stayed with its area — `figures._relationship_target`, the footer
+reader in `pages`, the core-properties wiring in `_hygiene_settings` —
+and so did every reader that DIFFERS from the shared one: two readers of
+one format that disagree are a finding, and a move is not where to
+settle it.
+
 Two things made the split safe to take, and both are worth reusing:
 
 * **Characterization tests first.** The eleven that existed are what

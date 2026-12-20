@@ -128,6 +128,16 @@ EXEMPT: dict[str, str] = {
     "docxkit.equations:<_HAS_WRPR_RE>": "read by `inline` alone",
     "docxkit.equations:<_ROOT_M_DECL_RE>": "read by `inline` alone",
     "docxkit.equations:<_WHOLE_RPR_RE>": "read by `inline` alone",
+    # Moved out of `package` on 2026-12-20, word for word, which is the
+    # only reason it reads as changed. No oracle reached it there either:
+    **dict.fromkeys(
+        ("docxkit._rels:add_relationship",
+         "docxkit._rels:<_RELS_EMPTY_RE>",
+         "docxkit._rels:<_RELS_XML>"),
+        "relates a NEW part, for `figures.embed_image` and "
+        "`replace_image` (a picture the caller supplies, which no "
+        "manuscript holds) and `pages.number` (exempt above); "
+        "tests/test_package_relationships.py holds it"),
     "docxkit.package:next_backup_path": "names a backup FILE on disk; "
                                         "reads and writes no document",
     "docxkit._compare_render:_review": "prints the review layers' entries "

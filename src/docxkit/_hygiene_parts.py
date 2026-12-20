@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from ._rels import _is_rels
 from ._xml import Parts
 from .package import (
     relationships,
@@ -166,7 +167,3 @@ def _put_back(parts: Parts, name: str, xml: str,
     """
     if fixed != xml:
         parts[name] = fixed.encode("utf-8")
-
-
-def _is_rels(name: str) -> bool:
-    return name.startswith("_rels/") or "/_rels/" in name

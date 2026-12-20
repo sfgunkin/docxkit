@@ -23,6 +23,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import TypedDict
 
+from ._rels import _rel_targets
 from ._xml import (
     COMMENTS,
     MT_RE,
@@ -40,7 +41,7 @@ from .comments import read_all as _read_comments
 from .equations import OMATH_RE, tokens
 from .find import TABLE_LABELS, caption_re, heading_level
 from .hygiene import furniture_pages, furniture_slots, section_properties
-from .package import is_part_name, relationships, rels_name
+from .package import is_part_name, rels_name
 from .styles import Cascade
 
 #: An equation's text node spelled as a prose one, so that
@@ -655,13 +656,6 @@ class Media:
 #: also carries r:id, which is why the id is resolved through the rels
 #: and only kept when it lands on a media part.
 _RID_RE = re.compile(r'r:(?:embed|link|id)="([^"]+)"')
-
-
-def _rel_targets(rels: str, rels_part: str) -> dict[str, str]:
-    """rId -> the part it names, for every internal relationship of the
-    rels part `rels_part` (`package.relationships`, the one reading)."""
-    return {r.id: r.part for r in relationships(rels, rels_part)
-            if r.part is not None}
 
 
 def _media_labels(raw: Parts) -> dict[str, str]:

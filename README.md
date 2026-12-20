@@ -82,6 +82,7 @@ from docxkit.errors import DocxKitError          # everything catchable
 | `timings` | how long a build's steps took, kept per run so the next can be compared |
 | `errors` | `DocxKitError` and friends — a library never calls `SystemExit` |
 | `_xml` | internal: the WordprocessingML primitives, defined once |
+| `_rels` | internal: the relationship parts (`*.rels`), read and written in one place — a part's rels name, one reading of `<Relationship>`, a Target as a part name, the lookups both ways, a free id, `add_relationship`. `package` re-exports every public name; import from there |
 | `_compare_read` / `_compare_diff` / `_compare_render` | internal: the diff's three layers — a package to paragraphs, paragraphs to a report, a report to a page. `compare` is the facade |
 | `exhibits` | what the exhibits ARE: every caption, which table or image is its body — on either side, read off the document — and the span each one owns, hoisted bookmarks and notes included. `placement`, `repack` and `exhibit_block` sit on it |
 | `placement` | where a table SITS: anchored beside the paragraph that first mentions it, kept whole on one sheet — the XML half here, the page half measured by Word; `exhibit_block` is one exhibit's span, section break included; `landscape` gives it a landscape page of its own |

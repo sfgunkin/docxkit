@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from ._hygiene_parts import _CONTENT_TYPES
+from ._rels import _PKG_RELS
 from ._xml import Parts
 from ._xml import append_before_close as _append_before_close
 from .package import (
@@ -22,8 +23,6 @@ from .package import (
     set_core_property,
 )
 from .package import rid_for as _rid_for
-
-_PKG_RELS = "_rels/.rels"
 
 #: What ``docProps/core.xml`` says about the DOCUMENT, as against what it
 #: says about the last save. ``cp:lastModifiedBy``, ``cp:revision``,
