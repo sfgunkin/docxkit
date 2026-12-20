@@ -398,6 +398,90 @@ def key_for(surname: str, year: str) -> str:
     return f"{slug.lower()}_{year}"
 
 
+# ------------------------------------ a surname as a bookmark spells it ---
+#
+# Here, and not in `_cite_build` where they were written, because BOTH
+# ends read a bookmark's name against a surname: the builder to mint a
+# marker and know it again, the audit to say whose marker it is. The
+# audit had the question and not the answer — see `_stems`.
+
+#: Cyrillic -> Latin, enough for the Russian and Kazakh names these papers
+#: cite. Not a standard transliteration: it exists so a bookmark name has
+#: Latin letters to be built from.
+_CYRILLIC = {
+    "А": "A", "Б": "B", "В": "V", "Г": "G", "Д": "D", "Е": "E", "Ж": "Zh",
+    "З": "Z", "И": "I", "К": "K", "Л": "L", "М": "M", "Н": "N", "О": "O",
+    "П": "P", "Р": "R", "С": "S", "Т": "T", "У": "U", "Ф": "F", "Х": "Kh",
+    "Ц": "Ts", "Ч": "Ch", "Ш": "Sh", "Щ": "Shch", "Ъ": "", "Ы": "Y",
+    "Ь": "", "Э": "E", "Ю": "Yu", "Я": "Ya",
+    "Ә": "A", "Ғ": "G", "Қ": "K", "Ң": "N", "Ө": "O", "Ұ": "U", "Ү": "U",
+    "Һ": "H", "І": "I", "Є": "Ye", "Ї": "Yi",
+}
+_CYRILLIC.update({k.lower(): v.lower() for k, v in list(_CYRILLIC.items())})
+
+
+def _ascii_stem(surname: str) -> str:
+    """The Latin letters a bookmark name is built from.
+
+    Stripping non-ASCII outright gave "Aczél" the stem "Aczl", and a Cyrillic
+    institution no stem at all — so its name became the bare year, "2026",
+    which `_cite_audit._KEY_SHAPE_RE` does not accept as a key. `link_all` then
+    failed to recognise its own marker on the next run and minted "2026_2",
+    then "2026_3": the pass advertises idempotency and quietly lost it.
+
+    Accents fold and Cyrillic transliterates, so the stem is stable and still
+    readable. A surname with no Latin letters at all falls back to "Ref", which
+    is key-shaped and therefore reusable.
+    """
+    out = []
+    for ch in unicodedata.normalize("NFKD", surname):
+        if unicodedata.combining(ch):
+            continue
+        out.append(_CYRILLIC.get(ch, ch))
+    # LETTERS only: _KEY_SHAPE_RE's alpha group is [A-Za-z][A-Za-z.]*, so a
+    # digit anywhere in the stem costs the name its key shape — which is the
+    # whole point of having one.
+    stem = re.sub(r"[^A-Za-z]", "", "".join(out))
+    return stem or "Ref"
+
+
+#: The particles a surname may OPEN on, in either case: the entry says
+#: "Van der Linden", the text "van der Linden", and a key often drops them.
+_LEADING_PARTICLES_RE = re.compile(rf"^(?:(?:{_LEAD}|della)\s+)+",
+                                   re.IGNORECASE)
+
+
+def _stems(r: Reference) -> set[str]:
+    """The spellings a bookmark may file this work's surname under.
+
+    BOTH stems: the current one, and the strip-only stem earlier runs
+    minted. A document linked before `_ascii_stem` existed carries
+    «Aczl1966», and recognising only «Aczel» would orphan it and mint a
+    second marker.
+
+    And each of them for the surname WITHOUT its leading particles too.
+    Misconceptions files "Van der Linden, S. (2015)" as ``Linden2015``,
+    the usual citation-key habit, and with only «vanderlinden» to go on
+    the entry's own bookmark was not recognised: a whole-document pass
+    minted a second one beside it, and ``only=["Linden2015"]`` selected
+    nothing and said nothing (BACKLOG, 2026-10-25; filed as a case
+    mismatch, which it was not — "Van" and "van" fail alike).
+
+    The AUDIT reads a marker by these too (`_cite_audit._marker_owner`,
+    `_foreign_owner`). It compared the name with the surname stripped of
+    punctuation and nothing else, so the builder's own `Muhlbach2020` on
+    "Mühlbach, N. (2020)" and `Ivanov2021` on «Иванов» had no owner: the
+    work was not known to be linked, and a later mention of it worded
+    unlike the linked one was an UNLINKED finding where the same
+    sentence about "Smith" is a later mention (review, 2026-12-20).
+    """
+    out: set[str] = set()
+    for name in {r.surname, _LEADING_PARTICLES_RE.sub("", r.surname)}:
+        out |= {_ascii_stem(name).casefold(),
+                re.sub(r"[^0-9A-Za-z]", "", name).casefold()}
+    return out
+
+
 def resolve_lead(c: Citation, *,
                  known: Collection[str] = (),
                  ignore: Collection[str] = ()) -> Citation:

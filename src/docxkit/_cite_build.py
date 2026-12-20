@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
@@ -18,11 +17,12 @@ from typing import NamedTuple
 from ._cite_audit import _BOOKMARK_NAME_RE, _KEY_SHAPE_RE, _name_runs
 from ._cite_grammar import (
     _DEFAULT_HEADINGS,
-    _LEAD,
     _REF_YEAR_RE,
     IGNORED_LEADS,
     Reference,
+    _ascii_stem,
     _reads_as_prose,
+    _stems,
     citations_clear_of,
     extend_to_name,
     find_citations,
@@ -86,46 +86,6 @@ def _hoist_tracked_links(parts: Parts) -> None:
         new, hoisted = hoist_links_out_of_tracked(xml, others)
         if hoisted:
             parts[name] = new.encode("utf-8")
-
-
-#: Cyrillic -> Latin, enough for the Russian and Kazakh names these papers
-#: cite. Not a standard transliteration: it exists so a bookmark name has
-#: Latin letters to be built from.
-_CYRILLIC = {
-    "А": "A", "Б": "B", "В": "V", "Г": "G", "Д": "D", "Е": "E", "Ж": "Zh",
-    "З": "Z", "И": "I", "К": "K", "Л": "L", "М": "M", "Н": "N", "О": "O",
-    "П": "P", "Р": "R", "С": "S", "Т": "T", "У": "U", "Ф": "F", "Х": "Kh",
-    "Ц": "Ts", "Ч": "Ch", "Ш": "Sh", "Щ": "Shch", "Ъ": "", "Ы": "Y",
-    "Ь": "", "Э": "E", "Ю": "Yu", "Я": "Ya",
-    "Ә": "A", "Ғ": "G", "Қ": "K", "Ң": "N", "Ө": "O", "Ұ": "U", "Ү": "U",
-    "Һ": "H", "І": "I", "Є": "Ye", "Ї": "Yi",
-}
-_CYRILLIC.update({k.lower(): v.lower() for k, v in list(_CYRILLIC.items())})
-
-
-def _ascii_stem(surname: str) -> str:
-    """The Latin letters a bookmark name is built from.
-
-    Stripping non-ASCII outright gave "Aczél" the stem "Aczl", and a Cyrillic
-    institution no stem at all — so its name became the bare year, "2026",
-    which :data:`_KEY_SHAPE_RE` does not accept as a key. :func:`link_all` then
-    failed to recognise its own marker on the next run and minted "2026_2",
-    then "2026_3": the pass advertises idempotency and quietly lost it.
-
-    Accents fold and Cyrillic transliterates, so the stem is stable and still
-    readable. A surname with no Latin letters at all falls back to "Ref", which
-    is key-shaped and therefore reusable.
-    """
-    out = []
-    for ch in unicodedata.normalize("NFKD", surname):
-        if unicodedata.combining(ch):
-            continue
-        out.append(_CYRILLIC.get(ch, ch))
-    # LETTERS only: _KEY_SHAPE_RE's alpha group is [A-Za-z][A-Za-z.]*, so a
-    # digit anywhere in the stem costs the name its key shape — which is the
-    # whole point of having one.
-    stem = re.sub(r"[^A-Za-z]", "", "".join(out))
-    return stem or "Ref"
 
 
 def _own_bookmark(para_xml: str, r: Reference, before: str = "") -> str | None:
@@ -197,35 +157,6 @@ def _foreign_bookmark(names: list[str], r: Reference,
         if any(a and a in runs for a in stems):
             return n
     return None
-
-
-#: The particles a surname may OPEN on, in either case: the entry says
-#: "Van der Linden", the text "van der Linden", and a key often drops them.
-_LEADING_PARTICLES_RE = re.compile(rf"^(?:(?:{_LEAD}|della)\s+)+",
-                                   re.IGNORECASE)
-
-
-def _stems(r: Reference) -> set[str]:
-    """The spellings a bookmark may file this work's surname under.
-
-    BOTH stems: the current one, and the strip-only stem earlier runs
-    minted. A document linked before `_ascii_stem` existed carries
-    «Aczl1966», and recognising only «Aczel» would orphan it and mint a
-    second marker.
-
-    And each of them for the surname WITHOUT its leading particles too.
-    Misconceptions files "Van der Linden, S. (2015)" as ``Linden2015``,
-    the usual citation-key habit, and with only «vanderlinden» to go on
-    the entry's own bookmark was not recognised: a whole-document pass
-    minted a second one beside it, and ``only=["Linden2015"]`` selected
-    nothing and said nothing (BACKLOG, 2026-10-25; filed as a case
-    mismatch, which it was not — "Van" and "van" fail alike).
-    """
-    out: set[str] = set()
-    for name in {r.surname, _LEADING_PARTICLES_RE.sub("", r.surname)}:
-        out |= {_ascii_stem(name).casefold(),
-                re.sub(r"[^0-9A-Za-z]", "", name).casefold()}
-    return out
 
 
 def _names_work(name: str, r: Reference, stems: set[str]) -> bool:

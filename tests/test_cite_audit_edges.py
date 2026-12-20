@@ -175,6 +175,68 @@ def test_foreign_owner_is_NOBODY_when_two_entries_answer():
     assert _foreign_owner("ref_smith_jones_2020", entries) is None
 
 
+def _ref(surname: str, year: str, index: int) -> Reference:
+    return Reference(text=f"{surname}, A. ({year}). T.", surname=surname,
+                     year=year, index=index)
+
+
+@pytest.mark.parametrize(("name", "surname"), [
+    ("Muhlbach2020", "Mühlbach"),        # the accent folded, as minted
+    ("Aczl1966", "Aczél"),               # …and dropped, as minted before
+    ("Ivanov2021", "Иванов"),            # transliterated
+    ("Linden2015", "Van der Linden"),    # the usual key habit, no particle
+    ("VanderLinden2015", "Van der Linden"),
+    ("ref_muhlbach_2020", "Mühlbach"),   # a paper's own scheme
+    ("ref_linden_2015", "Van der Linden"),
+])
+def test_the_audit_reads_a_marker_under_the_names_the_BUILDER_mints(
+        name, surname):
+    """`link_all` builds a bookmark from the surname's STEMS — accents
+    folded, Cyrillic transliterated, leading particles optional — and
+    recognises its own marker by them on the next run. The audit read
+    the same name against the surname with only its punctuation
+    removed, so `Muhlbach2020` on "Mühlbach, N. (2020)" had no owner:
+    the work was not known to be linked and MISPLACED MARKER could not
+    see the entry at all."""
+    from docxkit._cite_audit import _marker_owner
+
+    entries = [_ref(surname, name[-4:], 7), _ref("Smith", name[-4:], 8)]
+
+    owner = _marker_owner(name, entries)
+
+    assert owner is entries[0]
+
+
+def test_a_LATER_mention_of_an_accented_surname_is_not_UNLINKED():
+    """What the missing owner cost: the possessive form of a linked work
+    is a later mention when the surname is "Smith" and was an UNLINKED
+    finding when it is "Mühlbach" — the Parental Style false positive of
+    2026-08-10, back for every surname the builder has to fold."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    lead = para(run("An opening paragraph long enough to be read as the "
+                    "paper's prose and not as part of its title block, "
+                    "which the audit skips."))
+    parts = make_parts(
+        lead
+        + para(run("First (Mühlbach and Jäckle 2020), (Иванов 2021) and "
+                   "(Smith and Jones 2020)."))
+        + para(run("Later, Mühlbach and Jäckle's (2020) result, Иванов et "
+                   "al. (2021) and Smith and Jones's (2020) result."))
+        + para(run("References"))
+        + para(run("Mühlbach, N. and A. Jäckle. (2020). T. J."))
+        + para(run("Smith, A. and B. Jones. (2020). T. J."))
+        + para(run("Иванов, И. (2021). Название. Журнал.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 3)
+
+
 # --- _span_findings ----------------------------------------------------------
 
 

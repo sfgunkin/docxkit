@@ -18,6 +18,7 @@ from ._cite_grammar import (
     _DEFAULT_HEADINGS,
     IGNORED_LEADS,
     Reference,
+    _stems,
     citation_shape,
     find_citations,
     known_surnames,
@@ -257,13 +258,15 @@ def _marker_owner(name: str, entries: list[Reference]) -> Reference | None:
     not parse as surname+year, or that fits two entries, belongs to
     neither check: silence beats a guess, and a second copy of this rule
     is how the two would drift apart.
+
+    The surname is read by its STEMS (:func:`_cite_grammar._stems`),
+    which is how the builder spells it into the name.
     """
     km = _KEY_SHAPE_RE.match(name)
     if km is not None:
         alpha, year = km.group(1).casefold(), km.group(2)
-        owners = [r for r in entries
-                  if re.sub(r"[^\w]", "", r.surname).casefold()
-                  .startswith(alpha) and r.year == year]
+        owners = [r for r in entries if r.year == year
+                  and any(a.startswith(alpha) for a in _stems(r))]
         return _sole(owners)
     return _foreign_owner(name, entries)
 
@@ -327,8 +330,7 @@ def _foreign_owner(name: str, entries: list[Reference]) -> Reference | None:
     for r in entries:
         if not flat.endswith(r.year):
             continue
-        stem = re.sub(r"[^\w]", "", r.surname).casefold()
-        if stem and stem in runs:
+        if any(a and a in runs for a in _stems(r)):
             owners.append(r)
     return _sole(owners)
 
