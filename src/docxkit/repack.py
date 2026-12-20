@@ -237,9 +237,25 @@ def _body(parts: Parts) -> etree._Element:
 
 
 def _is_break(el: etree._Element) -> bool:
-    """A paragraph that looks empty and ends a section."""
-    return (el.tag == W + "p" and el.find(f"{W}pPr/{W}sectPr") is not None
-            and not text_of(el).strip())
+    """A paragraph that looks empty and ends a section: the form a
+    builder writes, and the only one a block may take with it."""
+    return _ends_section(el) and not text_of(el).strip()
+
+
+def _ends_section(el: etree._Element) -> bool:
+    """A paragraph that ends a section, EMPTY OR NOT.
+
+    A section's `sectPr` sits in the `pPr` of its last paragraph, and
+    that paragraph may be a line of prose. Asked only of empty
+    paragraphs (:func:`_is_break`), such a boundary was no boundary: a
+    figure was offered places in the section after its own, and a note
+    carrying the `sectPr` took the boundary with it when its figure
+    moved (review of 2026-12-20, on documents built by hand — that Word
+    writes the form was not measured). So WHERE a section ends is asked
+    here, and what may MOVE as a break is still asked of the empty form
+    alone: prose is not the block's to take.
+    """
+    return el.tag == W + "p" and el.find(f"{W}pPr/{W}sectPr") is not None
 
 
 def _is_blank(el: etree._Element) -> bool:
@@ -282,7 +298,7 @@ def _sections(kids: list[etree._Element]) -> list[int]:
     out, n = [], 0
     for el in kids:
         out.append(n)
-        if _is_break(el):
+        if _ends_section(el):
             n += 1
     return out
 
@@ -292,7 +308,7 @@ def _geometry_of(kids: list[etree._Element], body: etree._Element,
     """The geometry governing body child `index`: the next break's
     `sectPr`, or the body's own for the final section."""
     for el in kids[index:]:
-        if _is_break(el):
+        if _ends_section(el):
             return _geometry(el.find(f"{W}pPr/{W}sectPr"))
     return _geometry(body.find(W + "sectPr"))
 
@@ -530,11 +546,18 @@ def _move_span(kids: list[etree._Element], x: Exhibit,
     it shares with what follows, and stays too. An exhibit alone in the
     FINAL section has the body's own `sectPr` for geometry, which cannot
     travel. One with anything of its own after a break it does not own —
-    a panel, a note — cannot move without parting, and says so.
+    a panel, a note — cannot move without parting, and says so. And one
+    whose own caption or note CARRIES a break (:func:`_ends_section`)
+    stays where it is: the paragraph is the block's and the boundary is
+    not.
     """
     if x.body_at is None:
         return "has no table or image of its own"
     start, stop = x.start, x.stop
+    if any(_ends_section(el) and not _is_break(el)
+           for el in kids[start:stop]):
+        return ("holds a section break on a paragraph with text: the "
+                "paragraph cannot move without taking the boundary along")
     opens = start > 0 and _is_break(kids[start - 1])
     # A blank under the closing break is the NEXT section's, and `exhibits`
     # absorbs it into the span all the same: judged with it, an exhibit
@@ -631,7 +654,7 @@ def _candidates(kids: list[etree._Element], body: etree._Element,
         if j in ends:
             label = ends[j]
         elif (j in covered or el.tag != W + "p" or not text_of(el).strip()
-                or _is_break(el)
+                or _ends_section(el)
                 or heading_level(etree.tostring(el, encoding="unicode"))
                 is not None):
             continue
@@ -639,7 +662,7 @@ def _candidates(kids: list[etree._Element], body: etree._Element,
             label = text_of(el).strip()[:60]
         # inserted AFTER `j`: a block that ends on a section break lands
         # in the section the break opens, not the one it closes
-        at = j + 1 if _is_break(el) and j + 1 < len(kids) else j
+        at = j + 1 if _ends_section(el) and j + 1 < len(kids) else j
         there = _geometry_of(kids, body, at) if owns else sections[at]
         if there == home:
             out.append((j, label))

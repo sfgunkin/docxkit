@@ -1695,6 +1695,114 @@ def test_a_figure_closing_a_shared_section_at_an_ODD_index_still_moves():
     assert _span(doc) == (3, 5)
 
 
+# --- a section that ends on a paragraph WITH TEXT (review of 2026-12-20) ---
+#
+# A section's `sectPr` sits in the pPr of its LAST paragraph, and nothing
+# says that paragraph is empty: the builders here write an empty one,
+# and a break inserted in Word at the end of a line of prose is carried
+# by the prose. `_is_break` asked for an empty paragraph, so such a
+# boundary was no boundary at all. Built by hand — that Word writes
+# this form was not measured on a paper, which is why the reading is
+# widened and nothing is moved on the strength of it.
+
+def ENDS(text: str, landscape: bool = False) -> str:
+    """A paragraph of prose that carries its section's `sectPr`."""
+    orient = ' w:orient="landscape"' if landscape else ""
+    return P(text, "<w:pPr><w:sectPr>"
+                   f'<w:pgSz w:w="12240" w:h="15840"{orient}/>'
+                   "</w:sectPr></w:pPr>")
+
+
+CARRIES_WHY = ("holds a section break on a paragraph with text: the "
+               "paragraph cannot move without taking the boundary along")
+
+
+def test_a_section_that_ENDS_on_prose_is_a_boundary_all_the_same():
+    """The twin of `test_a_target_in_ANOTHER_section_is_not_offered`,
+    whose breaks are empty paragraphs. Here the figure was offered three
+    places past the end of its own section."""
+    doc = parts(P("Figure 1 shows it.") + P("Figure 1. Cap") + IMG + P("same")
+                + ENDS("Last portrait paragraph.") + P("Landscape prose A.")
+                + ENDS("Landscape prose B.", True) + P("third") + BODY_SECT)
+    render, _ = recording(lambda _o: [FULL, "Figure 1 shows it.",
+                                      "Figure 1. Cap", FULL, FULL])
+
+    rep = repack.repack(doc, render=render, max_drift=9)
+
+    assert [m.after for m in rep.moves] == ["same"]
+
+
+def test_the_GEOMETRY_of_a_section_is_read_off_the_prose_that_ends_it():
+    """`_geometry_of` walks to the next break, and walked past this one
+    to the body's own: a landscape section read as portrait."""
+    doc = parts(P("one") + ENDS("two", True) + P("three") + BODY_SECT)
+    body = repack._body(doc)
+    kids = list(body)
+
+    assert repack._sections(kids)[:3] == [0, 0, 1]
+    assert repack._geometry_of(kids, body, 0) != repack._geometry_of(
+        kids, body, 2)
+    assert ("pgSz/" + W + "orient", "landscape") in repack._geometry_of(
+        kids, body, 0)
+
+
+def test_an_exhibit_whose_NOTE_carries_the_break_is_left_where_it_is():
+    """The note went with its figure and the section boundary went with
+    the note: every trial moved the end of the main section down the
+    paper, past prose that then set in the wrong section, and the
+    report offered the result as a placement."""
+    doc = parts(P("Figure 1 shows it.") + P("Main text.")
+                + P("Figure 1. Cap") + IMG
+                + ENDS("Note: drawn from the survey.") + P("After.")
+                + P("Later.") + BODY_SECT)
+    render, seen = recording(lambda _o: [FULL, "Figure 1 shows it.",
+                                         "Figure 1. Cap", FULL, FULL])
+
+    rep = repack.repack(doc, render=render, max_drift=9)
+
+    assert _span(doc) == CARRIES_WHY
+    assert rep.moves == [] and len(seen) == 1, "no trial may be rendered"
+    assert f"Figure 1 {CARRIES_WHY} — left where it is" in rep.problems
+    with pytest.raises(PackageError, match="on a paragraph with text"):
+        repack._moved(doc, caption_of(doc), 6, labels=repack.LABELS,
+                      note=repack.NOTE)
+
+
+def test_prose_that_ENDS_the_section_above_is_not_an_exhibits_own_break():
+    """The figure is alone in a landscape section that opens after a
+    line of prose. That break is the prose's, so the figure does not
+    own its section and may go nowhere outside it — and was offered the
+    portrait section above, which it read as its own."""
+    doc = parts(P("Figure 1 shows it.") + P("Portrait prose.")
+                + ENDS("Main text ends.") + P("Figure 1. Cap") + IMG
+                + SECT(True) + P("After.") + P("Later.") + BODY_SECT)
+
+    assert _span(doc) == (3, 5)
+    assert _places(doc, "Figure 1") == []
+
+
+def test_prose_that_ends_a_section_is_not_offered_as_a_PLACE():
+    """After it is the next section; "not a section break" is the
+    rule for an empty one and holds for this one."""
+    doc = parts(P("Figure 1 shows it.") + P("Figure 1. Cap") + IMG
+                + P("same") + ENDS("Last of the section.") + P("next")
+                + BODY_SECT)
+
+    assert _places(doc, "Figure 1") == ["same"]
+
+
+def test_after_a_block_whose_NOTE_ends_the_section_is_the_NEXT_section():
+    """The end of another exhibit's block is a place, and one that ends
+    on a break lands what follows it in the section the break opens —
+    here the figure's own, so it is offered."""
+    doc = parts(P("Figure 1 and Table 1 show it.") + P("Table 1. Cap")
+                + table(row("a", "1")) + ENDS("Note: the table's own.")
+                + P("prose A") + P("Figure 1. Cap") + IMG + P("prose B")
+                + BODY_SECT)
+
+    assert _places(doc, "Figure 1") == ["Table 1 and its notes", "prose B"]
+
+
 # --- an exhibit found by its CAPTION's index (whole sweep, 2026-09-17) -------
 
 
