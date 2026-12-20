@@ -1035,11 +1035,14 @@ def test_properties_are_inserted_FIRST_not_before_the_last_child():
     cell and whose paragraph has one run cannot see the difference:
     `insert(-1)` and `insert(0)` are the same position there.
 
-    Two cells and two runs are what a table out of a paper has."""
+    Two cells and two runs are what a table out of a paper has — and
+    two rows: the last row's paragraphs are not bound, so nothing is
+    written into them and no `w:pPr` is made for one that has none."""
     row = ("<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r>"
            "<w:r><w:t>b</w:t></w:r></w:p></w:tc>"
            "<w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr>")
-    body = body_of(parts(P("Таблица 1. Заголовок") + f"<w:tbl>{row}</w:tbl>"))
+    body = body_of(parts(P("Таблица 1. Заголовок")
+                         + f"<w:tbl>{row}{row}</w:tbl>"))
 
     placement.keep_together(list(body))
 
@@ -3641,3 +3644,45 @@ def test_a_start_marker_with_NO_end_anywhere_travels_as_it_did():
 
     kinds = [el.tag.split("}")[-1] for el in body_of(out)]
     assert kinds == ["p", "p", "bookmarkStart", "p", "tbl"], kinds
+
+
+def test_clearing_keepNext_writes_NO_empty_pPr():
+    """The last row's paragraphs and the note under the table must not
+    keep with next, and the flag was cleared on `_ppr(el)` — which makes
+    the `w:pPr` it is asked for. Every such paragraph that had none came
+    out with an empty `<w:pPr/>`: bytes changed to say nothing (review,
+    2026-12-20)."""
+    out, _ = placement.place(parts(
+        P("Table 1 reports means.") + P("Table 1. Means")
+        + TBL("head", "last") + P("Note: none.")), space=False)
+    xml = out["word/document.xml"].decode()
+
+    assert "<w:pPr/>" not in xml, xml
+    assert xml.count("<w:keepNext/>") == 2          # the caption, the row
+    assert "<w:p><w:r><w:t>last</w:t>" in xml
+    assert "<w:p><w:r><w:t>Note: none.</w:t>" in xml
+
+
+def test_switching_the_binding_OFF_writes_no_empty_pPr_either():
+    doc = parts(P("Table 1. Means") + TBL("head", "last") + P("Note: x."))
+    body = body_of(doc)
+
+    placement.keep_together(list(body), on=False)
+
+    assert body.find(f".//{NS}pPr") is None
+    assert body.find(f".//{NS}trPr") is None
+
+
+def test_a_keepNext_that_is_THERE_is_still_cleared_from_the_last_row():
+    keep = '<w:pPr><w:keepNext/><w:jc w:val="center"/></w:pPr>'
+    doc = parts(P("Table 1. Means")
+                + "<w:tbl><w:tr><w:tc>" + P("only", keep)
+                + "</w:tc></w:tr></w:tbl>" + P("Note: x.", keep))
+    body = body_of(doc)
+
+    placement.keep_together(list(body))
+
+    cell, note = body.findall(f".//{NS}p")[1:]
+    for para in (cell, note):
+        assert para.find(f"{NS}pPr/{NS}keepNext") is None
+        assert para.find(f"{NS}pPr/{NS}jc") is not None

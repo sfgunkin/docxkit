@@ -761,6 +761,16 @@ def _flag(parent: etree._Element, tag: str, on: bool = True) -> None:
         parent.remove(node)
 
 
+def _keep_next(para: etree._Element, on: bool) -> None:
+    """`keepNext` on one paragraph. Switching it OFF never makes the
+    `w:pPr` it would be cleared from: `_ppr` creates what it is asked
+    for, so every last-row paragraph and every note that had no
+    properties came out with an empty `<w:pPr/>` (review, 2026-12-20)."""
+    ppr = _ppr(para) if on else para.find(W + "pPr")
+    if ppr is not None:
+        _flag(ppr, "keepNext", on)
+
+
 def keep_together(block: list[etree._Element], *, on: bool = True) -> None:
     """Make Word carry the whole block to the next sheet rather than break it.
 
@@ -770,28 +780,32 @@ def keep_together(block: list[etree._Element], *, on: bool = True) -> None:
     table breaks between rows. The LAST row must not keep with next, or
     Word drags whatever follows the table onto the table's page.
     """
-    for el in block:
-        if el.tag == W + "p":
-            _flag(_ppr(el), "keepNext", on)
-    for tbl in (e for e in block if e.tag == W + "tbl"):  # bind every row
-        rows = tbl.findall(W + "tr")
-        for n, row in enumerate(rows):
-            _flag(_trpr(row), "cantSplit", on)
-            last = n == len(rows) - 1
-            for para in row.iter(W + "p"):
-                _flag(_ppr(para), "keepNext", on and not last)
     # The note after the table must not keep with what follows it — but
     # ONLY a paragraph that comes AFTER the table. Walking back from the end
-    # and clearing the first paragraph found unbinds the CAPTION from its own
+    # and freeing the first paragraph found unbinds the CAPTION from its own
     # table whenever the table has no note, because then the caption is the
     # last paragraph in the block. Stopping at the table is what tells the
-    # two cases apart.
+    # two cases apart. Found before anything is written, so that it is
+    # never bound and then freed, which left an empty `w:pPr` behind.
+    free = None
     for el in reversed(block):
         if el.tag == W + "tbl":
             break
         if el.tag == W + "p":
-            _flag(_ppr(el), "keepNext", False)
+            free = el
             break
+    for el in block:
+        if el.tag == W + "p":
+            _keep_next(el, on and el is not free)
+    for tbl in (e for e in block if e.tag == W + "tbl"):  # bind every row
+        rows = tbl.findall(W + "tr")
+        for n, row in enumerate(rows):
+            trpr = _trpr(row) if on else row.find(W + "trPr")
+            if trpr is not None:
+                _flag(trpr, "cantSplit", on)
+            last = n == len(rows) - 1
+            for para in row.iter(W + "p"):
+                _keep_next(para, on and not last)
 
 
 def cant_split(tbl: etree._Element, *, on: bool = True) -> int:
