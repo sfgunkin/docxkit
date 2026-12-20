@@ -1352,20 +1352,29 @@ def regrid(xml: str, table: Table) -> tuple[str, RegridReport]:
         raise AnchorError(f"table {table.index} has no tblGrid")
 
     n = len(grid)
-    offset = next((i for i, tr in enumerate(rows_of(body))
-                   if grid_before(tr.group(0))), None)
-    if offset is not None:
-        # Its spans say where its cells end only once the offset is
-        # added, and nothing below adds it: restated without it, the
-        # row would move left by the columns it skips.
+    indents = [grid_before(tr.group(0)) for tr in rows_of(body)]
+    # A row that starts past the first grid column is READ with the
+    # columns it skips as one leading cell, which is where its cells
+    # are; nothing below can WRITE it, because a restated span carries
+    # no offset.
+    structs = [[skip, *spans] if skip else spans for skip, spans
+               in zip(indents, _row_structure(body, n), strict=True)]
+    canon = _canonical(structs)
+    k = len(canon)
+    offset = next((i for i, skip in enumerate(indents) if skip), None)
+    if offset is not None and (
+            k != n or any(sum(spans) > n for spans in structs)):
+        # So such a table is refused exactly when it would be rewritten:
+        # restated without the offset, the row would move left by the
+        # columns it skips. One already on its own grid is rewritten
+        # nowhere and comes back unchanged below, like any other — the
+        # refusal used to come first and take those too (recheck of
+        # 2026-12-20).
         raise AnchorError(
             f"table {table.index}: row {offset} starts past the first "
             f"grid column (w:gridBefore) - regrid reads every row from "
             f"the left edge and would move it. Give the row a leading "
             f"cell instead, then regrid")
-    structs = _row_structure(body, n)
-    canon = _canonical(structs)
-    k = len(canon)
 
     cuts, widths, acc = [], [], 0
     for v in canon:

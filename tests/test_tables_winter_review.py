@@ -321,6 +321,31 @@ def test_regrid_REFUSES_a_table_with_such_a_row():
         tables.regrid(phantom, only(phantom))
 
 
+def test_regrid_returns_a_table_ALREADY_on_its_grid_with_such_a_row():
+    """"A table already on its own grid comes back unchanged", and the
+    refusal above fired before anything asked whether this one was:
+    three real columns, one row indented by one. Nothing would be
+    rewritten, so nothing can move (recheck of 2026-12-20)."""
+    out, report = tables.regrid(INDENTED, only(INDENTED))
+
+    assert out == INDENTED
+    assert (report.before, report.after, report.ragged) == (3, 3, 0)
+
+
+def test_regrid_refuses_an_indented_row_whose_cells_miss_the_columns():
+    """Four grid columns, three real ones (the body spans two of them in
+    its first cell), and the indented row starts at grid column 1 —
+    inside that cell. The grid would be rewritten, so it is refused."""
+    wide = '<w:gridSpan w:val="2"/>'
+    xml = doc(tbl(tr(tc("a", wide), tc("b"), tc("c")),
+                  tr(tc("d", wide), tc("e"), tc("f")),
+                  tr(tc("g"), tc("h"), tc("i"),
+                     trpr='<w:gridBefore w:val="1"/>'), grid=4))
+
+    with pytest.raises(AnchorError, match=r"row 2.*w:gridBefore"):
+        tables.regrid(xml, only(xml))
+
+
 # --- tables-6: set_decimals reaches every cell, whatever the grid says ------
 
 ESTIMATES = (tr(tc("Var"), tc("Coef"), tc("SE")),
