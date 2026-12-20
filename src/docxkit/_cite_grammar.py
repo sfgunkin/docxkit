@@ -1463,7 +1463,17 @@ def wrap_visible_span(para_xml: str, at: int, end: int, anchor: str, *,
             + para_xml[last.end():])
 
 
-def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
+#: A reference manager's field holding a CITATION: Zotero's, the CSL
+#: plug-ins' (Mendeley's among them, under either name) and EndNote's.
+#: Not the same managers' bibliography fields — ZOTERO_BIBL — which hold
+#: the list, not a mention of a work.
+_MANAGED_CITE_RE = re.compile(
+    r"\s*ADDIN\s+(?:ZOTERO_ITEM|CSL_CITATION|EN\.CITE|Mendeley)\b",
+    re.IGNORECASE)
+
+
+def masked_visible_text(para_xml: str, *, links_only: bool = False,
+                        show_managed: bool = False) -> str:
     """The paragraph's visible text with already-linked characters masked.
 
     Characters inside a ``<w:hyperlink>`` element or a field span come
@@ -1479,11 +1489,21 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     `links_only` asks the other question — is this character INSIDE a
     link — and masks only the fields whose own instruction is a
     HYPERLINK, read by depth (:func:`_xml.fields`) so one nested in
-    another field still counts and the field around it does not. The
-    audit needs that one: it read the builder's mask as "linked" and
-    counted every citation a reference manager holds as a linked
-    mention, "2 of 2, 0 unlinked" on a manuscript with no hyperlink in
-    it (review, 2026-12-20).
+    another field still counts and the field around it does not. That
+    is how `link_all` tells a mention somebody already linked from one
+    that merely sits in a field.
+
+    `show_managed` is the AUDIT's mask: the default one, less the fields
+    a reference manager keeps a citation in (:data:`_MANAGED_CITE_RE`).
+    The audit read the builder's mask as "linked" and counted every
+    such citation as a linked mention — "2 of 2, 0 unlinked" on a
+    manuscript with no hyperlink in it (review, 2026-12-20). Those are
+    mentions an author can act on, by converting the field to text. A
+    citation in the result of a TOC, a REF or a PAGEREF is not: it is
+    copied from somewhere else and no pass will ever wire it, so
+    unmasking every non-link field reported findings nothing could
+    clear (re-check, the same day). A link or any other field INSIDE a
+    manager's field is still masked, by depth.
     """
     from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, _keyword, fields
     regions = [(m.start(), m.end())
@@ -1491,9 +1511,12 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     if links_only:
         regions += [(f.start, f.end) for f in fields(para_xml)
                     if f.end > 0 and _keyword(f.instr) == "HYPERLINK"]
-    else:
-        regions += [(m.start(), m.end())
-                    for m in _FIELD_RE.finditer(para_xml)]
+        return _nul_inside(para_xml, regions)
+    held = [f for f in fields(para_xml) if f.end > 0] if show_managed else []
+    managed = {f.start for f in held if _MANAGED_CITE_RE.match(f.instr)}
+    regions += [(m.start(), m.end()) for m in _FIELD_RE.finditer(para_xml)
+                if m.start() not in managed]
+    regions += [(f.start, f.end) for f in held if f.start not in managed]
     return _nul_inside(para_xml, regions)
 
 

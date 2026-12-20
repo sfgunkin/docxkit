@@ -1135,6 +1135,22 @@ def _marker_findings(ref_marks: dict[str, int], cite_marks: dict[str, int],
     return issues
 
 
+def _managed_note(writable: str, wires: str) -> str:
+    """What a finding adds about a mention a REFERENCE MANAGER holds.
+
+    `writable` is the mention's span in the builder's mask. The audit
+    reads a mention there only when the field around it is a manager's
+    (`masked_visible_text(show_managed=True)`), so a NUL in it says the
+    mention is one the pass named by `wires` will skip every time — and
+    the finding has to say so, or it sends the author to that pass.
+    """
+    if "\x00" not in writable:
+        return ""
+    return (": it sits inside a reference-manager field, and "
+            f"`{wires}` will not wire it until the field is converted "
+            "to text")
+
+
 def _mention_findings(parts: Parts, texts: list[str],
                       paras: list[re.Match[str]], *,
                       entries: list[Reference],
@@ -1207,7 +1223,8 @@ def _mention_findings(parts: Parts, texts: list[str],
     issues: list[_Finding] = []
     unlinked = later = mentions = 0
     for i, text, para_xml in _mention_scan(parts, texts, paras, head_idx):
-        masked = masked_visible_text(para_xml, links_only=True)
+        masked = masked_visible_text(para_xml, show_managed=True)
+        writable = masked_visible_text(para_xml)
         for found in find_citations(text, surnames):
             c = resolve_lead(found, known=entry_keys, ignore=ignored)
             if c.surname.casefold() in ignored:
@@ -1245,12 +1262,14 @@ def _mention_findings(parts: Parts, texts: list[str],
                         "LATER-MENTION UNLINKED", cite,
                         f'LATER-MENTION UNLINKED: "{cite}" ({where(i)}) '
                         "— the work is linked elsewhere but this "
-                        "mention is plain text"))
+                        "mention is plain text" + _managed_note(
+                            writable[c.start:c.end], "link_rest")))
                 continue
             issues.append(_Finding(
                 "UNLINKED", cite,
                 f'UNLINKED: "{cite}" ({where(i)}) — looks like a '
-                "citation but is not hyperlinked"))
+                "citation but is not hyperlinked" + _managed_note(
+                    writable[c.start:c.end], "link_all")))
             unlinked += 1
     return issues, {"unlinked": unlinked, "later": later,
                     "mentions": mentions}

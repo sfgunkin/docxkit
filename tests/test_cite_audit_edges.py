@@ -365,6 +365,89 @@ def test_a_citation_in_a_field_that_is_NOT_a_link_is_not_a_linked_one():
         'UNLINKED: "Kanbur (2007)" ', 'UNLINKED: "Lee 2011" (¶2) ']
 
 
+@pytest.mark.parametrize("instr", [
+    'TOC \\o "1-3" \\u',                 # a TOC line with no \h
+    "REF _Ref123456", "PAGEREF _Toc42", "STYLEREF 1", "QUOTE",
+    "ADDIN ZOTERO_BIBL CSL_BIBLIOGRAPHY",    # a manager's LIST, not a cite
+    "ADDIN SOMETHING.ELSE",
+])
+def test_a_citation_in_any_OTHER_field_is_left_to_the_field(instr):
+    """Only a reference manager's citation is a mention the author can
+    do something about. A citation in the result of a TOC, a REF or a
+    PAGEREF is text the field copies from somewhere else: no pass will
+    wire it and no edit there survives an update, so reporting it
+    UNLINKED was a finding nothing could clear (re-check, 2026-12-20)."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("First, Kanbur (2007) argues."))
+        + para(field(instr, "2.1 What Kanbur (2007) found\t7"))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts, later_mentions=True)
+
+    assert issues == []
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 0)
+
+
+@pytest.mark.parametrize("instr", [
+    'ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"x"}',
+    'ADDIN CSL_CITATION {"citationItems":[]}',
+    "ADDIN EN.CITE &lt;EndNote&gt;&lt;Cite/&gt;&lt;/EndNote&gt;",
+    "ADDIN Mendeley Citation{0a1b}",
+    "addin zotero_item",
+])
+def test_the_finding_for_a_MANAGED_citation_says_what_clears_it(instr):
+    """…and for the one kind that IS reported, the line names the cause
+    and the remedy: `link_all` leaves the field alone, so "is not
+    hyperlinked" on its own sent the author to a pass that will skip the
+    mention every time."""
+    from conftest import field, make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("As "), field(instr, "Kanbur (2007)"), run(" argues."))
+        + para(run("Then Lee (2011) in plain text, and "),
+               field(instr, "(Lee 2011)"), run(" again."))
+        + para(run("References"))
+        + para(run("Kanbur, R. (2007). T. J."))
+        + para(run("Lee, A. (2011). T. J.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts, later_mentions=True)
+
+    (unlinked,) = [i for i in issues if i.startswith("UNLINKED")]
+    (later,) = [i for i in issues if i.startswith("LATER-MENTION")]
+    for said, cite in ((unlinked, "Kanbur (2007)"), (later, "Lee 2011")):
+        assert f'"{cite}"' in said
+        assert "inside a reference-manager field" in said
+        assert "until the field is converted to text" in said
+    assert "link_all" in unlinked and "link_rest" in later
+    assert (stats["unlinked"], stats["later_unlinked"]) == (1, 1)
+
+
+def test_a_PLAIN_unlinked_citation_is_reported_as_it_always_was():
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD)) + para(run("As Kanbur (2007) argues."))
+        + para(run("References")) + para(run("Kanbur, R. (2007). T. J.")))
+
+    (said,) = audit_links(parts)[0]
+
+    assert said == ('UNLINKED: "Kanbur (2007)" (¶2) — looks like a '
+                    "citation but is not hyperlinked")
+
+
 def test_a_citation_in_a_HYPERLINK_field_is_still_a_linked_one():
     """The other direction, in the three shapes the instruction takes:
     whole, split across runs the way Word splits it, and nested inside
