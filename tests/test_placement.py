@@ -3744,9 +3744,9 @@ def _anchors(prose: str) -> dict[placement.Label, str]:
     ("Tables 2–4 report the main results.", {2, 3, 4}),
     ("Tables 2-4 report the main results.", {2, 3, 4}),
     ("Tables 1, 3–4 report the main results.", {1, 3, 4}),
-    # "pp." before a page number is "pages", not percentage points, so
-    # the 3 is a table (second review of the fixes, 2026-12-20)
-    ("See Tables 2 and 3 pp. 40–45 of the annex.", {2, 3}),
+    ("The Tables 2 and 3 appendix-free results hold.", {2, 3}),
+    ("(Tables 2 and 3) report the main results.", {2, 3}),
+    ("Tables 2 and 3 gain 4 pp. The rest is flat.", {2, 3}),   # no page
 ])
 def test_every_member_of_a_LIST_is_mentioned_where_the_list_is(
         sentence, members):
@@ -3891,3 +3891,52 @@ def test_the_built_in_plural_with_NO_list_after_it_mentions_nothing(sentence):
     anchors = _anchors(P(sentence) + P(later))
 
     assert anchors[2] == later
+
+
+# ---- a plural list of SOMEBODY ELSE'S tables is not the paper's ----
+#
+# The list reading pulled the paper's own Tables 1 and 2 up to a
+# sentence about other tables: an appendix's, another work's cited with
+# its pages, or no tables at all — "Timetables 1 and 2" (third review of
+# the fixes, 2026-12-20). Before lists were read, the pattern did not
+# match a plural, and each table went to its own later mention.
+
+@pytest.mark.parametrize("sentence", [
+    # the label is qualified as another series
+    "Appendix Tables 1 and 2 report robustness.",
+    "Supplementary Tables 1-3 report robustness.",
+    "Supplemental Tables 1 and 2 report robustness.",
+    "Annex Tables 1 and 2 report robustness.",
+    "Online Tables 1 and 2 report robustness.",
+    "Online Appendix Tables 1, 2 and 3 report robustness.",
+    "APPENDIX TABLES 1 AND 2 REPORT ROBUSTNESS.",
+    # a page reference in the same clause: a citation of another work
+    "See Smith (2020), Tables 1 and 2, pp. 12-14.",
+    "See Smith (2020), Tables 1 and 2 (pp. 12-14).",
+    "See Tables 1 and 2 pp. 12–14 of the annex.",
+    "See Smith (2020), Tables 1 and 2, p. 12.",
+    "In Tables 1 and 2, 3 pp. 40-41 are cited.",
+    # the label does not start a word
+    "Timetables 1 and 2 changed.",
+    "The vegetables 1 and 2 groups eat differ.",
+])
+def test_a_plural_list_of_OTHER_tables_anchors_none_of_the_papers(sentence):
+    one, two = "Later, Table 1 appears.", "Later, Table 2 appears."
+    anchors = _anchors(P(sentence) + P("Middle.") + P(one) + P(two))
+
+    assert (anchors[1], anchors[2]) == (one, two)
+
+
+@pytest.mark.parametrize("sentence", [
+    "В приложении таблицах 1 и 2 приведены проверки.",
+    "Из приложения таблиц 1 и 2 видно, что всё устойчиво.",
+    "См. Иванов (2020), в таблицах 1 и 2, с. 12.",
+])
+def test_a_RUSSIAN_plural_of_other_tables_mentions_its_first_number(
+        sentence):
+    """What the pattern gave before lists were read: «таблиц\\w*» always
+    matched, and captured the one number after it."""
+    two = "Наконец, таблица 2 ещё раз."
+    anchors = _anchors(P(sentence) + P("Middle.") + P(two))
+
+    assert (anchors[1], anchors[2]) == (sentence, two)

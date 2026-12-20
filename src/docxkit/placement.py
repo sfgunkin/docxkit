@@ -114,6 +114,17 @@ _MORE_RE = re.compile(
 _PLURAL_ENDINGS = ("\u0430\u0445", "\u0430\u043c", "\u044f\u043c",
                    "\u0430\u043c\u0438")
 _PLURAL_WORDS = frozenset({"таблиц"})
+#: the word before a plural label that makes the tables ANOTHER series:
+#: "Appendix Tables 1 and 2" are not the paper's Tables 1 and 2
+_OTHER_SERIES = frozenset({
+    "appendix", "annex", "supplementary", "supplemental", "online",
+    "приложения", "приложении"})
+_WORD_BEFORE_RE = re.compile(r"(\w+)\s+$")
+#: a page reference later in the clause a list stands in: "pp. 12-14",
+#: "p. 12", "pp 12" (the Russian is escaped, as above)
+_PAGES_RE = re.compile(
+    r"[^.;!?]*?(?<!\w)(?:pp\.?|p\.|\u0441\u0442\u0440\.|\u0441\.)\s*\d",
+    re.IGNORECASE)
 #: a unit directly after a number: the number is a count
 _COUNTED_RE = re.compile(COUNT_UNIT, re.IGNORECASE)
 #: a range longer than this is a typing slip or a pair of page numbers
@@ -652,6 +663,11 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
     The English plural is in `MENTION` only so that a list can be
     read: "tables 2" with no list after it is the verb ("the room
     tables 2 groups"), matched nothing before, and is no mention.
+
+    And a list is read only of the paper's OWN tables (:func:`_others`).
+    Where it is not read the outcome is the one from before lists were
+    read: no mention after the English plural, the first number after
+    a Russian one. The singular reading is untouched by all of this.
     """
     out = [_label(m.group(1))]
     if m.re is not MENTION:
@@ -659,8 +675,32 @@ def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
     label = text[m.start():m.start(1)].strip()
     if not _plural(label):
         return out
-    out = _listed(text, m, out)
+    if not _others(text, m):
+        out = _listed(text, m, out)
     return [] if len(out) == 1 and label.isascii() else out
+
+
+def _others(text: str, m: re.Match[str]) -> bool:
+    """Is the plural mention `m` of tables that are not the paper's?
+
+    A list read here pulls the paper's own Tables 1 and 2 up to a
+    sentence about somebody else's, and nothing reports it (third
+    review of the fixes, 2026-12-20). Three signs:
+
+    * the label does not start a word — "Timetables 1 and 2", "the
+      vegetables 2 and 3 groups";
+    * the word before it names another series (`_OTHER_SERIES`);
+    * a page reference follows in the same clause — "Tables 1 and 2,
+      pp. 12-14", "Tables 1 and 2 (pp. 12-14)" — which is how another
+      work's tables are cited.
+    """
+    before = text[:m.start()]
+    if before[-1:].isalnum() or before[-1:] == "_":
+        return True
+    word = _WORD_BEFORE_RE.search(before)
+    if word is not None and word.group(1).casefold() in _OTHER_SERIES:
+        return True
+    return _PAGES_RE.match(text, m.end(1)) is not None
 
 
 def _listed(text: str, m: re.Match[str], out: list[Label]) -> list[Label]:
