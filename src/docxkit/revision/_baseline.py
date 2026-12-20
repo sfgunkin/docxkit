@@ -216,6 +216,15 @@ def baseline(paper: Paper, *, force: bool = False,
                 if eaten else
                 "Put back anything Word ate — it collapses a paragraph to "
                 "make an edit and takes the links in it, keeping the words")
+            # The one refusal here known to be false sometimes, said
+            # where it is made: see `_losses._orphaned`, the residue.
+            moved = (
+                " A note listed here may not be gone: a note both "
+                "REWRITTEN and MOVED past another reads the same as one "
+                "cut and one added, and the flag shown under it is then "
+                "the answer."
+                if any(loss.kind in ("footnote", "endnote")
+                       for loss in unacknowledged) else "")
             raise HandbackLoss(
                 f"{paper.working.name} lost {len(unacknowledged)} thing(s) "
                 f"since {paper.prev.name}, and baselining makes that "
@@ -225,7 +234,8 @@ def baseline(paper: Paper, *, force: bool = False,
                 f"{cause}, or name the deliberate ones with the flag shown "
                 f"above (the first words of a note are enough; an anchor is "
                 f"named whole); a loss whose WORDS are gone "
-                f"is usually an editorial cut, and nothing to repair.")
+                f"is usually an editorial cut, and nothing to repair."
+                f"{moved}")
     saved: Path | None = None
     if repaired is not None:
         # The verdict below reads the batch, and a batch Word holds is

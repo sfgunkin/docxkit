@@ -640,6 +640,15 @@ def _orphaned(was: Sequence[str], now: Sequence[str]) -> list[str]:
     The residue, and it is the old defect in its last corner: a note
     eaten and another typed between the same two unchanged notes read
     as one note reworded.
+
+    And the residue the other way, a FALSE refusal (recheck of
+    2026-12-20, N5-N7): a note REWRITTEN past :data:`_SAME_NOTE` whose
+    sentence also MOVED past an unchanged note — [A, X, B] handed back
+    as [A, B, Y] — has neither its place nor its words, and is reported
+    lost. Nothing in the two files tells it from X deleted and Y added,
+    which is the loss this function exists to refuse, so it stays
+    refused; `baseline` says so in its refusal and the printed
+    ``--accept-loss`` value is the way on.
     """
     def unmatched(texts: Sequence[str],
                   others: Sequence[str]) -> list[tuple[int, str]]:

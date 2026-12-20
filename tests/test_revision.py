@@ -4849,6 +4849,50 @@ def test_a_reworded_note_that_MOVED_is_paired_by_its_words(project):
 
 # --- a RE-LABELLED link is not a lost one (BACKLOG S3, 2026-08-19) ------
 #
+def test_KNOWN_FALSE_REFUSAL_a_note_rewritten_AND_moved_past_another(
+        project):
+    """Recheck of 2026-12-20, N5. Notes [A, X, B] come back [A, B, Y]:
+    the author rewrote X beyond recognition and moved its sentence
+    below B's. NOTHING is lost, and this is refused all the same — the
+    two files are those of X deleted and Y added, which is the loss
+    the rule exists for. Pinned as what it is, with the two things
+    that make it bearable: the refusal says this reading exists, and
+    the value it prints clears it."""
+    a = "Data are from the 2019 household budget survey of the agency."
+    b = "Standard errors are clustered at the district level throughout."
+    x = "See Smith (2020)."
+    y = ("Smith (2020) and Jones (2021) show that the effect holds in a "
+         "broader sample of thirty countries, robust to the deflator.")
+    write(project.prev, _notes_doc(a, x, b))
+    write(project.working, _notes_doc(a, b, y))
+
+    with pytest.raises(HandbackLoss) as caught:
+        revision.baseline(project)
+
+    said = str(caught.value)
+    assert "lost 1 thing(s)" in said and "footnote 'See Smith (2020).'" in said
+    assert ("a note both REWRITTEN and MOVED past another reads the same"
+            in said)
+    shown = re.search(r"--accept-loss '([^']+)'", said)
+    assert shown is not None, said
+
+    revision.baseline(project, accept_loss=(shown.group(1),))
+    assert project.prev.read_bytes() == project.working.read_bytes()
+
+
+def test_the_rewritten_and_moved_clause_is_said_of_NOTES_only(project):
+    """A lost link is not a note that may have moved."""
+    write(project.prev, make_parts(
+        para(run("As "), _linked("Smith2020", "Smith, 2020"),
+             run(" reports."))))
+    write(project.working, make_parts(para(run("As Smith, 2020 reports."))))
+
+    with pytest.raises(HandbackLoss) as caught:
+        revision.baseline(project)
+
+    assert "REWRITTEN and MOVED" not in str(caught.value)
+
+
 # `_links` keys a link by the (anchor, label) pair, which is right for
 # finding a link Word ate and wrong for an author's own edit of the
 # visible text. DSI's R24.1 re-labelled four back-link fields on purpose
