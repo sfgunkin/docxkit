@@ -1660,10 +1660,18 @@ def test_the_OLD_forms_number_a_row_of_any_table_as_they_always_did():
     assert len(display_equations(document(two))) == 2
 
 
-# --- a YEAR after the maths is a citation's, not a number ----------------
+# --- a YEAR and a LETTER after the maths are a citation's ----------------
+#
+# The letter is the whole of it. A plain integer in brackets is an
+# equation number whatever its length, as it always was: excluding
+# every four-digit number took "(1000)", "(1234)" and "(2020)" with it
+# (second review of the fixes, 2026-12-20). What the widening ADDED is
+# a letter after the number, and "(2020a)" is how a second paper of
+# that year is cited.
 
-@pytest.mark.parametrize("label", ["(2020)", "(2020a)", "(1998)", "(1998b)"])
-def test_a_four_digit_YEAR_in_a_body_paragraph_is_not_a_number(label):
+@pytest.mark.parametrize("label", ["(2020a)", "(1998b)", "(1900a)",
+                                   "(2099z)", "( 2020a )"])
+def test_a_YEAR_with_a_letter_in_a_body_paragraph_is_not_a_number(label):
     from docxkit.equations import EQ_NUMBER_RE, number_displays
 
     p = para(omath(mr("y=ax")), run(" " + label))
@@ -1673,12 +1681,20 @@ def test_a_four_digit_YEAR_in_a_body_paragraph_is_not_a_number(label):
     assert number_displays(document(p)) == (document(p), 0)
 
 
-def test_a_number_of_three_or_five_digits_is_not_a_year():
-    from docxkit.equations import EQ_NUMBER_RE
+@pytest.mark.parametrize("label", ["(2020)", "(1998)", "(1000)", "(1234)",
+                                   "(202)", "(20200)", "(A.2020)",
+                                   "(1234a)", "(1899a)", "(2100a)",
+                                   "(202a)"])
+def test_a_plain_INTEGER_is_a_number_whatever_its_length(label):
+    """...and so is a letter after a number that is no year of ours."""
+    from docxkit.equations import EQ_NUMBER_RE, number_displays
 
-    assert EQ_NUMBER_RE.fullmatch("(202)")
-    assert EQ_NUMBER_RE.fullmatch("(20200)")
-    assert EQ_NUMBER_RE.fullmatch("(A.2020)")
+    p = para(omath(mr("y=ax")), run(" " + label))
+
+    assert EQ_NUMBER_RE.fullmatch(label)
+    assert is_display(p)
+    out, n = number_displays(document(p))
+    assert n == 1 and f"<w:t>{label}</w:t>" in out
 
 
 def test_a_statistic_BESIDE_the_maths_in_a_table_cell_is_not_its_number():
