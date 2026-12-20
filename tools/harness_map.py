@@ -369,8 +369,19 @@ HARNESS: dict[str, list[str]] = {
                       "tests/test_tracked_stages.py",
                       "tests/test_cli_revision.py",
                       "tests/test_parts_gaps.py",
-                      "tests/test_value_types.py"]
-       for half in ("_tracked_gates", "_tracked_report")},
+                      "tests/test_value_types.py", *more]
+       for half, more in (
+           # 2026-12-21: two files the gates half's entry lacked, found
+           # by replaying the 12-20 sweep's survivors past line 1206.
+           # `_glyph`, `_links` and `_paired_links` moved here from
+           # `revision/_losses` on 12-15 and their tests stayed in
+           # `test_revision.py`: 26 of those survivors were its kills.
+           # `final_format_cause` is tested in
+           # `test_reject_properties.py`, which kills 48 of that
+           # function's 70. A short map invents survivors.
+           ("_tracked_gates", ("tests/test_revision.py",
+                               "tests/test_reject_properties.py")),
+           ("_tracked_report", ()))},
     # 2026-12-20: the repair passes and the XML comment pass moved out of
     # `tracked.py` as they stood, so they take the harness that module
     # has, the two comment files included.
