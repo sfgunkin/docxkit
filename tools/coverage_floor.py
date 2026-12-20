@@ -46,6 +46,16 @@ FLOORS = {
     # worth paying down first; the number is here so it cannot quietly
     # get worse while it waits.
     "cli.py": 100,
+    # The handlers moved to six halves on 2026-12-20 and every one
+    # MEASURED 100 that day. Held, so the split cannot hand back points
+    # in silence: without an entry each would sit on DEFAULT, fifteen
+    # points under the file they came out of.
+    "_cli_common.py": 100,
+    "_cli_audit.py": 100,
+    "_cli_reading.py": 100,
+    "_cli_typesetting.py": 100,
+    "_cli_word.py": 100,
+    "_cli_revision.py": 100,
     # Was 73 and described as reachable "the same way tracked.py went
     # 0 -> 99% on a fake". It was: 99% now, faking COM in `sys.modules`
     # because `session` imports pythoncom and win32com INSIDE the

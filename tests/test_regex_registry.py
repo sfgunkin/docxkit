@@ -1151,7 +1151,7 @@ NOT_EXERCISED: dict[tuple[str, str], str] = {
     ("body.py", r"<w:p(?=[\s/>])"): (
         "name reader: `cell` asks whether its content STARTS as a "
         "paragraph, and an empty `<w:p/>` is one to pass through as is"),
-    ("cli.py", r"<w:del(?=[\s/>])"): (
+    ("_cli_typesetting.py", r"<w:del(?=[\s/>])"): (
         "name reader: `cmd_math` says a file is read accepted when "
         "it carries any deletion, a paragraph mark's empty one included"),
     ("comments.py", r'<w:p [^>]*w14:paraId="([0-9A-Fa-f]+)"'): (
@@ -1951,7 +1951,7 @@ PREFIX_READS: dict[tuple[str, str], str] = {
         "builder input: the properties a caller spells for a new paragraph "
         "never begin with `w:pPrChange`, the LAST child of a pPr, or "
         "`w:pPrDefault`, which lives in styles' docDefaults"),
-    ("cli.py", "cmd_inspect: ==(<w:ins)"): (
+    ("_cli_reading.py", "cmd_inspect: ==(<w:ins)"): (
         "same answer: the slice starts where `revisions.spans` found "
         "`<w:(ins|del)\\b`, so it is never `<w:insideH` or `<w:instrText`"),
     ("edit.py", "_maths_start: find(<m:oMath)"): (

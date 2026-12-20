@@ -59,6 +59,15 @@ EXEMPT: dict[str, str] = {
     "docxkit.cli": "argument parsing and printing; the commands' engines "
                    "are what the oracles reach, and tests/test_cli*.py "
                    "hold the layer",
+    # The command handlers, moved out of `cli.py` whole on 2026-12-20:
+    # the same layer under six more names, and the same reason.
+    **dict.fromkeys(
+        ("docxkit._cli_common", "docxkit._cli_audit",
+         "docxkit._cli_reading", "docxkit._cli_typesetting",
+         "docxkit._cli_word", "docxkit._cli_revision"),
+        "the command handlers behind docxkit.cli: argument reading and "
+        "printing; the commands' engines are what the oracles reach, "
+        "and tests/test_cli*.py hold the layer"),
     "docxkit.console": "terminal encoding",
     "docxkit.timings": "records gate timings; touches no document",
     "docxkit.word": "drives Microsoft Word through COM, which neither "

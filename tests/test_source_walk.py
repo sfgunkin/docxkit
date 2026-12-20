@@ -63,7 +63,7 @@ FLAT_OK = {
         "tests/ is flat: pytest collects it as one rootdir of test_*.py",
     ("tools/kill_check.py", "(LIVE / sub).glob"):
         "tests/ and tools/ are flat; the package goes through mirror_src",
-    ("src/docxkit/cli.py", "pkgutil.iter_modules"):
+    ("src/docxkit/_cli_reading.py", "pkgutil.iter_modules"):
         "the PUBLIC surface: a subpackage is its facade, and its private "
         "halves are exactly what `docxkit api` must not list",
 }

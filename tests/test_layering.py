@@ -75,6 +75,12 @@ FACADE_HALVES = {
     "hygiene": ("_hygiene_parts", "_hygiene_furniture", "_hygiene_settings",
                 "_hygiene_comments", "_hygiene_typography",
                 "_hygiene_maths"),
+    # 2026-12-20: the command handlers, by the parser's own groups. The
+    # parser and `main` stay in the facade, and so do the three handlers
+    # the suite rebinds a name under (`cmd_house`, `cmd_locate`,
+    # `cmd_revision_ship`). Every half reads `_cli_common` and no other.
+    "cli": ("_cli_common", "_cli_audit", "_cli_reading", "_cli_typesetting",
+            "_cli_word", "_cli_revision"),
 }
 
 #: A facade whose halves are a SUBPACKAGE rather than files beside it.

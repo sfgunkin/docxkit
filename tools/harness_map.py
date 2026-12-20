@@ -82,6 +82,17 @@ HARNESS: dict[str, list[str]] = {
                # lines are tested through run_cli there (review,
                # 2026-10-14: the harness left them to no test)
                "tests/test_revision_batch_deletions.py"],
+    # `cli.py` grew six halves on 2026-12-20 — the handlers, moved
+    # whole — and each gets the harness the one file had: a SUPERSET,
+    # for the reason the `revision/` entry below gives. Narrow once a
+    # run says which files reach which half.
+    **{f"{half}.py": ["tests/test_cli.py", "tests/test_cli_guards.py",
+                      "tests/test_cli_revision.py",
+                      "tests/test_cli_compare_probe.py",
+                      "tests/test_revision_survey.py",
+                      "tests/test_revision_batch_deletions.py"]
+       for half in ("_cli_common", "_cli_audit", "_cli_reading",
+                    "_cli_typesetting", "_cli_word", "_cli_revision")},
     "comments.py": ["tests/test_comments.py", "tests/test_comment_threads.py",
                     "tests/test_comments_in_place.py",
                     "tests/test_comment_writer.py",
@@ -652,7 +663,10 @@ FACADE = {"_table_core.py": "tables", "_table_layout.py": "tables",
           "_hygiene_settings.py": "hygiene",
           "_hygiene_comments.py": "hygiene",
           "_hygiene_typography.py": "hygiene",
-          "_hygiene_maths.py": "hygiene"}
+          "_hygiene_maths.py": "hygiene",
+          "_cli_common.py": "cli", "_cli_audit.py": "cli",
+          "_cli_reading.py": "cli", "_cli_typesetting.py": "cli",
+          "_cli_word.py": "cli", "_cli_revision.py": "cli"}
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "_table_core.py": ("tests/test_tables_fit.py",
                        "tests/test_tables_fit_edges.py",
