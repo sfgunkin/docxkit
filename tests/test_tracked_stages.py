@@ -579,3 +579,134 @@ def test_validate_judges_a_picture_by_its_BYTES(tmp_path):
     checked = revision.validate(batch, base, use_word=False)
 
     assert checked.lost_parts == ["word/media/image1.png"]
+
+
+# ------------------------------------- the mutation round of 2026-12-21 --
+#
+# What the build SAYS and when it judges, read off `build` itself. The
+# lists were each tested where they are computed; that they reach the
+# progress stream, and which switch of the report silences one, was not.
+
+#: An en dash the redline holds as a hyphen with no revision on it: one
+#: paragraph and one character that Reject All cannot give back.
+_DASHED = "Prices rose 3–5 percent."
+_HYPHENED = "Prices rose 3-5 percent."
+
+
+def _build_resolving(monkeypatch, tmp_path, original, revised, redline,
+                     resolved, **kw):
+    """`_build_over`, with Compare's Word session reporting `resolved`
+    math revisions accepted — the one number of its report the judges
+    read."""
+    from conftest import write
+
+    def compared(*_a, report, **_k):
+        report.math_resolved = resolved
+        return dict(redline)
+
+    o = write(tmp_path / "original.docx", original)
+    v = write(tmp_path / "revised.docx", revised)
+    monkeypatch.setattr(tracked, "_compare_in_word", compared)
+    return tracked.build(o, v, tmp_path / "redline.docx", **kw)
+
+
+def test_the_CHARACTERS_are_judged_unless_math_was_resolved(
+        monkeypatch, tmp_path):
+    """An accepted math revision is one the author was not offered, by
+    design, so its characters are not a finding — and with none accepted
+    every character Reject All changes is one. The switch is the count
+    of math resolved, read here both ways."""
+    from docxkit._tracked_gates import reject_text
+
+    original = make_parts(para(run(_DASHED)) + para(run("End.")))
+    redline = make_parts(para(run(_HYPHENED)) + para(run("End.")))
+    expected = reject_text(original, redline).glyph_findings()
+
+    judged = _build_resolving(monkeypatch, tmp_path, original, redline,
+                              redline, 0, policy=tracked.PROBE)
+    excused = _build_resolving(monkeypatch, tmp_path, original, redline,
+                               redline, 3, policy=tracked.PROBE)
+
+    assert len(expected) == 1 and "U+2013" in expected[0]
+    assert judged.unrejectable_glyphs == expected
+    assert excused.unrejectable_glyphs == []
+    assert len(excused.unrejectable) == 1, "the paragraph still is"
+
+
+def test_EVERY_unrejectable_finding_is_said_as_it_is_found(
+        monkeypatch, tmp_path):
+    """Turning the reject gate off is for looking at the artefact, so
+    each paragraph, link and character it would have refused on is said
+    — a build that only counted them printed nothing to look for."""
+    original = _cited(para(run(_DASHED)) + para(
+        run("See ", preserve=True), _link(run("Smith 2020")), run(".")))
+    redline = _cited(para(run(_HYPHENED)) + para(
+        run("See ", preserve=True), run("Smith 2020"), run(".")))
+    said: list[str] = []
+
+    report, _, _out = _build_over(monkeypatch, tmp_path, original, redline,
+                                  redline, policy=tracked.PROBE,
+                                  progress=said.append)
+
+    assert len(report.unrejectable) == 1
+    assert len(report.unrejectable_links) == 1
+    assert len(report.unrejectable_glyphs) == 1
+    assert [s for s in said if "UNREJECTABLE" in s] == [
+        f"  UNREJECTABLE {found}" for found in (
+            *report.unrejectable, *report.unrejectable_links,
+            *report.unrejectable_glyphs)]
+
+
+@pytest.mark.parametrize(("body", "names", "silent"), [
+    ((_DASHED, "End."), "over-eager math accept", "FINAL paragraph"),
+    (("Start.", _DASHED), "FINAL paragraph", "over-eager math accept"),
+], ids=["no named cause: the math accept is offered",
+        "a named cause: it is said, and the guess is not"])
+def test_the_UNREJECTABLE_refusal_guesses_only_when_it_has_no_cause(
+        monkeypatch, tmp_path, body, names, silent):
+    """`resolve_math=False` is the usual way out and a guess. Where the
+    build can NAME why Reject All fails — here the body's last
+    paragraph, Compare's own gap — the cause is what the refusal says,
+    and the guess beside it would send the reader to the wrong switch."""
+    from docxkit.errors import PackageError
+
+    def parts(swap):
+        return make_parts("".join(para(run(swap.get(t, t))) for t in body))
+
+    original, redline = parts({}), parts({_DASHED: _HYPHENED})
+    direct = dataclasses.replace(tracked.DIRECT, verify_in_word=False)
+
+    with pytest.raises(PackageError, match="does NOT reproduce") as refused:
+        _build_over(monkeypatch, tmp_path, original, redline, redline,
+                    policy=direct)
+
+    assert names in str(refused.value)
+    assert silent not in str(refused.value)
+
+
+def test_what_the_accept_CANNOT_keep_is_a_warning_line_each(
+        monkeypatch, tmp_path):
+    """`display_lost` and `accepted_extras` never refuse: no redline can
+    hold display mode, and a bookmark is not revisable. So the progress
+    line IS the report to whoever runs the build — one per equation and
+    one per bookmark, named, for the repair after the verdict."""
+    from test_tracked_edges import _CLEAN, _EQ, _HEAD, _KEPT, _display
+
+    heads = ("p", "N", "T")
+    clean = make_parts("".join(_HEAD.format(_display(t, "right"))
+                               for t in heads) + _CLEAN)
+    redline = make_parts("".join(_HEAD.format(_EQ.format(t))
+                                 for t in heads) + _KEPT)
+    said: list[str] = []
+
+    report, _, _out = _build_over(monkeypatch, tmp_path, clean, clean,
+                                  redline, policy=tracked.PROBE,
+                                  progress=said.append)
+
+    assert len(report.display_lost) == 3, report.display_lost
+    assert len(report.accepted_extras) == 2, report.accepted_extras
+    warned = [s for s in said if s.startswith("  WARNING: ")]
+    assert [s for s in warned if "display at" in s] == [
+        f"  WARNING: {note}" for note in report.display_lost]
+    assert [s for s in warned if "bookmark" in s] == [
+        f"  WARNING: {note}" for note in report.accepted_extras]
