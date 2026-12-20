@@ -300,7 +300,7 @@ def one_cell(text: str) -> str:
 @pytest.mark.parametrize("text", [
     "[0.12, 0.45]", "(0.12; 0.45)", "(0.12 – 0.45)", "0.12, 0.45",
     "0.12–0.45", "10-20", "0.32 ± 0.05", "0.32 0.05", "2019 2020",
-    "0.32 p=0.04", "2010/11", "3 of 12"])
+    "2010/11", "3 of 12", "18 to 24", "(0.12 0.45)"])
 def test_update_REFUSES_one_number_for_a_cell_that_shows_two(text):
     """A confidence interval "[0.12, 0.45]" given 0.3567 came back
     "[0.36, 0.45]": half of it new, half old, and every bit as plausible
@@ -324,6 +324,9 @@ def test_update_REFUSES_one_number_for_a_cell_that_shows_two(text):
     ("0.32***", "0.36***"), ("12.5 %", "0.4 %"), ("12.5%", "0.4%"),
     ("5 persons", "0 persons"), ("3.2 km2", "0.4 km2"), ("12.3a", "0.4a"),
     ("1,200", "0"), ("12 345", "0"), ("0.25 (n = 120)", "0.36 (n = 120)"),
+    ("12.5 per 1000", "0.4 per 1000"), ("0.32 p=0.04", "0.36 p=0.04"),
+    ("0.32 n = 120", "0.36 n = 120"), ("0.32** 1", "0.36** 1"),
+    ("(12.5 per 1000)", "(0.4 per 1000)"),
 ])
 def test_update_still_writes_one_number_beside_what_only_annotates_it(
         text, written):
@@ -334,6 +337,61 @@ def test_update_still_writes_one_number_beside_what_only_annotates_it(
     out, _ = tables.update(xml, only(xml), [[0.3567]], col0=1)
 
     assert only(out).rows[1][1] == written
+
+
+SUB = '<w:vertAlign w:val="subscript"/>'
+
+
+@pytest.mark.parametrize(("cell", "value", "written"), [
+    (p(r("0.32"), r("**", SUP), r("1", SUP)), 0.3567,
+     [("0.36", False), ("**", True), ("1", True)]),
+    (p(r("12.5%"), r("1", SUP)), 13.1, [("13.1%1", False)]),
+    (p(r("0.32 (0.05)"), r("2", SUP)), 0.3567, [("0.36 (0.05)2", False)]),
+    (p(r("12.5 %"), r("2", SUB)), 13.1, [("13.1 %2", False)]),
+])
+def test_a_raised_or_lowered_NOTE_NUMBER_is_not_a_second_number(
+        cell, value, written):
+    """A numeric note marker is how most journals mark a note. Read from
+    the cell's text it is a digit after the number, and the refusal
+    above took "0.32**¹" for a pair (second recheck of 2026-12-20).
+    Text in a `w:vertAlign` run is never the second number. What is
+    written is what was written before the refusal existed."""
+    xml = doc(tbl(tr(tc("Var"), tc("b")), tr(tc("Age"), tc(cell)), grid=2))
+
+    out, changes = tables.update(xml, only(xml), [[value]], col0=1)
+
+    assert [(text, raised) for text, raised in runs_of(out, 1, 1)] == written
+    assert len(changes) == 1
+
+
+@pytest.mark.parametrize(("cell", "value"), [
+    (p(r("0.32"), r("**", SUP), r("1", SUP)), 0.32),
+    (p(r("0.32")) + p(r("0.047")), 0.32),
+    (p(r("[0.12, 0.45]")), 0.12),
+    (p(r("0.12–0.45")), 0.12),
+])
+def test_an_update_that_changes_NOTHING_never_raises(cell, value):
+    """Regenerating a table from the data it was built from is the
+    commonest call there is, and its answer is "no changes". The
+    refusal stood in front of the comparison and aborted it."""
+    xml = doc(tbl(tr(tc("Var"), tc("b")), tr(tc("Age"), tc(cell)), grid=2))
+
+    assert tables.update(xml, only(xml), [[value]], col0=1) == (xml, [])
+
+
+def test_a_second_LINE_is_not_a_second_number_and_is_refused_as_two_lines():
+    """A coefficient over its SE is two paragraphs. That refusal is
+    older, says what to do about it (`set_result`), and is the one a
+    changed value meets — with `flatten`, the SE rides along as ever."""
+    xml = doc(tbl(tr(tc("Var"), tc("b")),
+                  tr(tc("Age"), tc(p(r("0.32")) + p(r("0.047")))), grid=2))
+
+    with pytest.raises(AnchorError) as two_lines:
+        tables.update(xml, only(xml), [[0.3567]], col0=1)
+    flat, _ = tables.update(xml, only(xml), [[0.3567]], col0=1, flatten=True)
+
+    assert "more than one number" not in str(two_lines.value)
+    assert only(flat).rows[1][1] == "0.36 0.047"
 
 
 def test_update_leaves_a_raised_NOTE_MARKER_in_its_own_run():

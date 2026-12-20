@@ -1912,38 +1912,74 @@ def _shape(old: str) -> tuple[str, str, str]:
     return opened, shown, old[len(opened) + len(shown):]
 
 
-#: A figure in brackets of its own, after the number: its SE, p-value,
-#: interval or count. It annotates the number and is not a second one.
-_BRACKETED_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 #: A number that starts a token: not the 2 of "km2", not the digits
 #: after a point.
 _ANOTHER_NUMBER_RE = re.compile(r"(?<![\w.])(?:\d|\.\d)")
+#: What ties a second number to the first as a PAIR: a list or range
+#: mark between them (comma, semicolon, slash, plus-minus, a hyphen or
+#: any dash, "to", "of"), or nothing but spaces.
+_PAIRED_RE = re.compile(
+    r"(?:\s*(?:[,;/\u00b1\u2010-\u2015\u2212-]|(?:to|of)\b)\s*|\s+)"
+    r"[-\u2212+]?(?:\d|\.\d)")
 
 
-def _shows_two_numbers(old: str) -> bool:
-    """Does the cell print a second value beside the one it leads with?
+def _first_line_unraised(cell: str) -> str:
+    """The text of the cell's first printing paragraph, without the runs
+    that are raised or lowered.
 
-    An interval, a range, a pair: ``[0.12, 0.45]``, ``0.12-0.45``,
-    ``0.32 ± 0.05``. Given ONE number, `_render_value` wrote it over the
-    first and kept the rest as the "suffix" — ``[0.36, 0.45]``, half new
-    and half old and as plausible as the truth (recheck of 2026-12-20).
-
-    Not a second value: what `_render_value` documents as the suffix.
-    Stars, a ``%``, a unit (the 2 of ``km2`` starts no token), and a
-    figure in brackets OF ITS OWN after the number — ``0.32 (0.05)``,
-    ``-0.623** [0.038]``, ``0.25 (n = 120)``. Inside the bracket the
-    number itself opens, a further figure is its sibling.
+    What `_shows_two_numbers` may look at. A note marker is a NUMBER in
+    most journals and sits in a ``w:vertAlign`` run after the value; a
+    second paragraph is the standard error, which has a refusal of its
+    own (`_write_text`). Neither is a second number of a pair.
     """
-    opened, shown, rest = _shape(old)
+    lines = _lines(cell)
+    if not lines:
+        return ""
+    out = []
+    for run in RUN_RE.finditer(lines[0].group(0)):
+        own = own_properties(run.group(0), "rPr")
+        if own is None or own_child(own[2], "vertAlign") is None:
+            out.append(visible_text(run.group(0)))
+    return "".join(out)
+
+
+def _shows_two_numbers(cell: str) -> bool:
+    """Does the cell print a PAIR: a second value tied to the one it
+    leads with?
+
+    An interval, a range, a list: ``[0.12, 0.45]``, ``0.12-0.45``,
+    ``0.32 ± 0.05``, ``3 of 12``. Given ONE number, `_render_value`
+    wrote it over the first and kept the rest as the "suffix" —
+    ``[0.36, 0.45]``, half new and half old and as plausible as the
+    truth (recheck of 2026-12-20).
+
+    Tied means one of two things, and nothing looser — the first cut of
+    this took any later digit for a second number and refused
+    ``0.32**`` with a note marker 1 and ``12.5 per 1000`` (second
+    recheck, same day):
+
+    - the second number follows the first across a list or range mark,
+      or across spaces alone (`_PAIRED_RE`);
+    - or it stands inside the bracket the first number OPENS, with no
+      word between them: ``(0.12 0.45)`` but not ``(12.5 per 1000)``.
+
+    So a number after a word is not one (``per 1000``, ``p=0.04``,
+    ``n = 120``), nor one in brackets of its own (``0.32 (0.05)``), nor
+    one after stars or a percent sign. Read from the first paragraph's
+    unraised runs only (`_first_line_unraised`).
+    """
+    opened, shown, rest = _shape(_first_line_unraised(cell))
     if not shown:
         return False
-    if opened:
-        close = rest.find(")" if opened[0] == "(" else "]")
-        inside, rest = (rest, "") if close == -1 else (
-            rest[:close], rest[close + 1:])
-        if _ANOTHER_NUMBER_RE.search(inside):
-            return True
-    return _ANOTHER_NUMBER_RE.search(_BRACKETED_RE.sub(" ", rest)) is not None
+    if _PAIRED_RE.match(rest):
+        return True
+    if not opened:
+        return False
+    close = rest.find(")" if opened[0] == "(" else "]")
+    inside = rest if close == -1 else rest[:close]
+    more = _ANOTHER_NUMBER_RE.search(inside)
+    return more is not None and not any(
+        c.isalpha() for c in inside[:more.start()])
 
 
 def _plain_number(value: object) -> object:
@@ -2019,11 +2055,14 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
     number's suffix onto line 1 and the SE line was emptied (review of
     2026-09-24). Write those cells with :func:`set_result`.
 
-    A NUMBER given for a cell that shows more than one — an interval
+    A NUMBER that would change a cell showing a PAIR — an interval
     ``[0.12, 0.45]``, a range, ``0.32 ± 0.05`` — is refused: it would
     replace the first and keep the rest. Pass such a cell its whole new
-    text as a string. A figure in brackets of its own after the number
-    (``0.32 (0.05)``) is not a second number, and rides along as before.
+    text as a string. What counts as a pair is narrow
+    (`_shows_two_numbers`): a figure in brackets of its own
+    (``0.32 (0.05)``), a number after a word (``per 1000``), a note
+    marker and a second line are not one. A value that changes nothing
+    is never refused.
 
     Returns the new XML and a :class:`CellChange` per cell whose text
     actually changed. An update you expected to be a no-op (same data,
@@ -2066,16 +2105,19 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             tc = tcs[col0 + j]
             old = _cell_text(tc.group(0))
             value = _missing_as_none(given, f"row {row0 + i} col {col0 + j}")
-            if isinstance(value, int | float) and _shows_two_numbers(old):
+            new = _render_value(old, value, decimal=mark)
+            if new == old:
+                # FIRST, before any refusal: the same data regenerated
+                # changes nothing and must say so, whatever the cell.
+                continue
+            if isinstance(value, int | float) and _shows_two_numbers(
+                    tc.group(0)):
                 raise AnchorError(
                     f"update: row {row0 + i} col {col0 + j} of table "
                     f"{table.index} shows more than one number ({old!r}) "
                     f"and was given one ({value!r}) - which of them it "
                     f"replaces is a guess. Pass the cell's whole new text "
                     f"as a string")
-            new = _render_value(old, value, decimal=mark)
-            if new == old:
-                continue
             raw = float(value) if isinstance(value, int | float) \
                 else parse_number(new, decimal=mark)
             was = parse_number(old, decimal=mark)
