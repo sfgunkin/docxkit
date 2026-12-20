@@ -664,3 +664,34 @@ def test_link_rest_reports_the_co_author_citation_as_MATCHED():
 
     assert report.unmatched == [], report.format()
     assert report.linked == ["Ajwad2018 @ ¶2"], report.format()
+
+
+TWO_SMITHS = (
+    para(run("See (Smith 2020) and (Jones 2019)."))
+    + para(run("Again (Smith 2020) and (Jones 2019)."))
+    + para(run("References"))
+    + para(run("Jones, A. (2019). T. J."))
+    + para(run("Smith, A. (2020). Title A. Journal."))
+    + para(run("Smith, J. (2020). Title J. Journal.")))
+
+
+def test_link_rest_does_not_CHOOSE_between_two_entries_under_one_key():
+    """`link_all` refuses "(Smith 2020)" when the list holds two Smiths
+    of 2020 and says so. `link_rest` kept its names in a dict keyed by
+    surname and year, so the LAST entry won, and every mention
+    `link_all` had just declined was linked to it without a word."""
+    parts = make_parts(TWO_SMITHS)
+    link_all(parts)
+
+    report = link_rest(parts)
+
+    assert [a for a, _ in _links(parts) if a.startswith("Smith")] == [], \
+        _shown(parts)
+    # sorted: this pass rewrites bottom-up, and reports in that order
+    assert sorted(report.unmatched) == [
+        "'Smith 2020' (¶1) matches 2 entries (Smith 2020) -- give them "
+        "'a'/'b' year suffixes to tell them apart",
+        "'Smith 2020' (¶2) matches 2 entries (Smith 2020) -- give them "
+        "'a'/'b' year suffixes to tell them apart"], report.format()
+    # …and the work beside it, which has nothing wrong with it, is linked
+    assert report.linked == ["Jones2019 @ ¶2"], report.format()

@@ -812,11 +812,8 @@ class _Mentions:
                 hits = self.by_key[key]
                 if len(hits) > 1:
                     self.report.unmatched.append(
-                        f"{text[c.start:c.end]!r} (¶{i + 1}) matches "
-                        f"{len(hits)} entries "
-                        f"({hits[0].surname} {hits[0].year}) "
-                        f"-- give them 'a'/'b' year suffixes to tell them "
-                        f"apart")
+                        f"{text[c.start:c.end]!r} (¶{i + 1}) "
+                        + _ambiguity(hits))
                     continue
                 self.claimed.add(key)
                 name = self.names[hits[0].index]
@@ -853,6 +850,17 @@ class _Mentions:
                 c = extend_to_name(text, c, hits[0].surname)
                 into.setdefault(i, []).append(
                     _Planned(text[c.start:c.end], name, c.start))
+
+
+def _ambiguity(hits: list[Reference]) -> str:
+    """What a report says of a citation several entries answer to.
+
+    One wording for both passes, because `link_rest` had none: it kept
+    one entry per key and linked to it (review, 2026-12-20).
+    """
+    return (f"matches {len(hits)} entries "
+            f"({hits[0].surname} {hits[0].year}) "
+            f"-- give them 'a'/'b' year suffixes to tell them apart")
 
 
 def _wire_mentions(para: str, items: list[_Planned], *, at: str,
@@ -1263,14 +1271,19 @@ def link_rest(parts: Parts, *,
     if not entries:
         report.skipped.append("no reference section found")
         return report
-    names = _entry_names_from_document(doc, entries, paras)
+    # By ENTRY, not by key: two entries under one surname and year carry
+    # two names, and a mapping keyed by `r.key` keeps the last of them —
+    # which is the entry every "(Smith 2020)" was then linked to, the
+    # choice `link_all` had refused to make a moment before.
+    names = {r.index: own for r, own in _own_bookmarks(doc, entries, paras)}
     if not names:
         report.skipped.append(
             "entries carry no bookmarks — run link_all first")
         return report
     answers: dict[str, str] = {}
-    by_key = {r.key: r for r in entries}
+    by_key: dict[str, list[Reference]] = {}
     for r in entries:
+        by_key.setdefault(r.key, []).append(r)
         for k in _entry_keys(r):
             answers.setdefault(k, r.key)
     head_idx = min(r.index for r in entries)
@@ -1308,7 +1321,13 @@ def link_rest(parts: Parts, *,
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1})")
                     continue
-                name = names.get(key)
+                hits = by_key[key]
+                if hits[1:]:              # more than one entry answers
+                    report.unmatched.append(
+                        f"{text[c.start:c.end]!r} ({where}{i + 1}) "
+                        + _ambiguity(hits))
+                    continue
+                name = names.get(hits[0].index)
                 if name is None:
                     report.skipped.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1}): entry "
@@ -1317,7 +1336,7 @@ def link_rest(parts: Parts, *,
                 # Widen over the institution's name, but not into an
                 # existing link: the narrow span already cleared the mask,
                 # so falling back to it links less prettily, never worse.
-                wide = extend_to_name(text, c, by_key[key].surname)
+                wide = extend_to_name(text, c, hits[0].surname)
                 if "\x00" not in masked[wide.start:wide.end]:
                     c = wide
                 todo.append((c.start, c.end, name))
