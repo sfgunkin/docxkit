@@ -526,6 +526,26 @@ HARNESS: dict[str, list[str]] = {
                    "tests/test_parts_gaps.py", "tests/test_pathological.py",
                    "tests/test_table_spacing.py",
                    "tests/test_comment_writer.py"],
+    # `hygiene.py` became six halves on 2026-12-20 and is a facade over
+    # them. Each entry is the SUBSET of the six files above that runs a
+    # line of that half beyond what importing it runs, measured file by
+    # file that day; no figure has been recorded against any of them yet.
+    "_hygiene_parts.py": ["tests/test_smarten.py",
+                          "tests/test_parts_gaps.py",
+                          "tests/test_table_spacing.py",
+                          "tests/test_comment_writer.py"],
+    "_hygiene_furniture.py": ["tests/test_parts_gaps.py",
+                              "tests/test_table_spacing.py"],
+    "_hygiene_settings.py": ["tests/test_parts_gaps.py"],
+    "_hygiene_comments.py": ["tests/test_parts_gaps.py",
+                             "tests/test_comment_writer.py"],
+    "_hygiene_typography.py": ["tests/test_smarten.py",
+                               "tests/test_properties.py",
+                               "tests/test_parts_gaps.py",
+                               "tests/test_pathological.py",
+                               "tests/test_table_spacing.py"],
+    "_hygiene_maths.py": ["tests/test_parts_gaps.py",
+                          "tests/test_table_spacing.py"],
     "ingest.py": ["tests/test_ingest.py", "tests/test_revision.py"],
     "lint.py": ["tests/test_lint.py", "tests/test_cli_guards.py",
                 "tests/test_crossrefs.py"],
@@ -612,7 +632,12 @@ FACADE = {"_table_core.py": "tables", "_table_layout.py": "tables",
           "_compare_diff.py": "compare", "_compare_render.py": "compare",
           "_compare_read.py": "compare",
           "_tracked_gates.py": "tracked", "_tracked_report.py": "tracked",
-          "_tracked_replant.py": "tracked"}
+          "_tracked_replant.py": "tracked",
+          "_hygiene_parts.py": "hygiene", "_hygiene_furniture.py": "hygiene",
+          "_hygiene_settings.py": "hygiene",
+          "_hygiene_comments.py": "hygiene",
+          "_hygiene_typography.py": "hygiene",
+          "_hygiene_maths.py": "hygiene"}
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "_table_core.py": ("tests/test_tables_fit.py",
                        "tests/test_tables_fit_edges.py",

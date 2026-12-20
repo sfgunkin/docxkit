@@ -68,6 +68,11 @@ FACADE_HALVES = {
     # which stays in the facade — the suite's fake seam is `tracked._word`
     # and the names `build` reads beside it, rebound on that module.
     "tracked": ("_tracked_gates", "_tracked_report"),
+    # 2026-12-20: by area. `_hygiene_parts` is the bottom — it holds what
+    # the others share — and the other five are siblings in file order.
+    "hygiene": ("_hygiene_parts", "_hygiene_furniture", "_hygiene_settings",
+                "_hygiene_comments", "_hygiene_typography",
+                "_hygiene_maths"),
 }
 
 #: A facade whose halves are a SUBPACKAGE rather than files beside it.

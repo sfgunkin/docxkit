@@ -36,7 +36,7 @@ VALUES = [
     "_tracked_report.BuildPolicy",  # which findings refuse, as one value
     "tracked.Repair",               # a declared pass and its invariant
     "tracked._Round",               # the build's packages, between stages
-    "hygiene.Furniture",            # one section's header/footer slot
+    "_hygiene_furniture.Furniture",  # one section's header/footer slot
     "batch.Edit",
     "batch.Step",
     "batch.Verdict",
@@ -124,8 +124,8 @@ ACCUMULATORS = {
     "crossrefs.LinkReport",
     "footnotes.FontReport",
     "footnotes.SizeReport",
-    "hygiene.SmartenReport",
-    "hygiene.SpacingReport",
+    "_hygiene_typography.SmartenReport",
+    "_hygiene_typography.SpacingReport",
     "placement.FitReport",
     "placement.Placement",
     "placement.PlacementReport",

@@ -91,6 +91,7 @@ from docxkit.errors import DocxKitError          # everything catchable
 | `cli` | the `docxkit` command line — the one-off jobs, without a throwaway script |
 | `_cite_grammar` / `_cite_audit` / `_cite_build` / `_cite_repair` | internal: the citation apparatus in four layers — what a citation LOOKS like, what is WRONG with a document's, how to BUILD the links, and the bookmark/hyperlink surgery each repair is made of. `citations` is the facade |
 | `_table_core` / `_table_layout` | internal: reading a manuscript table and rewriting its VALUES, and measuring one to set how it LOOKS. They share the `Table` type and nothing else; `tables` is the facade |
+| `_hygiene_parts` / `_hygiene_furniture` / `_hygiene_settings` / `_hygiene_comments` / `_hygiene_typography` / `_hygiene_maths` | internal: `hygiene` by area — stripping part trees and pruning media (with the helpers the rest share), headers and footers and the section references that name them, `settings.xml` and the core properties, duplicate comments, the space after a table and curly quotes, the glyphs Word flattens inside OMML. Each of the last five reads the first and no other; `hygiene` is the facade |
 
 ## CLI
 

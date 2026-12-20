@@ -289,7 +289,11 @@ max-complexity = 20
 # and so must the comment explaining which way a range is written.
 "src/docxkit/refstyle.py" = ["RUF001", "RUF002", "RUF003"]
 "src/docxkit/wordcount.py" = ["RUF001"]
-"src/docxkit/hygiene.py" = ["RUF001", "RUF002"]
+# hygiene.py is a FACADE over six halves since 2026-12-20 (see
+# citations.py); the glyphs went with the two halves that show them.
+"src/docxkit/hygiene.py" = ["PLC0414"]
+"src/docxkit/_hygiene_typography.py" = ["RUF001", "RUF002"]
+"src/docxkit/_hygiene_maths.py" = ["RUF001", "RUF002"]
 "src/docxkit/lint.py" = ["PLC0415"]
 "src/docxkit/revisions.py" = ["PLC0415"]
 # same lazy lxml: the reject-all gate parses, `package_counts` does not,
