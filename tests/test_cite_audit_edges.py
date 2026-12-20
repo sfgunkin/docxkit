@@ -699,6 +699,80 @@ def test_a_hand_named_marker_at_its_own_entry_is_not_MISPLACED(
     assert (stats["unlinked"], stats["later_unlinked"]) == (0, 1)
 
 
+_STRANDED = [
+    # the name is another entry's OWN key; the entry under it only
+    # starts with the same letters, or holds them as a word
+    (["Smith, J. (2020). T. J.", "Smithson, K. (2020). U. J."],
+     "Smith2020", 1, 0, "Smithson (2020)"),
+    (["Li, Y. (2020). T. J.", "Liu, X. (2020). U. J."],
+     "Li2020", 1, 0, "Liu (2020)"),
+    (["Adam Smith Institute. (2020). Report. London.",
+      "Smith, J. (2020). T. J."],
+     "Smith2020", 0, 1, "Adam Smith Institute (2020)"),
+    (["World Bank. (2020). Report. Washington.",
+      "World Bank Group. (2020). Other. Washington."],
+     "WorldBank2020", 1, 0, "World Bank Group (2020)"),
+]
+
+
+@pytest.mark.parametrize(("texts", "name", "on", "owner", "cited"), _STRANDED)
+def test_a_name_ONE_entry_owns_exactly_is_that_entrys_wherever_it_sits(
+        texts, name, on, owner, cited):
+    """"The entry it sits on wins if it could own the name" was too
+    loose: `Smith2020` stranded on "Smithson, K. (2020)" could be
+    Smithson's by prefix, so the stranding was accepted — no MISPLACED
+    MARKER, and Smithson's plain citation cleared as a later mention of
+    a linked work (second re-check, 2026-12-20). An entry that owns the
+    name EXACTLY, by its own key or its whole name, comes before where
+    the marker sits."""
+    from docxkit._cite_audit import _marker_owner
+
+    entries = _parsed(*texts)
+
+    assert _marker_owner(name, entries, entries[on]) is entries[owner]
+    assert _marker_owner(name, entries, entries[owner]) is entries[owner]
+    assert _marker_owner(name, entries) is entries[owner]
+
+
+@pytest.mark.parametrize(("texts", "name", "on", "owner", "cited"), _STRANDED)
+def test_a_STRANDED_marker_is_MISPLACED_and_clears_nothing(
+        texts, name, on, owner, cited):
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("See "), _mark(f"{name}txt", 3, _link(name, "the work")),
+               run(" here."))
+        + para(run(f"Later {cited} is cited plainly."))
+        + para(run("References"))
+        + "".join(para((_mark(name, 50) if i == on else "") + run(t))
+                  for i, t in enumerate(texts)))
+
+    issues, stats = audit_links(parts)
+
+    assert [i[:28 + len(name)] for i in issues if i.startswith("MISPLACED")
+            ] == [f"MISPLACED MARKER: '{name}' sits at"], issues
+    assert [i for i in issues if i.startswith("UNLINKED")] == [
+        f'UNLINKED: "{cited}" (¶3) — looks like a citation but is not '
+        "hyperlinked"]
+    assert (stats["unlinked"], stats["later_unlinked"]) == (1, 0)
+
+
+def test_TWO_entries_owning_a_name_exactly_leave_it_to_where_it_sits():
+    """Two Smiths of one year are both `Smith2020` by key. The one the
+    marker sits on is its entry; with no place known it is nobody's."""
+    from docxkit._cite_audit import _marker_owner
+
+    a, j = entries = _parsed("Smith, A. (2020). T. J.",
+                             "Smith, J. (2020). U. J.")
+
+    assert _marker_owner("Smith2020", entries, a) is a
+    assert _marker_owner("Smith2020_2", entries, j) is j
+    assert _marker_owner("Smith2020", entries) is None
+
+
 def test_an_ACRONYM_marker_is_not_MISPLACED_at_its_own_entry():
     """What the wrong owner printed, on a pair that was whole: MISPLACED
     MARKER for `EC2020` "but its entry is" Eckstein's paragraph — and
