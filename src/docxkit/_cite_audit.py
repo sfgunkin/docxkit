@@ -18,6 +18,7 @@ from ._cite_grammar import (
     _DEFAULT_HEADINGS,
     IGNORED_LEADS,
     Reference,
+    _answers,
     _stems,
     citation_shape,
     find_citations,
@@ -1037,10 +1038,12 @@ def _mention_findings(parts: Parts, texts: list[str],
                      if t.strip().rstrip(":").casefold() in wanted),
                     len(texts))
     ignored = {s.casefold() for s in ignore}
-    # What the bibliography files, for resolve_lead's evidence test. The
-    # alias keys _entry_keys mints live one layer up, in _cite_build; the
-    # canonical keys are what this decision needs.
+    # What the bibliography files, for resolve_lead's evidence test: the
+    # canonical keys are what THAT decision needs. Which work a citation
+    # names is another question, and `answers` holds the builder's reply
+    # to it — an acronym or a word run reaches the entry it licenses.
     entry_keys = {r.key for r in entries}
+    answers, _ = _answers(entries)
     labels = {lb.strip() for sites in links.values() for _, lb in sites}
     # The convention links a work's FIRST mention only, so the question
     # UNLINKED asks is "is this WORK linked anywhere", and it must be
@@ -1097,7 +1100,7 @@ def _mention_findings(parts: Parts, texts: list[str],
                 continue
             cite = text[c.start:c.end].strip()
             cores = (f"{c.authors} {c.year}", f"{c.authors} ({c.year})")
-            if c.key in linked_works or any(
+            if answers.get(c.key, c.key) in linked_works or any(
                     cite in lb or cores[0] in lb or cores[1] in lb
                     for lb in labels):
                 # The WORK is linked somewhere and this mention is not.

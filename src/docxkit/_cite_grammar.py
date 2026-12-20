@@ -482,6 +482,111 @@ def _stems(r: Reference) -> set[str]:
     return out
 
 
+# ------------------------------------ the keys an entry answers to ---
+#
+# Here for the same reason as the stems above: `_cite_build` wrote them
+# to decide what a citation links to, and `_cite_audit` asks the same
+# question to decide whether a citation's WORK is linked. It answered
+# from the canonical keys alone -- see `_answers`.
+
+_ACRONYM_RE = re.compile(r"\(([A-Z]{2,})\)")
+
+
+def _entry_keys(r: Reference) -> set[str]:
+    """Every citation key this entry can answer to.
+
+    Beyond the canonical key, an entry licenses (found on LE le15 and
+    API10):
+
+    - the acronym it names itself by — "Health Promotion Board (HPB).
+      (2023)." is what "(HPB 2023)" cites;
+    - its all-caps lead token — "UNDP (United Nations Development
+      Programme). (2025)." files under the acronym itself, which falls
+      out of the word-run rule below rather than needing its own;
+    - its own initialism — "United Nations, Department of..." is cited
+      "(UN 2024)" and "World Health Organization" "(WHO 2015)"; the
+      reader connects those without a map, so the audit must too;
+    - every word RUN of a multi-word institutional name, because the
+      citation grammar refuses free capitalised adjacency (or "As
+      Smith" would be a surname): a narrative "World Bank (2025a)" is
+      captured as "Bank (2025a)", and "(World Bank 2024)" must find
+      the entry filed under "World Bank Group".
+
+    An abbreviation that is neither named nor an initialism — a paper
+    citing "(GoK 2021)" for "Government of Kazakhstan" — stays a
+    finding; that map is the paper's, passed via ``aliases``.
+    """
+    keys = {r.key}
+    m = _REF_YEAR_RE.search(r.text)
+    head = r.text[:m.start()] if m else r.text
+    for acro in _ACRONYM_RE.findall(head):
+        keys.add(key_for(acro, r.year))
+    words = r.surname.split()
+    # The all-caps lead token needs no rule of its own. It had one, and
+    # four mutants lived in it because it could not change the answer:
+    # with a single word `words[0]` IS the surname, so its key is
+    # `r.key`; with more, the word RUN at i=0, j=1 is exactly that word.
+    # Found the same way as `label_extent`'s dead leftward walk
+    # (2026-08-16), and `test_an_ALL_CAPS_lead_token_is_a_key_of_its_own`
+    # holds the behaviour it was meant to provide.
+    if len(words) > 1:
+        for i in range(len(words)):
+            for j in range(i + 1, len(words) + 1):
+                keys.add(key_for(" ".join(words[i:j]), r.year))
+        initials = "".join(w[0] for w in words if w[0].isupper())
+        if len(initials) >= 2:
+            keys.add(key_for(initials, r.year))
+    return keys
+
+
+def _answers(entries: list[Reference],
+             ) -> tuple[dict[str, str], dict[str, list[Reference]]]:
+    """Which entries each citation key reaches: `(answers, by_key)`.
+
+    `answers` maps every key a citation can be written under to the key
+    its entries are filed by, and `by_key` holds those entries. One
+    entry is a link; several are a citation this pass cannot choose
+    between, and `_cite_build._ambiguity` says so.
+
+    The audit asks it too, of a mention it found unlinked: is the WORK
+    this names linked anywhere? It looked the citation's literal key up
+    among the entries' own, so "(WHO 2015)" after a linked "World Health
+    Organization (2015)" was an UNLINKED finding on a paper `link_all`
+    had just finished, where a later "Smith (2019)" is a later mention.
+
+    Two rules, in this order, and both were missing while the keys were
+    handed out by `setdefault` in list order (review, 2026-12-20):
+
+    * **An entry's OWN key is its own.** Every word run of an
+      institution's name is a key (:func:`_entry_keys`), so "Government
+      of Kazakhstan" licenses "Kazakhstan" — and, listed first, took
+      "(Kazakhstan 2020)" from the entry filed under exactly that name.
+    * **A short form two entries license belongs to neither.** "UN" is
+      a word of "UN Women" and the initials of "United Nations"; the
+      first in the list won, was linked and bookmarked, and the report
+      said linked. Filed under the short form itself, with both entries,
+      it is the two-Smiths case and is reported the same way. The
+      paper's `aliases` settle it: they map to a surname, which is an
+      exact key.
+    """
+    by_key: dict[str, list[Reference]] = {}
+    for r in entries:
+        by_key.setdefault(r.key, []).append(r)
+    licensed: dict[str, dict[str, Reference]] = {}
+    for r in entries:
+        for k in _entry_keys(r):
+            if k not in by_key:
+                licensed.setdefault(k, {}).setdefault(r.key, r)
+    answers = {key: key for key in by_key}
+    for k, owners in licensed.items():
+        if len(owners) == 1:
+            answers[k] = next(iter(owners))
+        else:
+            answers[k] = k
+            by_key[k] = list(owners.values())
+    return answers, by_key
+
+
 def resolve_lead(c: Citation, *,
                  known: Collection[str] = (),
                  ignore: Collection[str] = ()) -> Citation:

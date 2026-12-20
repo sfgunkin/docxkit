@@ -386,7 +386,12 @@ HARNESS: dict[str, list[str]] = {
                          "tests/test_reference_bounds.py",
                          "tests/test_wrap_span.py",
                          "tests/test_xml_primitives.py",
-                         "tests/test_value_types.py"],
+                         "tests/test_value_types.py",
+                         # `_entry_keys`, `_answers` and the stems came
+                         # here from `_cite_build` on 2026-12-20; the
+                         # tests that judge them stayed where they were
+                         "tests/test_cite_build_paths.py",
+                         "tests/test_cite_link_all_paths.py"],
     "_cite_repair.py": ["tests/test_citations.py", "tests/test_pathological.py",
                         "tests/test_cite_anchor_reuse.py",
                         "tests/test_cite_repair_edges.py"],

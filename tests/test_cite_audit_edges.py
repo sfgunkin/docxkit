@@ -237,6 +237,68 @@ def test_a_LATER_mention_of_an_accented_surname_is_not_UNLINKED():
     assert (stats["unlinked"], stats["later_unlinked"]) == (0, 3)
 
 
+_PROSE_LEAD = ("An opening paragraph long enough to be read as the paper's "
+               "prose and not as part of its title block, which the audit "
+               "skips.")
+
+
+def test_a_LATER_mention_by_ACRONYM_is_a_later_mention_of_that_work():
+    """The builder resolves "(WHO 2015)" to "World Health Organization"
+    by its initials and "(HPB 2023)" by the acronym the entry names; the
+    audit asked for the citation's literal key, `who_2015`, among the
+    entries' own. So under the default convention — the first mention
+    linked, later ones plain — the later acronym was UNLINKED and the
+    later "Smith (2019)" beside it was not, and `citations` exited
+    non-zero on a paper `link_all` had just finished."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("The World Health Organization (2015) says so, the "
+                   "Health Promotion Board (2023) too, and Smith (2019) "
+                   "agrees."))
+        + para(run("Later (WHO 2015), (HPB 2023) and Smith (2019) again."))
+        + para(run("References"))
+        + para(run("Health Promotion Board (HPB). (2023). Report. "
+                   "Singapore."))
+        + para(run("Smith, A. (2019). T. J."))
+        + para(run("World Health Organization. (2015). Report. Geneva.")))
+    link_all(parts)
+
+    issues, stats = audit_links(parts)
+
+    assert issues == []
+    assert (stats["unlinked"], stats["later_unlinked"]) == (0, 3)
+
+
+def test_an_acronym_of_a_work_NOT_linked_is_still_UNLINKED():
+    """The other direction: resolving the acronym must not clear a
+    mention of a work nothing links to."""
+    from conftest import make_parts, para, run
+
+    from docxkit.citations import audit_links, link_all
+
+    parts = make_parts(
+        para(run(_PROSE_LEAD))
+        + para(run("Smith (2019) agrees."))
+        + para(run("References"))
+        + para(run("Smith, A. (2019). T. J."))
+        + para(run("World Health Organization. (2015). Report. Geneva.")))
+    link_all(parts)
+    doc = parts["word/document.xml"].decode("utf-8")
+    assert doc.count(" agrees.") == 1
+    parts["word/document.xml"] = doc.replace(
+        " agrees.", " agrees with (WHO 2015).").encode("utf-8")
+
+    issues, _ = audit_links(parts)
+
+    assert [i for i in issues if i.startswith("UNLINKED")] == [
+        'UNLINKED: "WHO 2015" (¶2) — looks like a citation but is not '
+        "hyperlinked"], issues
+
+
 # --- _span_findings ----------------------------------------------------------
 
 
