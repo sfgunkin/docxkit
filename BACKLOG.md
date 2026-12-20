@@ -993,6 +993,232 @@ around it wraps names in backticks — so an entry written in the file's
 own style would have been refused with a message about drift. The
 backtick is optional now.
 
+### S2 — `compare` cannot see a manual page break: deleting the empty ¶ that holds `<w:br w:type="page"/>` reports 0 changes
+<!-- status: open -->
+
+**Measured 2026-12-19 on Weddings** (the tracked file of
+`protocol_calendar_resilience`, `e11539b`). A copy with ONLY the empty
+paragraph between the last Conclusions paragraph and the "References"
+Heading1 removed — `<w:p><w:pPr><w:rPr>…</w:rPr></w:pPr><w:r><w:rPr>…</w:rPr><w:br w:type="page"/></w:r></w:p>`,
+no text, no bookmark, no sectPr — against the original:
+`docxkit compare A B --expect-clean` prints STRUCTURE (none), TEXT
+(none), PARAGRAPH (none) and `REAL change locations: 0`. It exits 1 only
+because of three dangling anchors already in BUILT-DOC INTEGRITY on both
+sides; on a paper without those it would have exited 0. In Word the
+change moves References from a fresh page to straight after the
+Conclusions — a visible layout change that no layer reports.
+
+The same paragraph was the reason for the edit: after a prose round it
+fell onto a page of its own and left a BLANK sheet (36 → 37 pp in Word;
+LibreOffice did not reproduce it). The repair — remove the ¶, then
+`find.page_break_before(xml, "References")` — showed in PARAGRAPH only
+through its `pageBreakBefore` half.
+
+Diagnosis, inferred from the output and not read in the code: STRUCTURE
+and TEXT pair paragraphs by visible text and pass over empty ones, a
+`w:br type="page"` contributes no visible text, and PARAGRAPH reads
+`w:pPr` only, so a break carried in a RUN belongs to no layer. Not
+measured: a page break inside a paragraph that has text, a
+`w:type="column"` break, an ADDED break paragraph. `lastRenderedPageBreak`
+must stay ignored — Word rewrites it on every save.
+
+Suggested fix: list manual breaks (`w:br[@w:type='page']`, perhaps
+`column`) per part, each keyed by the visible text of the next non-empty
+paragraph, and report added/removed ones beside `pageBreakBefore` in
+PARAGRAPH — `manual page break before 'References': 1 -> 0` — gated like
+it. A test: the same document with and without one empty break ¶ must
+not compare clean.
+
+Workaround in use: the Weddings fix asserted the removal itself
+(paragraph count −1; the ¶ held exactly one page break and nothing else)
+and gated the result on a Word render (36 pp, no blank sheet, every
+caption and heading on the same page as the backup).
+
+### S4 — no way to delete a span that holds whole links: `replace_in_para` refuses, and `allow_hyperlink=True` leaves label-less link shells
+<!-- status: open -->
+
+**Measured 2026-12-20 on AFI r22** (cut C1: delete " Kim et al. (2025)
+apply the US scores to one country, and Feng et al. (2026) build a
+separate index for China." from a paragraph whose two citations are
+`w:hyperlink` elements to `ref_kim_2025` and `ref_feng_2026`).
+`replace_in_para(p, find, "")` refuses, correctly ("the match spans a
+hyperlink -- emptying 'Kim et al. (2025)' would leave the link with no
+label"). With `allow_hyperlink=True` the visible text is right, but the
+paragraph still holds 3 links where it should hold 1: the two citation
+links survive as EMPTY `w:hyperlink` shells, exactly the failure the
+refusal names, and `internal_links` still counts them. `replace_keeping_links`
+needs the labels in `new`, and `remove_link` keeps the words. So no call
+deletes a sentence together with the links wholly inside it. Three of
+r22's thirteen cuts needed that (C1; C9, with an element link to
+Table 4; C10, with a Gmyrek link, the cut ending where `fig8_firstref`
+and a field link begin).
+
+Suggested fix: `edit.delete_span(para, start, end)` in visible-text
+offsets (or `delete_text(para, old, occurrence=)`). Whole `w:hyperlink`
+elements and whole fldChar fields inside the span go; a run cut by a
+boundary is split and keeps its `w:rPr`. It refuses a link or field cut
+partway, a bookmark start or end or a note reference strictly inside,
+any part of an `m:oMath`, and a run holding more than text. Something
+exactly AT a boundary stays. The result's visible text is checked. Test:
+a paragraph with an element link and a field link inside the span, a
+link and a bookmark starting at its end, both kept.
+
+Workaround in use: `AFI/revision/scripts/r22_spans.py` (`delete_span`,
+and `what_it_removes` for the survey), built on `_xml.run_spans`,
+`field_spans` and `element_spans`.
+
+### S4 — a `w:hyperlink` nested inside an identical one passes every audit and counts twice in `invariants["links"]`
+<!-- status: open -->
+
+**Measured 2026-12-20 on AFI truth `80406cd0`**: the Table A1 caption
+holds `<w:hyperlink w:anchor="tblA1_firstref"><w:hyperlink
+w:anchor="tblA1_firstref"><w:r>…Table A1…</w:r></w:hyperlink></w:hyperlink>`.
+`batch.invariants(doc)["links"]` is 237, because `citations.internal_links`
+counts both, while `_xml.element_spans(doc, "hyperlink")` gives 125
+outermost elements and the `HYPERLINK` fields number 111, 236 in all.
+`docxkit crossrefs --audit` (exit 0) and `docxkit lint` (exit 0) say
+nothing about it, and `revision validate`'s lint was clean on a redline
+carrying it. The page shows one link. But the census is off by one, and
+a tool that edits links one element at a time can change the inner one
+and leave the outer.
+
+Suggested fix: the crossrefs audit, or lint, reports a hyperlink nested
+in a hyperlink, collapsing it when the anchors match and refusing when
+they differ. Decide whether `invariants` counts outermost links.
+
+Workaround: none needed in r22, since every count was compared like for
+like on both sides; recorded in that round's report.
+
+### S4 — the accepted-view CELL PROPERTIES refusal blames a save normalisation; when Compare PAIRED the new table with a different deleted one, the cause is the pairing
+<!-- status: open -->
+
+**Measured 2026-12-19/20 on FLOPs** (JITED R&R1, submitted anonymous
+manuscript -> v35 anonymous): `tracked.build(..., reject_check=False)`
+refuses with "the redline's accepted view does not carry the same CELL
+PROPERTIES ... 116 cell(s) differ — table 10 row 1 cell 1 ...". Table 10
+is the NEW Table 4 ("Data choices"). In the accepted view its cells'
+`w:tcPr` gain `w:gridSpan` 5, 4 and 3 (and `w:tcW` moves first): Word's
+Compare laid the new table over the deleted Table A1 (another grid) and
+interleaved the two cell by cell, which the redline's page shows. The
+refusal says "the usual cause is a property spelled in a form Word
+normalises on save — save the clean copy through Word once and compare",
+which sends you to the clean copy; the cause is the pairing. The text of
+both views was right (`docxkit compare` on the XML accept and reject:
+TEXT and FORMULA none). Not measured: how the accepted table renders.
+
+Suggested fix: when the differing cells GAIN `gridSpan`, or the table's
+`w:tblGrid` differs from the clean copy's, say that Compare paired this
+table with a different deleted one, name the caption on each side, and
+suggest the ways out (keep the two tables apart in the clean edit, or
+insert the new table in a round of its own).
+
+Workaround: `accept_check=False` from Python, with both views checked by
+`docxkit compare`; recorded as flag F49 in the FLOPs trim pass.
+
+### S2 — `tables.update` writes a number into a cell with no number as `1e+06`, which every reader here reads as 1.0
+<!-- status: open -->
+
+**Found 2026-12-20 by Hypothesis** (`tests/test_properties_tables.py`,
+2000 examples), then measured directly: `update(xml, t, [[v]])` into a
+cell showing NO number to copy a shape from — an empty `<w:p/>`, `n/a`,
+`(0.05)`, a word, a merged group header — writes:
+
+| value | printed | `parse_number` reads | same `update` again |
+|---|---|---|---|
+| 999999 | `999999` | 999999.0 | `999999` |
+| 1000000 | `1e+06` | 1.0 | `1000000e+06` |
+| 1234567 | `1.23457e+06` | 1.23457 | `1234567.00000e+06` |
+| 12000000 | `1.2e+07` | 1.2 | `12000000.0e+07` |
+| -2500000.0 | `-2.5e+06` | -2.5 | `-2500000.0e+06` |
+| 0.0001 | `0.0001` | 0.0001 | `0.0001` |
+| 1e-05 | `1e-05` | 1.0 | `0e-05` |
+
+A cell that already shows a number (`0.32`) is right for all of them. So:
+exponent notation on the page; an integer that loses digits (1234567 has
+six significant figures left); a reading — `CellChange.moved`, and any
+paper check that reads the table back through `parse_number` — off by
+the exponent; and the documented no-op proof ("regenerate with the same
+data" reports zero changes) broken, because the second run reads `1e+06`
+as the number 1 followed by the suffix `e+06` and compounds it.
+
+Diagnosis, read in the code: `_table_core._render_value`'s fallback for
+an old cell with no leading number is `f"{value:g}"`, and `:g` switches
+to exponent form for |v| ≥ 1e6 and for 0 < |v| < 1e-4. `_leading` and
+`parse_number` do not read an exponent, so the next pass takes it as a
+suffix. Typical trigger: a table built with blank cells and then filled
+by `update` with counts or populations.
+
+Suggested fix: never write an exponent from the fallback — an `int`
+prints every digit, a float `:g`'s six significant figures positionally
+(`format(Decimal(f"{v:.6g}"), "f")`, trailing zeros and point dropped).
+Then widen the strategy in the workaround below to the full range and
+delete the pin.
+
+Workaround: `tests/test_properties_tables.py` draws `update` values
+inside `|v| < 1e6`, `|v| >= 1e-4` or `0` (`_NO_EXPONENT`), and
+`test_update_into_a_blank_cell_writes_an_exponent_BACKLOG` pins the
+defect with `xfail(strict=True)`, so the fix turns it red until both
+are removed.
+
+### S1 — `styles.apply_template` never reads headers or footers: their styles are not remapped, and `missing` reports `[]` while they fall back
+<!-- status: open -->
+
+**Found 2026-12-20 by Hypothesis** (`tests/test_properties_package.py`),
+then measured directly. A package whose body, `header1.xml` and
+`footer1.xml` each hold one paragraph styled `Header` / `Header` /
+`Footer`, a template defining only `JnlHeader`, and
+`remap={"Header": "JnlHeader", "Footer": "JnlFooter"}`:
+
+    word/document.xml ['JnlHeader']
+    word/header1.xml  ['Header']
+    word/footer1.xml  ['Footer']
+    remapped {'Header': 1}   missing []
+
+The running head and the footer keep ids the new styles part does not
+define, so Word sets them in its defaults, and the report whose
+docstring says "read `missing` — every id in it is a place the
+manuscript will fall back" says nothing falls back. `Header` and
+`Footer` are the styles Word itself puts on those paragraphs, so a
+journal template that renames them hits this every time.
+
+Diagnosis, read in the code: `_REFERRING_PARTS` is document, footnotes,
+endnotes and comments, under a comment that calls it "every part that
+can reference a style by id". Both the remap loop and the `missing`
+audit walk only that tuple. The same rule `_xml.TEXT_PARTS`'s docstring
+states — an operation describing the DOCUMENT is wrong if it stops at
+the body — with headers and footers the parts left out
+(`HDR_FTR_PART_RE` names them).
+
+Suggested fix: walk `_REFERRING_PARTS` plus every part matching
+`HDR_FTR_PART_RE`, for the remap and for `missing`. Test: the package
+above, `header1.xml == ['JnlHeader']` and `missing == ['JnlFooter']`.
+
+Workaround: none in a paper yet.
+`test_apply_template_remaps_and_audits_a_header_like_the_body` pins it
+with `xfail(strict=True)`; the fix turns it red, and the marker comes
+off.
+
+### S4 — `comments.annotate`'s docstring says its second number counts comments that "fell back to `generic`"; with `generic=None` it counts the bare revisions
+<!-- status: open -->
+
+**Measured 2026-12-20** (`tests/test_properties_package.py`): one
+insertion no rule matches, `annotate(parts, classify, generic=None)`
+returns `(0, 1)`: no comment written, and 1 in the slot the docstring
+calls "comments that fell back to `generic`". A second run returns
+`(0, 1)` again, because the revision is still bare. The behaviour is
+deliberate — `test_annotate_generic_none_leaves_unmatched_revisions_bare`
+pins `(1, 1)`, and `_annotate` names the value `unclassified` — and is
+what a caller wants for its "add a rule" warning. Only the sentence is
+wrong, and a caller reading it would expect 0 and write
+`assert fell_back <= added`, as the property here first did.
+
+Suggested fix: "comments, or with `generic=None` revisions left bare,
+that no rule matched", in the docstring of `annotate`.
+
+Workaround: `test_annotate_adds_balloons_and_nothing_else` reads the
+number by the behaviour, not the sentence: equal to the generic balloons
+when there is a generic text, only non-negative when there is not.
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
