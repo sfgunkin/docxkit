@@ -110,7 +110,20 @@ _NUM = r"\d+(?:\.\d+)*"
 #: 2026-12-20) — only as a word of its own: not the tail of
 #: "cross-section 3" or "subsection 3".
 _WORD = r"(?:\bSection|(?<![\w-])section)"
-_LIST_RE = re.compile(rf"{_WORD}s\s+({_NUM}(?:{_JOIN}{_NUM})+)")
+#: A list's members: a number and at least one more, joined by `_JOIN` —
+#: except that a list which has said "and" is finished, so a comma and an
+#: integer followed by a word are a COUNT and not a member. "Sections 2
+#: and 3, 15 percent of firms" read as the list 2, 3, 15: a breach for a
+#: Section 15 nobody mentioned, and a refusal from `renumber` (review,
+#: 2026-12-20). Narrow on purpose — before the "and", and when the list
+#: goes on ("…, 5 and 6"), a comma joins as it always did.
+_AND = r"\s+and\s+"
+_NOT_AND = r"(?:,\s*|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
+_COUNT = r",\s*\d+\s+(?!(?:and|through|to)\b)[^\W\d_]"
+_SAID_AND = rf"{_AND}{_NUM}(?:(?!{_COUNT}){_JOIN}{_NUM})*"
+_MEMBERS = (rf"{_NUM}(?:(?:{_NOT_AND}{_NUM})+(?:{_SAID_AND})?"
+            rf"|{_SAID_AND})")
+_LIST_RE = re.compile(rf"{_WORD}s\s+({_MEMBERS})")
 _JOIN_RE = re.compile(_JOIN)
 _RANGE_JOIN_RE = re.compile(r"^(?:\s*[–—-]\s*|\s+through\s+|\s+to\s+)$")
 _ONE_RE = re.compile(rf"(?:{_WORD}\s+|§\s*)({_NUM})")

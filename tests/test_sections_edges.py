@@ -894,3 +894,46 @@ def test_a_word_that_only_ENDS_in_section_is_not_a_mention(prose):
 
     assert report.mentions == 0
     assert report.ok, report.breaches
+
+
+# --- a count after a finished list (review, 2026-12-20) --------------------
+#
+# "Sections 2 and 3, 15 percent of firms exit" read as the list 2, 3, 15:
+# a breach for a Section 15 nobody mentioned, and a refusal from
+# `renumber`. A list that has said "and" is finished, so a comma and an
+# integer followed by a word are a count.
+
+@pytest.mark.parametrize("prose", [
+    "In Sections 2 and 3, 15 percent of firms exit.",
+    "In Sections 1, 2 and 3, 40 firms exit each year.",
+    "In Sections 1 to 2 and 3, 15 percent of firms exit.",
+])
+def test_a_COUNT_after_a_list_that_said_and_is_not_a_member(prose):
+    report = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + P(prose)))
+
+    assert report.ok, report.breaches
+    assert report.mentions == 1
+
+
+def test_renumber_rewrites_the_list_and_leaves_the_count():
+    done = sections.renumber(make_parts(
+        H("1. One") + H("2. Two") + H("4. Four")
+        + P("In Sections 2 and 4, 15 percent of firms exit.")))
+
+    assert ("In Sections 2 and 3, 15 percent of firms exit."
+            in done.parts["word/document.xml"].decode())
+
+
+@pytest.mark.parametrize(("prose", "missing"), [
+    ("Sections 1 and 2, 9 and 3 agree.", "9"),     # the list goes on
+    ("Sections 1, 9 percent of which.", "9"),      # no "and" came before
+    ("Sections 1 and 2, 9.", "9"),                 # nothing is counted
+    ("Sections 1 and 2, 9.1 percent.", "9.1"),     # a subsection's number
+])
+def test_what_is_still_a_member_is_still_checked(prose, missing):
+    report = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + P(prose)))
+
+    assert [b.split("  ")[0].split(": ")[1] for b in report.breaches] == [
+        f"no Section {missing}"]
