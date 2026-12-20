@@ -15,7 +15,7 @@ import pytest
 from conftest import NS
 
 from docxkit import tables
-from docxkit._xml import RUN_RE, visible_text
+from docxkit._xml import PARA_RE, RUN_RE, visible_text
 from docxkit.errors import AnchorError
 
 SUP = '<w:vertAlign w:val="superscript"/>'
@@ -552,3 +552,55 @@ def test_bottom_border_after_booktabs_keeps_the_order_booktabs_wrote():
     assert edge_order(out, 1, 0) == ["top", "left", "bottom", "right"]
     assert 'w:bottom w:val="double"' in cell_xml(out, 1, 0)
     assert changed == 2
+
+
+# --- tables-11: an SE line that is there but blank is still the SE line -----
+
+ITALIC = "<w:i/>"
+SE_LINE = p(r("("), r("0.05", ITALIC), r(")"))
+
+
+def cell_lines(xml: str, row: int, col: int) -> list[list[tuple[str, bool]]]:
+    """Every paragraph of the cell, as its printing runs (text, italic)."""
+    return [[(visible_text(m.group(0)), ITALIC in m.group(0))
+             for m in RUN_RE.finditer(para.group(0))
+             if visible_text(m.group(0))]
+            for para in PARA_RE.finditer(cell_xml(xml, row, col))]
+
+
+def test_set_result_writes_the_SE_into_a_blank_second_line():
+    """A coefficient not estimated before: the cell has its two
+    paragraphs and nothing in them. Only PRINTING lines were counted, so
+    the cell "had one line", a new SE paragraph went in after it and the
+    blank one stayed below — three paragraphs, a row one line taller."""
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(p(r("")) + p(r("")))), grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.31", stars="**",
+                            se="0.04")
+
+    assert cell_lines(out, 1, 1) == [[("0.31", False), ("**", False)],
+                                     [("(0.04)", False)]]
+
+
+def test_set_result_refills_an_SE_line_that_flatten_emptied():
+    """`set_cell(flatten=True)` blanks the SE line and leaves its three
+    runs. The SE goes back into them, each in its role, and italic."""
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")),
+                  tr(tc("Age"), tc(p(r("0.25")) + SE_LINE)), grid=2))
+    flat = tables.set_cell(xml, only(xml), 1, 1, "0.26", flatten=True)
+    assert cell_lines(flat, 1, 1) == [[("0.26", False)], []]
+
+    out = tables.set_result(flat, only(flat), 1, 1, "0.27", se="0.06")
+
+    assert cell_lines(out, 1, 1) == [
+        [("0.27", False)], [("(", False), ("0.06", True), (")", False)]]
+
+
+def test_set_result_still_adds_the_line_a_one_paragraph_cell_lacks():
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")), tr(tc("Age"), tc("0.25")),
+                  grid=2))
+
+    out = tables.set_result(xml, only(xml), 1, 1, "0.27", se="0.06")
+
+    assert cell_lines(out, 1, 1) == [[("0.27", False)], [("(0.06)", False)]]

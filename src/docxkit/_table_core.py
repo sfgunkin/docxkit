@@ -1290,6 +1290,11 @@ def _fill_se(para_xml: str, se: str) -> str:
     open_at = next((i for i, t in enumerate(texts) if "(" in t), None)
     close_at = next((i for i in reversed(range(len(texts)))
                      if ")" in texts[i]), None)
+    if not any(texts) and len(runs) > 2:
+        # A BLANK line of three runs or more is the house line emptied
+        # (`set_cell(flatten=True)` does it): the brackets went with
+        # the text, the roles did not — first, last, and between them.
+        open_at, close_at = 0, len(runs) - 1
     fill: dict[int, str]
     if open_at is not None and close_at is not None \
             and close_at - open_at > 1:
@@ -1316,8 +1321,10 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
     stars), so they print raised whatever the cell held before. With
     `se`, the second line gets it — "(", se, ")" across three runs, or
     "(se)" in one — and a cell with ONE line gains a second, in the first
-    line's paragraph and run properties. Without `se`, a second line is
-    left as it was.
+    line's paragraph and run properties — unless the paragraph below it
+    is there and blank (never filled, or emptied by ``flatten``), which
+    is then the SE line and is written into. Without `se`, a second
+    line is left as it was.
 
     Upstreamed from Misconceptions' `write_cell` (W7, 2026-09-24), which
     `set_cell` could not replace: it wrote Tables 4-6, B1 and B2 with the
@@ -1357,10 +1364,19 @@ def set_result(xml: str, table: Table, row: int, col: int, number: str, *,
     if first is None:
         raise AnchorError(f"{where} has no run to write into")
     new_first = _fill_result(first.group(0), number, stars)
+    # The SE line: the second line that prints, or — in a cell with one
+    # printing line or none — the paragraph below the first that has a
+    # run to write into. That one is there and BLANK: a coefficient not
+    # estimated before, or an SE `flatten` emptied. Counting only lines
+    # that print, such a cell "had no second line", a new paragraph went
+    # in under the first and the blank one stayed below it: three
+    # paragraphs and a row one line taller (review of 2026-12-20).
+    second = lines[1] if len(lines) > 1 else next(
+        (m for m in PARA_RE.finditer(cell, first.end())
+         if _text_runs(m.group(0))), None)
     if se is None:
         new_tc = cell[:first.start()] + new_first + cell[first.end():]
-    elif len(lines) > 1:
-        second = lines[1]
+    elif second is not None:
         new_tc = (cell[:first.start()] + new_first
                   + cell[first.end():second.start()]
                   + _fill_se(second.group(0), se) + cell[second.end():])
