@@ -98,7 +98,17 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 CAPTION = re.compile(
     r"^\s*(?:Таблица|Табл\.|Table|Tab\.)\s*(\d+)\s*\.", re.IGNORECASE)
 #: a mention appears anywhere in prose, in any case — «в таблице 5», "Table 5"
-MENTION = re.compile(r"(?:таблиц\w*|table)\s*(\d+)", re.IGNORECASE)
+MENTION = re.compile(r"(?:таблиц\w*|tables?)\s*(\d+)", re.IGNORECASE)
+
+#: What carries a mention on to another number: "Tables 2 and 3",
+#: "2, 3 and 4", "2-4" (the dash an en or an em dash too). See
+#: :func:`_mentioned`.
+_DASHES = ("\u2013", "\u2014", "-")
+_MORE_RE = re.compile(
+    r"(?P<join>\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и)\s+|[\u2013\u2014-])"
+    r"(?P<n>[A-Za-z]?\d+)(?!\w|[.,]\d)", re.IGNORECASE)
+#: a range longer than this is a typing slip or a pair of page numbers
+_RANGE_MAX = 30
 #: the gap below a table block, in points — after the last note, or before the
 #: paragraph that resumes when the table has no note
 GAP_PT = 8.0
@@ -618,12 +628,53 @@ def _anchor(body: etree._Element, number: Label, owned: set[int],
     for el in body:
         if el.tag != W + "p" or id(el) in owned:
             continue
-        for m in mention.finditer(_text(el)):
-            # the caption's reading of the number, or "A1" never meets
-            # the sentence that introduces it
-            if _label(m.group(1)) == number:
+        text = _text(el)
+        for m in mention.finditer(text):
+            if number in _mentioned(text, m):
                 return el
     return None
+
+
+def _mentioned(text: str, m: re.Match[str]) -> list[Label]:
+    """Every table the mention `m` names: its own number, and the rest
+    of a list or range that number opens.
+
+    A pattern captures the number after the label and nothing more, so
+    in "Tables 2 and 3 report the main results" Table 3 was not
+    mentioned, and it went to stand under whichever later paragraph
+    said "Table 3" on its own (review, 2026-12-20).
+
+    Read narrowly, because a number that is NOT a member puts a table
+    under the wrong paragraph and nothing reports it:
+
+    * `and` / `и` joins: "2 and 3", "2, 3, and 4";
+    * a TIGHT dash is a range, upward and short — "2-4" is 2, 3 and 4,
+      while "Table 2 - 3 percent" is a clause;
+    * a bare comma joins only when the list goes on to one of those.
+      "In Table 2, 3 percent of households" is a count, and so, to this
+      reading, is the last number of "Tables 2, 3."
+
+    Numbers are read as the caption reads them (:func:`_label`), or
+    "A1" never meets the sentence that introduces it.
+    """
+    out = [_label(m.group(1))]
+    waiting: list[Label] = []       # after a bare comma: members if it goes on
+    pos = m.end(1)
+    while (more := _MORE_RE.match(text, pos)) is not None:
+        join, n = more.group("join").strip(), _label(more.group("n"))
+        if join == ",":
+            waiting.append(n)
+        else:
+            if join in _DASHES:
+                lo = (waiting or out)[-1]
+                if not (isinstance(lo, int) and isinstance(n, int)
+                        and lo < n <= lo + _RANGE_MAX):
+                    break
+                waiting.extend(range(lo + 1, n))
+            out += [*waiting, n]
+            waiting = []
+        pos = more.end()
+    return out
 
 
 def _landing(anchor: etree._Element, number: Label,

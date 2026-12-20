@@ -3686,3 +3686,58 @@ def test_a_keepNext_that_is_THERE_is_still_cleared_from_the_last_row():
     for para in (cell, note):
         assert para.find(f"{NS}pPr/{NS}keepNext") is None
         assert para.find(f"{NS}pPr/{NS}jc") is not None
+
+
+# ------------------- a table first mentioned in a LIST (review, 12-20) ---
+
+THREE = (P("Table 1. A") + TBL("a") + P("Table 2. B") + TBL("b")
+         + P("Table 3. C") + TBL("c") + P("Table 4. D") + TBL("d"))
+
+
+def _anchors(prose: str) -> dict:
+    _, rep = placement.place(parts(prose + THREE), fit=False, space=False)
+    return {pl.number: pl.anchor_text for pl in rep.placements}
+
+
+@pytest.mark.parametrize(("sentence", "members"), [
+    ("Tables 2 and 3 report the main results.", {2, 3}),
+    ("Tables 2, 3 and 4 report the main results.", {2, 3, 4}),
+    ("Tables 2, 3, and 4 report the main results.", {2, 3, 4}),
+    ("Tables 2–4 report the main results.", {2, 3, 4}),
+    ("Tables 2-4 report the main results.", {2, 3, 4}),
+    ("Tables 1, 3–4 report the main results.", {1, 3, 4}),
+])
+def test_every_member_of_a_LIST_is_mentioned_where_the_list_is(
+        sentence, members):
+    """The pattern captures the number after the label and nothing more,
+    so "Tables 2 and 3" was a mention of no table at all — the plural
+    was not the label — and Table 3 went to "Finally, Table 3 again",
+    pages after the sentence that introduces it."""
+    last = "Finally, Tables 1, 2, 3 and 4 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P("Robustness.") + P(last))
+
+    assert {n for n, text in anchors.items() if text == sentence} == members
+    assert {n for n, text in anchors.items() if text == last} == (
+        {1, 2, 3, 4} - members)
+
+
+def test_a_russian_list_is_read_the_same_way():
+    anchors = _anchors(P("В таблицах 2 и 3 приведены результаты.")
+                       + P("Наконец, таблица 3 ещё раз."))
+
+    assert anchors[3] == "В таблицах 2 и 3 приведены результаты."
+
+
+@pytest.mark.parametrize("sentence", [
+    "In Table 2, 3 percent of households are poor.",   # a count
+    "Table 2 has 3 columns.",
+    "Table 2 and 3.5 percent of the sample.",          # a decimal
+    "Tables 2, 3.",                                    # nothing joins on
+    "Table 2 – 3 percent in all.",                     # a clause's dash
+    "Tables 4–3 are reversed.",
+])
+def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
+    later = "Finally, Table 3 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[3] == later
