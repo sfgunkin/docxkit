@@ -29,6 +29,7 @@ from ._xml import (
     _own_children,
     cell_span,
     element_spans,
+    grid_before,
     grid_cols,
     live_properties,
     normalize_glyphs,
@@ -215,7 +216,11 @@ class Table:
         if row >= len(trs):
             raise AnchorError(f"table {self.index} has {len(trs)} rows, "
                               f"cannot read row {row}")
-        out, c = [], 0
+        # From the row's `w:gridBefore`, not from 0: a row can leave grid
+        # columns empty ahead of its first cell, and counted from 0 its
+        # cells were placed that many columns to the left of where they
+        # print (review of 2026-12-20).
+        out, c = [], grid_before(trs[row].group(0))
         for tc in cells_of(trs[row].group(0)):
             out.append(c)
             c += cell_span(tc.group(0))
@@ -244,14 +249,15 @@ class Table:
         width = len(grid_cols(body))
         rows = list(rows_of(body))
         if not width:                       # no tblGrid: take the widest row
-            width = max((sum(cell_span(tc.group(0))
-                             for tc in cells_of(tr.group(0)))
+            width = max((grid_before(tr.group(0))
+                         + sum(cell_span(tc.group(0))
+                               for tc in cells_of(tr.group(0)))
                          for tr in rows), default=0)
         carried: dict[int, str] = {}
         out: list[list[str]] = []
         for r, tr in enumerate(rows):
             row = [""] * width
-            col = 0
+            col = grid_before(tr.group(0))  # see `grid_columns`
             for tc, cell in zip(cells_of(tr.group(0)), self.rows[r],
                                 strict=True):
                 span = cell_span(tc.group(0))

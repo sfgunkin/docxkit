@@ -41,6 +41,7 @@ from ._xml import (
     cell_span,
     element_spans,
     escape_attr,
+    grid_before,
     grid_cols,
     live_properties,
     matching_close,
@@ -511,9 +512,14 @@ def _cell_walk(body: str, n: int) -> Iterable[
 
     Rows wider than the `n`-column grid are truncated — a malformed
     row's overflow cells are not mapped onto columns that do not exist.
+
+    A row starts at its own ``w:gridBefore`` (`_xml.grid_before`), which
+    is 0 for nearly every row and was taken to be 0 for all of them: a
+    row indented by one grid column had its cells measured, sized and
+    addressed one column to the left (review of 2026-12-20).
     """
     for tr in rows_of(body):
-        c = 0
+        c = grid_before(tr.group(0))
         for tc in cells_of(tr.group(0)):
             if c >= n:
                 break
@@ -1266,6 +1272,17 @@ def regrid(xml: str, table: Table) -> tuple[str, RegridReport]:
         raise AnchorError(f"table {table.index} has no tblGrid")
 
     n = len(grid)
+    offset = next((i for i, tr in enumerate(rows_of(body))
+                   if grid_before(tr.group(0))), None)
+    if offset is not None:
+        # Its spans say where its cells end only once the offset is
+        # added, and nothing below adds it: restated without it, the
+        # row would move left by the columns it skips.
+        raise AnchorError(
+            f"table {table.index}: row {offset} starts past the first "
+            f"grid column (w:gridBefore) - regrid reads every row from "
+            f"the left edge and would move it. Give the row a leading "
+            f"cell instead, then regrid")
     structs = _row_structure(body, n)
     canon = _canonical(structs)
     k = len(canon)

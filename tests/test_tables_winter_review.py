@@ -9,6 +9,7 @@ cell starts at — and not at the text alone.
 from __future__ import annotations
 
 import math
+import re
 
 import pytest
 from conftest import NS
@@ -241,3 +242,79 @@ def test_a_marker_that_is_not_the_whole_suffix_is_written_as_before():
     out, _ = tables.update(xml, only(xml), [[12.4]], col0=1)
 
     assert runs_of(out, 1, 1) == [("12.4a%", False)]
+
+
+# --- tables-5: a row that starts past the first grid column -----------------
+
+SKIP_ONE = '<w:gridBefore w:val="1"/><w:wBefore w:w="1000" w:type="dxa"/>'
+INDENTED = doc(tbl(
+    tr(tc("Variable name"), tc("Coef"), tc("SE")),
+    tr(tc("Age"), tc("0.12345"), tc("0.04711")),
+    tr(tc("0.99999"), tc("0.01234"), trpr=SKIP_ONE)))
+
+
+def test_grid_columns_and_grid_rows_start_a_row_at_its_gridBefore():
+    """`w:gridBefore` leaves grid columns empty ahead of the first cell.
+    `_xml.grid_before` read it and no walk here asked, so the row's
+    cells were placed one column to the left of where they print."""
+    table = only(INDENTED)
+
+    assert table.grid_columns(INDENTED, 1) == [0, 1, 2]
+    assert table.grid_columns(INDENTED, 2) == [1, 2]
+    assert table.grid_rows(INDENTED)[2] == ["", "0.99999", "0.01234"]
+
+
+def test_a_table_with_no_grid_is_as_wide_as_its_widest_row_gridBefore_in():
+    xml = doc(tbl(tr(tc("a"), tc("b")),
+                  tr(tc("c"), tc("d"), trpr=SKIP_ONE), grid=None))
+
+    assert only(xml).grid_rows(xml) == [["a", "b", ""], ["", "c", "d"]]
+
+
+def test_set_decimals_by_column_finds_the_cell_under_that_column():
+    out, report = tables.set_decimals(INDENTED, only(INDENTED), 2,
+                                      columns=[2])
+
+    assert only(out).rows == [["Variable name", "Coef", "SE"],
+                              ["Age", "0.12345", "0.05"],
+                              ["0.99999", "0.01"]]
+    assert report.changed == 2
+
+
+def test_booktabs_aligns_such_a_row_by_the_columns_it_stands_in():
+    out, _ = tables.booktabs(INDENTED, only(INDENTED),
+                             align=("left", "center", "right"))
+
+    def aligned(row: int) -> list[str]:
+        t = only(out)
+        cells = tables.cells_of(tables.rows_of(out[t.start:t.end])[row]
+                                .group(0))
+        return re.findall(r'<w:jc w:val="(\w+)"/>',
+                          "".join(c.group(0) for c in cells))
+
+    assert aligned(1) == ["left", "center", "right"]
+    assert aligned(2) == ["center", "right"]
+
+
+def test_fit_columns_measures_and_sizes_such_a_row_in_its_own_columns():
+    """The long number sits under "Coef", so that column is the one it
+    widens, and each cell is as wide as the column above it."""
+    out, report = tables.fit_columns(INDENTED, only(INDENTED))
+
+    widths = [c.new for c in report.columns]
+    assert report.columns[1].driver == "0.12345"
+    assert re.findall(r'<w:tcW w:w="(\d+)"', cell_xml(out, 2, 0)
+                      + cell_xml(out, 2, 1)) == [str(widths[1]),
+                                                 str(widths[2])]
+
+
+def test_regrid_REFUSES_a_table_with_such_a_row():
+    """Its spans say where its cells END only once the offset is added,
+    and a regrid that restated them without it would move the row."""
+    phantom = doc(tbl(
+        tr(tc("a", '<w:gridSpan w:val="2"/>'), tc("b")),
+        tr(tc("c", '<w:gridSpan w:val="2"/>'), tc("d")),
+        tr(tc("e"), tc("f"), trpr=SKIP_ONE)))
+
+    with pytest.raises(AnchorError, match=r"row 2.*w:gridBefore"):
+        tables.regrid(phantom, only(phantom))
