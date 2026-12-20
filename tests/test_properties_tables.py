@@ -294,7 +294,9 @@ def test_update_prints_the_number_it_was_given(xml, data):
         event(f"refused: {str(exc)[:40]}")
         return
     mark = tables.decimal_mark(cell for row in t.rows for cell in row)
-    printed = tables.read_all(out)[t.index].rows[r][c]
+    # A bracketed cell, "(0.05)", keeps its bracket since 2026-12-20, and
+    # `parse_number` reads a number only where the text STARTS with one.
+    printed = tables.read_all(out)[t.index].rows[r][c].lstrip("([")
     read = tables.parse_number(printed, decimal=mark)
     half_unit = 0.5 * 10 ** -_places(printed, mark)
     assert read is not None, f"{value!r} printed as {printed!r}"

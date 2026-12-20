@@ -175,3 +175,69 @@ def test_clone_row_REFUSES_a_table_with_tracked_changes():
 
     with pytest.raises(AnchorError, match="tracked changes"):
         tables.clone_row(xml, table, 1)
+
+
+# --- tables-4: the printed shape is more than what follows the number -------
+
+SHAPES = doc(tbl(
+    tr(tc("Var"), tc("Change"), tc("Coef"), tc("Share")),
+    tr(tc("Age"), tc("+0.32"), tc("0.250"), tc(p(r("12.3"), r("a", SUP)))),
+    tr(tc(""), tc("[0.038]"), tc("(0.047)"), tc("(a)"))), )
+
+
+def test_update_keeps_an_explicit_PLUS_sign():
+    """A column of changes prints its sign both ways; "+0.32" given 0.35
+    came back "0.35"."""
+    up, _ = tables.update(SHAPES, only(SHAPES), [[0.35]], col0=1)
+    down, _ = tables.update(SHAPES, only(SHAPES), [[-0.1]], col0=1)
+
+    assert only(up).rows[1][1] == "+0.35"
+    assert only(down).rows[1][1] == "-0.10"
+
+
+def test_update_keeps_the_BRACKET_a_standard_error_opens_with():
+    """A standard error on its own row is "(0.047)": no leading number,
+    so it was written by the no-shape fallback — "0.0512", brackets
+    gone and the precision the float's own."""
+    out, changes = tables.update(SHAPES, only(SHAPES), [[0.0391, 0.0512]],
+                                 row0=2, col0=1)
+
+    assert only(out).rows[2][1:3] == ["[0.039]", "(0.051)"]
+    assert [(c.old, c.new) for c in changes] == [("[0.038]", "[0.039]"),
+                                                 ("(0.047)", "(0.051)")]
+
+
+def test_update_from_the_same_data_leaves_a_bracketed_cell_alone():
+    out, changes = tables.update(SHAPES, only(SHAPES), [[0.038, 0.047]],
+                                 row0=2, col0=1)
+
+    assert (out, changes) == (SHAPES, [])
+
+
+def test_a_bracket_that_opens_no_number_is_still_no_shape():
+    out, _ = tables.update(SHAPES, only(SHAPES), [[0.5]], row0=2, col0=3)
+
+    assert only(out).rows[2][3] == "0.5"
+
+
+def test_update_leaves_a_raised_NOTE_MARKER_in_its_own_run():
+    """"12.3" with a superscript "a" given 12.4 read back "12.4a" — in
+    ONE plain run, the marker's own run emptied, so it printed full
+    size. Only stars were routed to the raised run."""
+    out, changes = tables.update(SHAPES, only(SHAPES), [[12.4]], col0=3)
+
+    assert runs_of(out, 1, 3) == [("12.4", False), ("a", True)]
+    assert [(c.old, c.new) for c in changes] == [("12.3a", "12.4a")]
+
+
+def test_a_marker_that_is_not_the_whole_suffix_is_written_as_before():
+    """The raised run is kept only when it IS what followed the number:
+    here "%" follows too, in a plain run, and one string cannot say
+    where it goes — the text lands in the first run, as it always did."""
+    xml = doc(tbl(tr(tc("Var"), tc("Share")),
+                  tr(tc("Age"), tc(p(r("12.3"), r("a", SUP), r("%")))),
+                  grid=2))
+
+    out, _ = tables.update(xml, only(xml), [[12.4]], col0=1)
+
+    assert runs_of(out, 1, 1) == [("12.4a%", False)]

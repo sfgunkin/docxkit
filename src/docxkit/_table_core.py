@@ -1099,14 +1099,49 @@ def _ensure_run(cell: str) -> str:
     return cell[:close] + run + cell[close:]
 
 
+def _keep_raised(para_xml: str, text: str, carried: str) -> str | None:
+    """`text` into the line with its raised marker left in its own run,
+    or None when the line is not that shape.
+
+    `carried` is what `update` kept from the old cell after its number.
+    When that is exactly what the line's superscript runs print — a note
+    marker, ``12.3`` with a raised ``a`` — the new number goes into the
+    plain run and those runs are not touched. Written through
+    `set_run_text` instead, the whole of ``12.4a`` landed in the plain
+    run and the marker's run was emptied: it printed full size, and the
+    cell read back right (review of 2026-12-20). Stars have had this
+    since `_fill_result`; nothing else that is raised did.
+    """
+    runs = _text_runs(para_xml)
+    at = next((i for i, m in enumerate(runs)
+               if not _is_superscript(m.group(0))), None)
+    if at is None:
+        return None
+    raised = [m for m in runs[at + 1:] if _is_superscript(m.group(0))]
+    marks = "".join(visible_text(m.group(0)) for m in raised)
+    if not marks or marks != carried.strip() or not text.endswith(marks):
+        return None
+    head = text[:len(text) - len(marks)]
+    out, last = [], 0
+    for i, m in enumerate(runs):
+        if m in raised:
+            continue
+        out += [para_xml[last:m.start()],
+                set_run_text(m.group(0), head if i == at else "")]
+        last = m.end()
+    return "".join(out) + para_xml[last:]
+
+
 def _write_text(cell: str, text: str, *, flatten: bool, raises: bool,
-                where: str) -> str:
+                where: str, carried: str = "") -> str:
     """One cell rewritten to `text` — the writer `set_cell`, `set_row` and
     `update` share (review of 2026-09-24: `c79bea3` fixed `set_cell` and
     left the other two writing every cell through `set_run_text`).
 
     `raises`: the table prints its stars as superscript, so a star run is
     cloned where the cell has none. See :func:`set_cell` for the rules.
+    `carried`: the suffix `update` kept from the old cell, so a raised
+    marker that is that suffix stays raised (:func:`_keep_raised`).
     """
     if text:
         cell = _ensure_run(cell)
@@ -1133,7 +1168,9 @@ def _write_text(cell: str, text: str, *, flatten: bool, raises: bool,
         # a line and blanked the one that printed — while the cell's text
         # read back right, so no gate saw it (BACKLOG S2, 2026-09-29). A
         # spacer below the line is left as it is too.
-        filled = set_run_text(target.group(0), text)
+        kept = _keep_raised(target.group(0), text, carried)
+        filled = kept if kept is not None else set_run_text(
+            target.group(0), text)
     else:
         filled = _fill_result(target.group(0), result.group(1),
                               result.group(2), clone=raises)
@@ -1655,14 +1692,15 @@ def _render_value(old: str, value: object, *,
     """`value` as this cell prints it.
 
     A number takes the OLD text's printed shape — decimal places and
-    decimal mark, thousands separators, the typographic minus, and any
-    suffix after the number (significance stars, ``%``, a bracketed
-    standard error) — so a regenerated 0.3171 lands in a cell showing
-    "0.32**" as "0.32**", not as a 16-digit float that torpedoes the
-    layout, and in a cell showing "0,32**" as "0,32**". Strings are
-    written verbatim; None empties the cell, and so does NaN, which is
-    how a DataFrame spells a missing value; an infinity is refused
-    (:func:`_missing_as_none`). `decimal` settles a
+    decimal mark, thousands separators, the typographic minus, an
+    explicit plus sign, the bracket it opens with (``(0.047)``,
+    ``[0.038]``) and any suffix after the number (significance stars,
+    ``%``, a bracketed standard error) — so a regenerated 0.3171 lands
+    in a cell showing "0.32**" as "0.32**", not as a 16-digit float
+    that torpedoes the layout, and in a cell showing "0,32**" as
+    "0,32**". Strings are written verbatim; None empties the cell, and
+    so does NaN, which is how a DataFrame spells a missing value; an
+    infinity is refused (:func:`_missing_as_none`). `decimal` settles a
     ``1,234``-shaped old value, as in :func:`parse_number`.
     """
     _check_decimal(decimal)
@@ -1678,8 +1716,7 @@ def _render_value(old: str, value: object, *,
         if math.isnan(value):
             return ""
         raise ValueError(f"cell value {value!r} is not a finite number")
-    old = old.strip()
-    shown = _leading(old)
+    opened, shown, suffix = _shape(old)
     if not shown:
         # the old cell shows no number to copy the shape of
         return f"{value:g}"
@@ -1694,7 +1731,32 @@ def _render_value(old: str, value: object, *,
     text = text.translate({ord(","): group, ord("."): mark})
     if "−" in shown:
         text = text.replace("-", "−")
-    return text + old[len(shown):]
+    if shown.startswith("+") and value > 0:
+        text = "+" + text
+    return opened + text + suffix
+
+
+#: The bracket a standard error, a p-value or a t-statistic opens with.
+_OPEN_BRACKET_RE = re.compile(r"[(\[]\s*")
+
+
+def _shape(old: str) -> tuple[str, str, str]:
+    """A cell's text as (opening bracket, number as printed, the rest).
+
+    The number is "" when the cell shows none, and then the other two
+    are too. The bracket is part of the shape: a standard error on its
+    own row is ``(0.047)``, which opens with no number at all, so it
+    was written by the no-shape fallback — ``0.0512`` for 0.0512,
+    brackets gone, at the float's own precision (review of 2026-12-20).
+    A bracket that opens no number, ``(a)``, is no shape.
+    """
+    old = old.strip()
+    opening = _OPEN_BRACKET_RE.match(old)
+    opened = opening.group(0) if opening else ""
+    shown = _leading(old[len(opened):])
+    if not shown:
+        return "", "", ""
+    return opened, shown, old[len(opened) + len(shown):]
 
 
 def _missing_as_none(value: object, where: str) -> object:
@@ -1802,7 +1864,9 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             edits.append((tr.start() + tc.start(), tr.start() + tc.end(),
                           _write_text(tc.group(0), new, flatten=flatten,
                                       raises=raises,
-                                      where=f"row {row0 + i} col {col0 + j}")))
+                                      where=f"row {row0 + i} col {col0 + j}",
+                                      carried=_shape(old)[2] if isinstance(
+                                          value, int | float) else "")))
 
     for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]
