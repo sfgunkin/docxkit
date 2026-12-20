@@ -129,3 +129,39 @@ def test_a_moved_note_that_KEPT_words_outside_the_insertion_is_not_this():
             + "</w:p>")
 
     assert moved_note_risks(_parts(body, {5: kept})) == []
+
+
+def test_a_NEW_note_beside_the_moved_one_is_not_at_risk():
+    """All insertion too, and nothing moved it: note 7's reference is an
+    ordinary insertion, so a reject removes the reference and the note
+    together. Only the note that travelled inside the move is named."""
+    redline = _moved(_shown("Data from the UN (2022)."))
+    body = redline["word/document.xml"].decode().replace(
+        "</w:body>", "<w:p>" + _wrap("ins", _shown("Added") + _ref(7), 78)
+        + "</w:p></w:body>")
+    notes = redline["word/footnotes.xml"].decode().replace(
+        "</w:footnotes>", '<w:footnote w:id="7"><w:p>'
+        + _wrap("ins", _shown("A new note."), 79)
+        + "</w:p></w:footnote></w:footnotes>")
+
+    (risk,) = moved_note_risks({"word/document.xml": body.encode(),
+                                "word/footnotes.xml": notes.encode()})
+
+    assert risk.startswith("note at risk: footnote 5 ")
+
+
+def test_only_a_label_with_SEVERAL_targets_is_a_retarget():
+    """Three links under one label to three anchors, and one link whose
+    label has the one target it always had. The first is the flattened
+    retarget, every anchor named; the second is an ordinary link and
+    says nothing."""
+    flattened = (_shown("Data from ") + _link("UN2019", "UN 2024")
+                 + _link("UN2024", "UN 2024") + _link("UN2022", "UN 2024")
+                 + _shown(" and ") + _link("WB2023", "World Bank 2023")
+                 + _shown("."))
+
+    moved, retarget = moved_note_risks(_moved(flattened))
+
+    assert moved.startswith("note at risk: footnote 5 moved ")
+    assert retarget.startswith("note at risk: footnote 5 links 'UN 2024' "
+                               "to UN2019 and UN2022 and UN2024 — ")
