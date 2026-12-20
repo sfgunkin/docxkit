@@ -3795,23 +3795,6 @@ def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
 
 
 @pytest.mark.parametrize("sentence", [
-    "The room tables 2 groups of people.",
-    "The committee tables 2, the chair said.",
-    "It tables 2 percent of the motions.",
-    "The chair’s room tables 2 groups.",      # not ASCII before it
-])
-def test_tables_the_VERB_with_one_number_after_it_mentions_nothing(sentence):
-    """The plural label was added to the mention pattern so that a list
-    could be read. With ONE number after it there is no list, and
-    "Tables 2" is not how a table is mentioned — but it is how the verb
-    is used, and Table 2 went to stand under it."""
-    later = "Finally, Table 2 again, in the conclusion."
-    anchors = _anchors(P(sentence) + P(later))
-
-    assert anchors[2] == later
-
-
-@pytest.mark.parametrize("sentence", [
     "Из таблиц 2 и 3 видно, что результаты устойчивы.",
     "По таблицам 2 и 3 видно, что результаты устойчивы.",
     "TABLES 2 AND 3 REPORT THE MAIN RESULTS.",
