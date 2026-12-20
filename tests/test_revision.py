@@ -4363,6 +4363,78 @@ def test_two_notes_gone_and_one_of_them_UNNAMEABLE_says_so(project):
         "1 more, unnamed — 3 footnotes before, 1 now"]
 
 
+# --- a note that went while another CAME (review of 2026-12-20) ---------
+#
+# The gate decided on `len(was) - len(now)`: LI7's shape — Word eats a
+# note with the paragraph it collapses — in a sitting where the author
+# also typed a new footnote counted zero, and `baseline` made the loss
+# permanent. The comment gate had the same net count until 2026-10-24.
+
+_EATEN = "The first note, on where the survey data come from."
+_KEPT = "The second note, on how the index is normalised."
+_TYPED = "Robustness to the 2019 wave is reported in the appendix."
+
+
+def test_a_note_EATEN_while_another_was_ADDED_is_still_a_loss(project):
+    write(project.prev, _notes_doc(_EATEN, _KEPT))
+    write(project.working, _notes_doc(_KEPT, _TYPED))
+
+    lost = revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev))
+
+    assert [(loss.kind, loss.what) for loss in lost] == [("footnote", _EATEN)]
+    with pytest.raises(HandbackLoss, match="first note"):
+        revision.baseline(project)
+
+
+def test_the_note_that_WENT_is_the_one_named_not_the_reworded_one(project):
+    """Three before and three now: one reworded where it stood, the
+    next one eaten, one typed after the last. Two old notes and one new
+    stand before `_KEPT`, and the new one is the reworded note by its
+    words — so the eaten one is the loss, though the reworded note's
+    old wording sorts first."""
+    write(project.prev, _notes_doc(_EATEN,
+                                   "An early note, on the sample of 2018.",
+                                   _KEPT))
+    write(project.working, _notes_doc(
+        "An early note, on the sample of 2019.", _KEPT, _TYPED))
+
+    lost = revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev))
+
+    assert [loss.what for loss in lost] == [_EATEN]
+
+
+def test_a_note_REWRITTEN_where_it_stood_is_not_a_loss(project):
+    """The note is prose an author edits, and a heavy edit between the
+    same two neighbours is still that note: its place is its reference.
+    LI7's blocked baseline (2026-08-15) is the reason the gate may not
+    read a rewording as a loss."""
+    write(project.prev, _notes_doc(
+        _KEPT, "Standard errors are clustered by region throughout.",
+        "A closing note."))
+    write(project.working, _notes_doc(
+        _KEPT, "Standard errors are clustered at the district level, "
+               "not by region, in every table of this section.",
+        "A closing note."))
+
+    assert revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev)) == []
+
+
+def test_a_reworded_note_that_MOVED_is_paired_by_its_words(project):
+    """The reference moved to another paragraph and a word changed:
+    another place, nearly the same words, the same note."""
+    moved = "Standard errors are clustered by region throughout."
+    write(project.prev, _notes_doc(moved, _KEPT, "A closing note."))
+    write(project.working, _notes_doc(
+        _KEPT, "A closing note.",
+        "Standard errors are clustered by district throughout."))
+
+    assert revision.losses(package.read_parts(project.working),
+                           package.read_parts(project.prev)) == []
+
+
 # --- a RE-LABELLED link is not a lost one (BACKLOG S3, 2026-08-19) ------
 #
 # `_links` keys a link by the (anchor, label) pair, which is right for

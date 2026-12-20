@@ -163,6 +163,32 @@ def test_the_batch_s_own_note_deletions_do_not_block_the_baseline(tmp_path):
         paper.working)
 
 
+def test_a_batch_that_CUT_one_note_and_ADDED_another_records_the_cut(
+        tmp_path):
+    """Seven notes before and seven after: counted, nothing went, so
+    nothing was recorded either — the ledger had no line for a note the
+    batch deleted (review of 2026-12-20). The cut is a loss the files
+    then prove the batch's own, and the baseline goes through."""
+    paper = _round(tmp_path, deleted=frozenset({2}), promote=False)
+    parts = package.read_parts(paper.batch)
+    added = "An eighth note, on the robustness checks of the appendix."
+    doc = parts["word/document.xml"].decode()
+    notes = parts["word/footnotes.xml"].decode()
+    parts["word/document.xml"] = doc.replace("</w:body>", para(_ins(
+        run("A new closing claim.") + _ref(8), 601)) + "</w:body>").encode()
+    parts["word/footnotes.xml"] = notes.replace(
+        "</w:footnotes>", '<w:footnote w:id="8"><w:p>'
+        + _ins(run(added), 602) + "</w:p></w:footnote></w:footnotes>").encode()
+    write(paper.batch, parts)
+    guard.stamp(paper.batch, base_sha256=guard.sha256(paper.prev))
+    revision.promote(paper)
+    _accept_all(paper)
+
+    report = revision.baseline(paper, log=False)
+
+    assert [loss.what for loss in report.deleted] == [NOTES[2]]
+
+
 def test_a_minus_Word_FLATTENED_in_a_kept_note_does_not_unexcuse_the_cuts(
         tmp_path):
     """Month_of_birth R41: one kept note's equation came back with U+2212
@@ -206,9 +232,9 @@ def test_a_REJECTED_deletion_reworded_does_not_cover_a_note_Word_ate(
     """The review's case against the first attempt. The author rejected
     the deletion of note 2 and reworded it; Word ate note 5. Counted,
     one note is missing and note 2's old text is gone, so the old code
-    paired that text with the batch's proposal and passed. WHICH note
-    the refusal names is `_lost_notes`' best effort — here it is note
-    2's old text — and the refusal is what matters."""
+    paired that text with the batch's proposal and passed. The refusal
+    is what matters; since 2026-12-20 it also names note 5, the one
+    with no counterpart, and not note 2's old wording."""
     paper = _round(tmp_path, deleted=frozenset({2}))
     parts = make_parts(_before(NOTES), footnotes=_footnotes(
         {**NOTES, 2: "Note 2, reworded by the author on reading it."}))
@@ -218,6 +244,7 @@ def test_a_REJECTED_deletion_reworded_does_not_cover_a_note_Word_ate(
         revision.baseline(paper, log=False)
 
     assert "lost 1 thing(s)" in str(caught.value)
+    assert NOTES[5][:40] in str(caught.value)
 
 
 def test_a_REJECTED_cut_whose_note_Word_ate_is_still_LOST(tmp_path):

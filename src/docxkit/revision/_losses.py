@@ -472,27 +472,41 @@ def _lost_notes(working: Parts,
 
     So the decision is made on the REFERENCE: a note whose marker is
     still in the body has not been lost, however much its wording
-    changed. Counting rather than matching ids, because Word renumbers
-    ids on save — that is the whole reason the ids cannot be trusted
-    here (see :func:`docxkit.renumber.footnotes`).
+    changed. Never by id, because Word renumbers ids on save — that is
+    the whole reason the ids cannot be trusted here (see
+    :func:`docxkit.renumber.footnotes`).
 
-    The text is still used, but only to SAY which note went: a
-    description for the reader, never the test.
+    **And not by the count alone**, which is what stood in for the
+    reference until 2026-12-20: ``len(was) - len(now)``. A note Word ate
+    in a sitting where the author also typed one counted zero, and
+    `baseline` made it permanent — the net count the comment gate was
+    cured of on 2026-10-24. So each old note is looked for
+    (:func:`_orphaned`): by its words, then by its PLACE among the notes
+    that came back word for word, then by most of its words anywhere.
+    One with no counterpart is the loss, however many notes there are
+    now. With nothing added that is the count, as before.
+
+    The text is still used to SAY which note went, and a note whose
+    wording another note still carries ("Ibid.") is counted and not
+    named.
     """
     out: list[Loss] = []
     for kind, part in (("footnote", FOOTNOTES), ("endnote", ENDNOTES)):
         was = _notes(prev, part, kind)
         now = _notes(working, part, kind)
-        gone = len(was) - len(now)
+        orphans = _orphaned([f.text for f in was], [f.text for f in now])
+        gone = len(orphans)
         if gone <= 0:
             continue
-        # which ones, best effort: the notes whose text no longer
-        # appears anywhere. A reworded note matches nothing either, so
-        # take only as many as the COUNT says are really missing, and
-        # say plainly when we cannot name them.
+        # which ones: the orphans first, then — best effort — the other
+        # notes whose text no longer appears anywhere. A note whose text
+        # IS still there cannot be told from its twin, so say plainly
+        # when we cannot name them.
         texts = Counter(f.text for f in now)
-        missing = [f.text for f in was if not texts[f.text]]
-        named = sorted(missing)[:gone]
+        first = sorted(text for text in orphans if not texts[text])
+        rest = Counter(f.text for f in was if not texts[f.text])
+        rest.subtract(first)
+        named = (first + sorted((+rest).elements()))[:gone]
         out += [Loss(kind, text) for text in named]
         if len(named) < gone:
             out.append(Loss(kind,
@@ -500,6 +514,61 @@ def _lost_notes(working: Parts,
                             f"{len(was)} {kind}s before, {len(now)} now",
                             count=gone - len(named)))
     return out
+
+
+#: The share of its words a note must keep to be the same note in
+#: ANOTHER place. Word tokens, so punctuation and a changed number do
+#: not count against it: two unrelated notes of these papers share a
+#: fifth of their words at most ("the", "of", "is"), and a note with one
+#: word changed keeps nine tenths. In its own place no share is asked.
+_SAME_NOTE = 0.6
+
+
+def _orphaned(was: Sequence[str], now: Sequence[str]) -> list[str]:
+    """The notes of `was` no note of `now` stands for, by their text.
+
+    A note that came back word for word is itself, wherever it stands.
+    Of the rest, an old and a new note are one note when they stand in
+    the same PLACE — after the same number of word-for-word notes, which
+    is where the reference is, since Word writes the notes in reference
+    order — or keep :data:`_SAME_NOTE` of their words. Paired off best
+    match first, one for one.
+
+    The residue, and it is the old defect in its last corner: a note
+    eaten and another typed between the same two unchanged notes read
+    as one note reworded.
+    """
+    def unmatched(texts: Sequence[str],
+                  others: Sequence[str]) -> list[tuple[int, str]]:
+        spare, kept = Counter(others), 0
+        out: list[tuple[int, str]] = []
+        for text in texts:
+            if spare[text] > 0:
+                spare[text] -= 1
+                kept += 1
+            else:
+                out.append((kept, text))
+        return out
+
+    old, new = unmatched(was, now), unmatched(now, was)
+    if not old or not new:
+        return [text for _place, text in old]
+    words = [re.findall(r"\w+", text.lower()) for _place, text in old + new]
+    pairs: list[tuple[float, bool, int, int]] = []
+    for i, (place, _text) in enumerate(old):
+        for j, (there, _other) in enumerate(new):
+            share = SequenceMatcher(None, words[i], words[len(old) + j],
+                                    autojunk=False).ratio()
+            if place == there or share >= _SAME_NOTE:
+                pairs.append((share, place == there, i, j))
+    met: set[int] = set()
+    taken: set[int] = set()
+    for _share, _here, i, j in sorted(pairs, key=lambda p: (-p[0], not p[1],
+                                                            p[2], p[3])):
+        if i not in met and j not in taken:
+            met.add(i)
+            taken.add(j)
+    return [text for i, (_place, text) in enumerate(old) if i not in met]
 
 
 #: The kinds a batch can propose deleting, so the only ones
