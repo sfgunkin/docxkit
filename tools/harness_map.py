@@ -384,7 +384,12 @@ HARNESS: dict[str, list[str]] = {
                             "tests/test_tracked_stages.py",
                             "tests/test_cli_revision.py",
                             "tests/test_parts_gaps.py",
-                            "tests/test_value_types.py"],
+                            "tests/test_value_types.py",
+                            # 2026-12-21: the people-registry pass is
+                            # tested where the registry is — its one
+                            # survivor (`_step_people`'s loop) was killed
+                            # by a test this entry did not run
+                            "tests/test_authors.py"],
     # 2026-11-19: the repair is reached from `tracked.build` (Word) and
     # pinned on its own, on Compare's R19 shape
     "_tracked_replant.py": ["tests/test_tracked_replant.py",

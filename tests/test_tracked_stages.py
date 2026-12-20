@@ -710,3 +710,184 @@ def test_what_the_accept_CANNOT_keep_is_a_warning_line_each(
         f"  WARNING: {note}" for note in report.display_lost]
     assert [s for s in warned if "bookmark" in s] == [
         f"  WARNING: {note}" for note in report.accepted_extras]
+
+
+# ---------------------------------- the repairs, read one pass at a time
+
+
+def _step(name: str) -> tracked.Repair:
+    return next(r for r in tracked.REPAIRS + tracked.AFTER_GATES
+                if r.name == name)
+
+
+def _revision_ids(parts: dict[str, bytes]) -> list[str]:
+    import re
+    return [i for name in sorted(parts) if name.endswith(".xml")
+            for i in re.findall(r'<w:(?:ins|del) w:id="(\d+)"',
+                                parts[name].decode("utf-8"))]
+
+
+@pytest.mark.parametrize(("in_body", "in_footnotes"), [(4, 5), (5, 4)],
+                         ids=["the highest id in a LATER part",
+                              "the highest id in an EARLIER part"])
+def test_a_hoisted_link_takes_ids_NO_other_part_of_the_package_uses(
+        in_body, in_footnotes):
+    """The hoist splits a tracked change round its link and each new
+    piece needs a revision id; `lint` refuses one used twice anywhere in
+    the package. So every OTHER part is read for the ids it holds —
+    the body before the endnotes and the footnotes after them — while a
+    picture, which is not XML at all, is not read. The part with the
+    link is neither first nor last, and the body holds none."""
+    from conftest import ins, notes
+
+    from docxkit._xml import hoist_links_out_of_tracked
+
+    linked = (f'<w:ins w:id="3" {_STAMP}>{run("See ", preserve=True)}'
+              + _link(run("Smith 2020")) + run(".") + "</w:ins>")
+    picture = b"\x89PNG\r\n\x1a\n\xff\xfe\x00IHDR"
+    parts = make_parts(
+        para(run("Body ", preserve=True), ins("text", rid=in_body)),
+        extra={"word/endnotes.xml": notes(
+                   "endnotes", f'<w:endnote w:id="1">{para(linked)}'
+                   "</w:endnote>"),
+               "word/footnotes.xml": notes(
+                   "footnotes", '<w:footnote w:id="1">'
+                   + para(ins("a note", rid=in_footnotes))
+                   + "</w:footnote>")})
+    parts["word/media/image1.png"] = picture
+    round_ = dataclasses.replace(_round("x"), parts=parts)
+    before = dict(parts)
+
+    tracked._repair(round_, (_step("hoist links"),))
+
+    assert round_.report.hoisted_links == [
+        "word/endnotes.xml: 1 link(s) Compare wrote inside a tracked "
+        "change, now wrapped around it"]
+    assert round_.report.repair_breaks == []
+    ids = _revision_ids(parts)
+    assert len(ids) == 5 and len(set(ids)) == 5, ids
+    hoisted = parts["word/endnotes.xml"].decode("utf-8")
+    assert hoist_links_out_of_tracked(hoisted) == (hoisted, 0)
+    assert {n for n in parts if parts[n] != before[n]} == {
+        "word/endnotes.xml"}
+
+
+@pytest.mark.parametrize(("step", "math", "broken"), [
+    ("restore math glyphs", "a−c", True),
+    ("carry properties", "a−b", True),
+    ("restore math glyphs", "a−b", False),
+], ids=["another LETTER is not a glyph Word downgrades",
+        "only the glyph restore is excused a glyph",
+        "the restore itself"])
+def test_the_GLYPH_excuse_is_one_pass_s_and_covers_glyphs_only(
+        step, math, broken):
+    """The glyph restore turns the hyphen Word wrote back into a minus
+    sign, which changes an equation's characters — its one job, and
+    excused by its own invariant. No other pass is excused it, and the
+    excuse covers Word's downgrades, not whatever else the equation
+    says: a pass that came back with `c` where `b` stood broke it."""
+    def body(maths: str) -> str:
+        return para(run("Prices fell by "), "<m:oMath><m:r><m:t>"
+                    f"{maths}</m:t></m:r></m:oMath>")
+
+    assert _breaks(_rewritten(body("a-b")), _keeps(step),
+                   word_document=body(math)) is broken
+
+
+def test_the_CARRY_may_change_a_footer_and_must_keep_the_body():
+    """Putting back the headers and footers Compare dropped is what the
+    carry is for, so it keeps the BODY's words and is not measured on
+    the furniture it restores — every other pass is."""
+    footer = ('<w:ftr xmlns:w="http://schemas.openxmlformats.org/'
+              'wordprocessingml/2006/main">{}</w:ftr>')
+    was = {"word/footer3.xml": footer.format(para(run("Page")))}
+    now = footer.format(para(run("Working paper 2026")))
+    carry = _keeps("carry parts")
+
+    assert not _breaks(_rewritten(para(run("Body.")), **was), carry,
+                       word_footer3=now)
+    assert _breaks(_rewritten(para(run("Body.")), **was),
+                   _keeps("carry properties"), word_footer3=now)
+    assert _breaks(_rewritten(para(run("Body.")), **was), carry,
+                   word_document=para(run("Another body.")))
+
+
+def test_a_READER_that_wrote_back_the_SAME_bytes_changed_nothing():
+    """A part is changed when its bytes are, not when it is another
+    object: a pass that decodes a part, finds nothing to do and encodes
+    it again has kept the package."""
+    round_ = _round("Text.")
+
+    def rewrites(run_: tracked._Round) -> None:
+        for name, blob in list(run_.parts.items()):
+            run_.parts[name] = blob.decode("utf-8").encode("utf-8")
+            assert run_.parts[name] is not blob
+
+    tracked._repair(round_, (tracked.Repair("reader", rewrites, "nothing"),))
+
+    assert round_.report.repair_breaks == []
+
+
+def test_a_READER_that_wrote_MANY_parts_is_shown_the_first_four():
+    """Enough names to find the pass by, on one line: seven parts
+    written, four of them listed, in the order a package lists them."""
+    round_ = _round("Text.")
+
+    def writes(run_: tracked._Round) -> None:
+        for n in (7, 5, 3, 1, 6, 4, 2):
+            run_.parts[f"customXml/item{n}.xml"] = b"<x/>"
+
+    tracked._repair(round_, (tracked.Repair("reader", writes, "nothing"),))
+
+    assert round_.report.repair_breaks == [
+        "reader changed the package (customXml/item1.xml, "
+        "customXml/item2.xml, customXml/item3.xml, customXml/item4.xml), "
+        "which it declares it keeps"]
+
+
+def _note_space_round(gap: str, said: list[str], *,
+                      whitespace: bool) -> tracked._Round:
+    """Compare's redline of a full stop moved in front of a note mark,
+    for a clean copy that has `gap` after the mark."""
+    from test_tracked_gates import MARK, _compare_output
+
+    original = make_parts(para(run("(Latre 2017)"), MARK,
+                               run(". Japan suspended.", preserve=True)))
+    clean = make_parts(para(run("(Latre 2017)."), MARK,
+                            run(f"{gap}Japan suspended.", preserve=True)))
+    return dataclasses.replace(
+        _round("x"), parts=make_parts(_compare_output()), original=original,
+        revised=clean, say=said.append, whitespace=whitespace)
+
+
+def test_a_returned_note_space_is_SAID_with_whose_doing_it_was():
+    """The build changed the redline; the line says what and that the
+    deletion was Compare's, not the author's edit."""
+    said: list[str] = []
+    round_ = _note_space_round(" ", said, whitespace=True)
+
+    tracked._repair(round_, (_step("return note spaces"),))
+
+    assert round_.report.returned_spaces == [
+        "returned the space after a note mark, before 'Japan'"]
+    assert said == ["  returned the space after a note mark, before 'Japan' "
+                    "(Compare deleted it with the full stop)"]
+    assert round_.report.repair_breaks == []
+
+
+@pytest.mark.parametrize(("whitespace", "returned"), [(True, 0), (False, 1)],
+                         ids=["an exact build", "a whitespace-blind build"])
+def test_the_space_is_judged_the_way_the_BUILD_compares(whitespace,
+                                                        returned):
+    """A space is given back only when the accepted text then matches
+    the clean copy, and "matches" is the build's own comparison. The
+    clean copy has TWO spaces after the mark: one returned is the clean
+    copy to a build that folds whitespace, and still not it to a build
+    that compares exactly, which leaves Compare's redline alone."""
+    said: list[str] = []
+    round_ = _note_space_round("  ", said, whitespace=whitespace)
+
+    tracked._repair(round_, (_step("return note spaces"),))
+
+    assert len(round_.report.returned_spaces) == returned
+    assert len(said) == returned

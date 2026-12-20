@@ -2422,6 +2422,24 @@ def test_a_duplicate_an_input_ALREADY_HELD_twice_is_that_inputs(
                     f"{which} input: {dropped}"], said
 
 
+@pytest.mark.parametrize(("in_base", "in_revised", "source"), [
+    (3, 0, "already held twice by the baseline input"),
+    (0, 3, "already held twice by the revised input"),
+    (2, 1, "present in BOTH inputs"),
+])
+def test_FEWER_copies_than_the_inputs_hold_is_not_the_build_writing_one(
+        sources, in_base, in_revised, source):
+    """The build wrote a copy only when the redline holds MORE than the
+    inputs explain. Three copies between the inputs and two in the
+    redline is Compare carrying fewer than it was given: nothing was
+    written, and the math pass is not named."""
+    note = "Check this number against Table 3."
+    dropped, said = _dedupe(sources[0], base=(note,) * in_base,
+                            revised=(note,) * in_revised)
+
+    assert said == [f"  de-duplicated a comment {source}: {dropped}"], said
+
+
 def test_two_notes_sharing_SIXTY_characters_are_not_one(sources):
     """The report names a note by its first sixty characters; the
     provenance must not. A baseline comment that BEGINS like the
