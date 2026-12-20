@@ -519,13 +519,21 @@ def _opens_as_caption(text: str, caption: str) -> bool:
 
 
 def _captions_named(xml: str, caption: str) -> list[re.Match[str]]:
-    """Every paragraph in caption FORM for the label and number
-    `caption` names — ``Table 4: Robustness`` for ``"Table 4."``.
+    """Every paragraph that HOLDS `caption` and is in caption form for
+    the label and number it names.
 
     Empty when `caption` does not read as a label and a number: then
     there is nothing to compare, and the caller falls back to its own
     rule. For a writer that must find THE caption paragraph and may not
     take a sentence that mentions it (`_table_layout._keep_with_table`).
+
+    Holding the string comes first. Read as label and number alone,
+    ``"Table 3. Robustness"`` named every "Table 3", and with the
+    caption written "Appendix Table 3. Robustness" — a word before the
+    label, so not in caption form — the one paragraph of that form was
+    "Table 3. Main results": the wrong caption, taken without an error
+    (recheck of 2026-12-20). The form only chooses AMONG the paragraphs
+    that say what the caller said.
     """
     asked = _ASKED_RE.match(caption)
     if asked is None:
@@ -533,8 +541,10 @@ def _captions_named(xml: str, caption: str) -> list[re.Match[str]]:
     pattern = caption_re()
     out = []
     for m in PARA_RE.finditer(xml):
-        hit = pattern.match(visible_text(m.group(0)).strip())
-        if hit is not None and (hit.group(1), hit.group(2)) == asked.groups():
+        text = visible_text(m.group(0))
+        hit = pattern.match(text.strip())
+        if (caption in text and hit is not None
+                and (hit.group(1), hit.group(2)) == asked.groups()):
             out.append(m)
     return out
 

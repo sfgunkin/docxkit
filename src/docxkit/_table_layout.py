@@ -2349,15 +2349,19 @@ def _keep_with_table(xml: str, caption: str) -> tuple[str, bool]:
 
     **A paragraph that is THE caption wins over one that mentions it.**
     The rule here was "exactly one paragraph contains the string", and
-    house style defeats it both ways: "… as shown in Table 3." above
-    "Table 3. …" is two, so the table `by_caption` had just returned was
-    refused; and with the caption written "Table 4: …", the only
-    paragraph containing "Table 4." is the sentence, which took the
-    `keepNext` and left the caption without one (review of 2026-12-20).
-    So when exactly one paragraph is in caption form for the label and
-    number asked (`_table_core._captions_named`), it is the caption.
-    Otherwise — a unique phrase from the caption, a custom label — the
-    containing rule decides, as before.
+    house style defeats it: "… as shown in Table 3." above "Table 3. …"
+    is two, so the table `by_caption` had just returned was refused
+    (review of 2026-12-20). So when exactly one of the paragraphs that
+    contain the string is in caption form for the label and number
+    asked (`_table_core._captions_named`), it is the caption. Otherwise
+    — a unique phrase from the caption, a custom label, a caption with
+    a word before its label — the containing rule decides, as before.
+
+    Only among the paragraphs that contain the string. Asked for
+    "Table 4." where the caption reads "Table 4: …", the sentence that
+    ends "… Table 4." is still the one taken: choosing by label and
+    number alone is what picked "Table 3. Main results" for
+    "Table 3. Robustness". Spell the caption as the paper does.
     """
     hits = _captions_named(xml, caption)
     if len(hits) != 1:

@@ -635,19 +635,46 @@ def test_a_caption_cross_referenced_in_prose_is_still_ONE_caption(writer):
     assert kept(out) == ["Table 3. Age-friendliness by country"]
 
 
-def test_house_keeps_the_CAPTION_and_not_the_sentence_that_mentions_it():
-    """The silent half: the caption is written "Table 4: …", so the only
-    paragraph containing "Table 4." is the sentence — which got the
-    keepNext, with `report.caption` True and the caption left to part
-    from its table."""
+PREFIXED = ["Appendix Table 3. Robustness",
+            "Supplementary Table 3. Robustness",
+            "Online Appendix Table 3. Robustness",
+            "Panel B of Table 3. Robustness", "Notes to Table 3. Robustness",
+            "Продолжение: Table 3. Robustness"]
+
+
+@pytest.mark.parametrize("writer", [tables.house, tables.keep_together])
+@pytest.mark.parametrize("appendix", PREFIXED)
+def test_the_callers_OWN_words_decide_which_caption_it_named(writer, appendix):
+    """The string is in one paragraph of the document, and that is not
+    the one in caption form for "Table 3": a word stands in front of the
+    label. The first version of the tables-12 fix read only the label
+    and the number out of the string, found "Table 3. Main results" and
+    put the keepNext there — the wrong caption, with no error. A
+    paragraph in caption form counts only if it holds what was asked."""
+    xml = doc(p(r("Table 3. Main results")), SMALL, p(r("Some prose.")),
+              p(r(appendix)), SMALL)
+    last = tables.read_all(xml)[-1]
+
+    out, _ = writer(xml, last, caption="Table 3. Robustness")
+
+    assert [visible_text(m.group(0)) for m in PARA_RE.finditer(out)
+            if "<w:keepNext/>" in m.group(0) and "Table 3" in m.group(0)
+            ] == [appendix]
+
+
+def test_a_caption_spelled_otherwise_than_asked_is_not_guessed_at():
+    """Asked for "Table 4." where the caption reads "Table 4: …", the one
+    paragraph holding the string is the sentence, and it is taken, as
+    before the review: reading the label and number alone is what chose
+    the wrong caption above. Spell the caption as the paper does."""
     xml = doc(p(r("Estimates are in Table 4.")),
               p(r("Table 4: Robustness")), SMALL)
 
-    out, report = tables.house(xml, tables.by_caption(xml, "Table 4"),
-                               caption="Table 4.")
+    asked, _ = tables.house(xml, only(xml), caption="Table 4.")
+    spelled, _ = tables.house(xml, only(xml), caption="Table 4:")
 
-    assert kept(out) == ["Table 4: Robustness"]
-    assert report.caption is True
+    assert kept(asked) == ["Estimates are in Table 4."]
+    assert kept(spelled) == ["Table 4: Robustness"]
 
 
 def test_a_caption_given_by_a_unique_part_of_its_text_is_found_as_before():
