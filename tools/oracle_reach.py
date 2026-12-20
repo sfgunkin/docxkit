@@ -104,12 +104,11 @@ EXEMPT: dict[str, str] = {
                          "batch, baseline, ledger and verdicts; a corpus "
                          "of manuscripts has none of them, and "
                          "tests/test_revision*.py run it end to end",
-    "docxkit.hygiene:renumbered_furniture": "read by `revision validate` "
-                                            "alone (exempt above): a batch "
-                                            "against its baseline, which "
-                                            "no corpus document pairs; "
-                                            "tests/test_parts_gaps.py "
-                                            "holds it",
+    # in the furniture half of `hygiene` since 2026-12-20
+    "docxkit._hygiene_furniture:renumbered_furniture": (
+        "read by `revision validate` alone (exempt above): a batch "
+        "against its baseline, which no corpus document pairs; "
+        "tests/test_parts_gaps.py holds it"),
     "docxkit.equations:inline": "builds OMML from LaTeX the caller "
                                 "supplies, through Office's XSL; no "
                                 "manuscript holds its input, and the "

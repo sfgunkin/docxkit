@@ -507,14 +507,42 @@ claims = [
   { was = 'after = flats[first + 1] if first + 1 < len(flats) else ""', line = 'after = flats[first + 1] if first + 1 != len(flats) else ""', why = "`first` indexes `flats`, so `first + 1` is never past `len(flats)`, and `!=` holds exactly where `<` does." },
 ]
 
-["hygiene.py"]
+# `hygiene.py` became six halves on 2026-12-20 and is a facade with nothing
+# to mutate. Its claims are below, each under the half that holds its line,
+# word for word and in the order they had: the lines moved, the arguments
+# did not.
+
+["_hygiene_parts.py"]
 claims = [
-  { was = 'if out != text:', line = 'if out is not text:', why = "An equal string written back encodes to the same bytes, so writing when the two are different objects that compare equal changes nothing in `parts`." },
+  { was = 'if fixed != xml:', line = 'if fixed is not xml:', why = "Every caller of `_put_back` decoded `xml` from the part's bytes as strict UTF-8 (`text_parts` in `_drop_comment_anchors` and `smarten_parts`, a plain `decode` in `strip_parts`), so an equal string that is another object encodes back to those very bytes, and writing it changes nothing in `parts`." },
+]
+
+["_hygiene_furniture.py"]
+claims = [
+  { was = 'if not _is_rels(n) and held_by.get(n) in parts', line = 'if  _is_rels(n) and held_by.get(n) in parts', why = "No restored part can be an orphan by this test. Each one whose holding rels part is in the package got its relationship in the loop above, and a rels part is the target of no relationship, so the set is empty with the test read either way." },
+  { was = 'if lo <= m.start() < hi), None)', line = 'if lo < m.start() < hi), None)', why = "A reference cannot start at its section's first offset, where `<w:sectPr` is, so `lo < m.start()` holds exactly where `lo <= m.start()` does." },
+  { was = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count=1)''', line = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count= 0)''', why = "`stale` is one reference element, and XML forbids an attribute written twice, so it carries at most one `w:type` and removing the first removes them all." },
+  { was = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count=1)''', line = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count= 2)''', why = "`stale` is one reference element, and XML forbids an attribute written twice, so it carries at most one `w:type` and removing the first removes them all." },
+  { was = 'f"<w:{kind}Reference{was}", 1)', line = 'f"<w:{kind}Reference{was}", 2)', why = "The stale reference's text names its own element once, at its start, so replacing the first `<w:…Reference` and replacing two are the same edit." },
+]
+
+["_hygiene_settings.py"]
+claims = [
   { was = 'body = (opened.end(), shut if shut != -1 else len(xml))', line = 'body = (opened.end(), shut if shut > -1 else len(xml))', why = "`rfind` answers -1 or an index, so `> -1` holds exactly where `!= -1` does." },
   { was = 'body = (opened.end(), shut if shut != -1 else len(xml))', line = 'body = (opened.end(), shut if shut is not -1 else len(xml))', why = "-1 is inside CPython's cached small-int range and `rfind` returns that object, so identity and equality agree here." },
   { was = 'body = (opened.end(), shut if shut != -1 else len(xml))', line = 'body = (opened.end(), shut if shut < -1 else len(xml))', why = "Never true, so the bound is always the end of the text. That differs from `shut` only if the insertion point could lie past `</w:settings>`, and the point is taken from elements found inside the settings element, all before its closing tag, so `min(after, before)` comes out the same." },
+  { was = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) != -1]', line = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) > -1]', why = "`str.find` answers -1 or an index, so `> -1` holds exactly where `!= -1` does." },
+  { was = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) != -1]', line = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) is not -1]', why = "-1 is inside CPython's cached small-int range and `str.find` returns that object for a miss, so identity and equality agree here." },
+]
+
+["_hygiene_comments.py"]
+claims = [
   { was = 'return f"{key[0]}: {key[1][:60]}"', line = 'return f"{key[0]}: {key[1][: 59]}"', kind = "cosmetic", why = "How much of a dropped note the report line quotes. Sixty characters is a judgement about a hint in a log line, and a test pinning fifty-nine or sixty-one would pin a number nobody chose carefully." },
   { was = 'return f"{key[0]}: {key[1][:60]}"', line = 'return f"{key[0]}: {key[1][: 61]}"', kind = "cosmetic", why = "How much of a dropped note the report line quotes. Sixty characters is a judgement about a hint in a log line, and a test pinning fifty-nine or sixty-one would pin a number nobody chose carefully." },
+]
+
+["_hygiene_typography.py"]
+claims = [
   { was = 'visible_text(cells[-1]).strip())))', line = 'visible_text(cells[+1]).strip())))', why = "`len(cells) == 2` is tested first in the same expression, so `cells` holds exactly two cells here and `cells[-1]` is `cells[+1]`." },
   { was = 'visible_text(cells[-1]).strip())))', line = 'visible_text(cells[1]).strip())))', why = "`len(cells) == 2` is tested first in the same expression, so `cells` holds exactly two cells here and `cells[-1]` is `cells[1]`." },
   { was = '''"<w:spacing", f'<w:spacing w:before="{twentieths}"', 1)''', line = '''"<w:spacing", f'<w:spacing w:before="{twentieths}"', 2)''', why = "`stripped` is one `w:spacing` tag, which holds its own name once, so replacing the first occurrence and replacing two are the same edit." },
@@ -527,19 +555,6 @@ claims = [
   { was = 'for m, new in sorted(zip(wts, out_texts, strict=True),', line = 'for m, new in sorted(zip(wts, out_texts, strict=False),', why = "`out_texts` gets one entry for each of `decoded`, which has one for each of `wts`, so the two are always the same length and `strict` has nothing to catch." },
   { was = 'key=lambda pair: -pair[0].start()):', line = 'key=lambda pair: ~pair[0].start()):', why = "`~x` is `-x - 1`, which orders the start offsets exactly as `-x` does." },
   { was = 'total.unbalanced += [snippet if where == "document"', line = 'total.unbalanced += [snippet if where <= "document"', why = "`where` is a TEXT_PARTS name with its folder and suffix removed, `document`, `footnotes` or `endnotes`, and none sorts below `document`, so `<=` holds exactly where `==` does." },
-  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) <= 1 and next(iter(texts)) != plain}', why = "Every set in the map is created by `setdefault` and given an element at once, so none is empty and `<= 1` holds exactly where `== 1` does." },
-  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) == 1 and next(iter(texts)) > plain}', why = "A spelling first differs from its downgraded form at a glyph the downgrade flattened, and every glyph sorts above what it flattens to, so `>` holds exactly where `!=` does." },
-  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) == 1 and next(iter(texts)) is not plain}', why = "A spelling with no glyph downgrades through `str.replace` calls that find nothing, which CPython answers with the same object, and the set and the key both keep the first object added: the one spelling is the key exactly when the two are equal." },
-  { was = 'if back is None or back == built or len(back) != len(built):', line = 'if back is None or back == built or len(back) < len(built):', why = "Every entry of MATH_DOWNGRADES is one character for one, which `test_every_DOWNGRADE_is_one_character_for_one` pins, so the two lengths are always equal and `<` never holds, as `!=` never does." },
-  { was = 'if back is None or back == built or len(back) != len(built):', line = 'if back is None or back == built or len(back) > len(built):', why = "Every entry of MATH_DOWNGRADES is one character for one, which `test_every_DOWNGRADE_is_one_character_for_one` pins, so the two lengths are always equal and `>` never holds, as `!=` never does." },
-  { was = 'if not _is_rels(n) and held_by.get(n) in parts', line = 'if  _is_rels(n) and held_by.get(n) in parts', why = "No restored part can be an orphan by this test. Each one whose holding rels part is in the package got its relationship in the loop above, and a rels part is the target of no relationship, so the set is empty with the test read either way." },
-  { was = 'if lo <= m.start() < hi), None)', line = 'if lo < m.start() < hi), None)', why = "A reference cannot start at its section's first offset, where `<w:sectPr` is, so `lo < m.start()` holds exactly where `lo <= m.start()` does." },
-  { was = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count=1)''', line = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count= 0)''', why = "`stale` is one reference element, and XML forbids an attribute written twice, so it carries at most one `w:type` and removing the first removes them all." },
-  { was = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count=1)''', line = '''re.sub(r'\s*w:type="[^"]*"', "", stale.group(0), count= 2)''', why = "`stale` is one reference element, and XML forbids an attribute written twice, so it carries at most one `w:type` and removing the first removes them all." },
-  { was = 'f"<w:{kind}Reference{was}", 1)', line = 'f"<w:{kind}Reference{was}", 2)', why = "The stale reference's text names its own element once, at its start, so replacing the first `<w:…Reference` and replacing two are the same edit." },
-  { was = 'if fixed != xml:', line = 'if fixed is not xml:', why = "Every caller of `_put_back` decoded `xml` from the part's bytes as strict UTF-8 (`text_parts` in `_drop_comment_anchors` and `smarten_parts`, a plain `decode` in `strip_parts`), so an equal string that is another object encodes back to those very bytes, and writing it changes nothing in `parts`." },
-  { was = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) != -1]', line = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) > -1]', why = "`str.find` answers -1 or an index, so `> -1` holds exactly where `!= -1` does." },
-  { was = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) != -1]', line = 'return [at for tag in tags if (at := xml.find(f"<w:{tag}")) is not -1]', why = "-1 is inside CPython's cached small-int range and `str.find` returns that object for a miss, so identity and equality agree here." },
   { was = 'inner = element[element.index(">") + 1:element.rindex("</")]', line = 'inner = element[element.index(">") * 1:element.rindex("</")]', why = "An argument from the CODE. `element` is one whole element, so its open tag holds exactly one `<`, at 0. Every variant starts the slice inside that tag — at the `>`, one before it, halfway through — or (`^ 1`, `| 1` at an even offset) exactly where `+ 1` does, never at 0; `_own_children` reads child opens by `<w:`, so the tag's tail yields no child and the children read are the same." },
   { was = 'inner = element[element.index(">") + 1:element.rindex("</")]', line = 'inner = element[element.index(">") ** 1:element.rindex("</")]', why = "An argument from the CODE. `element` is one whole element, so its open tag holds exactly one `<`, at 0. Every variant starts the slice inside that tag — at the `>`, one before it, halfway through — or (`^ 1`, `| 1` at an even offset) exactly where `+ 1` does, never at 0; `_own_children` reads child opens by `<w:`, so the tag's tail yields no child and the children read are the same." },
   { was = 'inner = element[element.index(">") + 1:element.rindex("</")]', line = 'inner = element[element.index(">") + 0:element.rindex("</")]', why = "An argument from the CODE. `element` is one whole element, so its open tag holds exactly one `<`, at 0. Every variant starts the slice inside that tag — at the `>`, one before it, halfway through — or (`^ 1`, `| 1` at an even offset) exactly where `+ 1` does, never at 0; `_own_children` reads child opens by `<w:`, so the tag's tail yields no child and the children read are the same." },
@@ -549,6 +564,16 @@ claims = [
   { was = 'inner = element[element.index(">") + 1:element.rindex("</")]', line = 'inner = element[element.index(">") ^ 1:element.rindex("</")]', why = "An argument from the CODE. `element` is one whole element, so its open tag holds exactly one `<`, at 0. Every variant starts the slice inside that tag — at the `>`, one before it, halfway through — or (`^ 1`, `| 1` at an even offset) exactly where `+ 1` does, never at 0; `_own_children` reads child opens by `<w:`, so the tag's tail yields no child and the children read are the same." },
   { was = 'inner = element[element.index(">") + 1:element.rindex("</")]', line = 'inner = element[element.index(">") | 1:element.rindex("</")]', why = "An argument from the CODE. `element` is one whole element, so its open tag holds exactly one `<`, at 0. Every variant starts the slice inside that tag — at the `>`, one before it, halfway through — or (`^ 1`, `| 1` at an even offset) exactly where `+ 1` does, never at 0; `_own_children` reads child opens by `<w:`, so the tag's tail yields no child and the children read are the same." },
   { was = 'cells = _own_elements(rows[0], "tc")', line = 'cells = _own_elements(rows[ -1], "tc")', why = "An argument from the CODE. The line runs only after `len(rows) != 1` returned, so `rows` holds exactly one row and its first is its last." },
+]
+
+["_hygiene_maths.py"]
+claims = [
+  { was = 'if out != text:', line = 'if out is not text:', why = "An equal string written back encodes to the same bytes, so writing when the two are different objects that compare equal changes nothing in `parts`." },
+  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) <= 1 and next(iter(texts)) != plain}', why = "Every set in the map is created by `setdefault` and given an element at once, so none is empty and `<= 1` holds exactly where `== 1` does." },
+  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) == 1 and next(iter(texts)) > plain}', why = "A spelling first differs from its downgraded form at a glyph the downgrade flattened, and every glyph sorts above what it flattens to, so `>` holds exactly where `!=` does." },
+  { was = 'if len(texts) == 1 and next(iter(texts)) != plain}', line = 'if len(texts) == 1 and next(iter(texts)) is not plain}', why = "A spelling with no glyph downgrades through `str.replace` calls that find nothing, which CPython answers with the same object, and the set and the key both keep the first object added: the one spelling is the key exactly when the two are equal." },
+  { was = 'if back is None or back == built or len(back) != len(built):', line = 'if back is None or back == built or len(back) < len(built):', why = "Every entry of MATH_DOWNGRADES is one character for one, which `test_every_DOWNGRADE_is_one_character_for_one` pins, so the two lengths are always equal and `<` never holds, as `!=` never does." },
+  { was = 'if back is None or back == built or len(back) != len(built):', line = 'if back is None or back == built or len(back) > len(built):', why = "Every entry of MATH_DOWNGRADES is one character for one, which `test_every_DOWNGRADE_is_one_character_for_one` pins, so the two lengths are always equal and `>` never holds, as `!=` never does." },
 ]
 
 # The halves of `revision/` are keyed by their path under src/docxkit, the

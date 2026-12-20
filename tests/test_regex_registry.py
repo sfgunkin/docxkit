@@ -1929,7 +1929,7 @@ PREFIX_READS: dict[tuple[str, str], str] = {
     ("batch.py", r'<w:rStyle w:val="Hyperlink"\s*/>(?:[^<]|<(?!/w:rPr>))*'
                  r"</w:rPr><w:t[^>]*>([^<]*)</w:t>"): _TEXT_THEN_CLOSE,
     ("batch.py", r"<w:t[^>]*>([^<]*)</w:t>"): _TEXT_THEN_CLOSE,
-    ("hygiene.py", r"(<m:t[^>]*>)([^<]*)(</m:t>)"):
+    ("_hygiene_maths.py", r"(<m:t[^>]*>)([^<]*)(</m:t>)"):
         _TEXT_THEN_CLOSE + " (`m:type` holds no text either)",
     ("_table_layout.py", "_own_tblpr: find(<w:tr)"): _FIRST_ROW,
     ("_table_layout.py", "_set_tbl_pr: find(<w:tr)"): _FIRST_ROW,

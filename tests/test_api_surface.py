@@ -206,6 +206,9 @@ FACADES = {
                   "_cite_repair"),
     "tables": ("_table_core", "_table_layout"),
     "compare": ("_compare_read", "_compare_diff", "_compare_render"),
+    "hygiene": ("_hygiene_parts", "_hygiene_furniture", "_hygiene_settings",
+                "_hygiene_comments", "_hygiene_typography",
+                "_hygiene_maths"),
 }
 
 
