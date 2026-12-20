@@ -544,6 +544,63 @@ def test_a_figure_the_author_CENTRED_fails_the_gate(tmp_path):
     assert "align center" in out
 
 
+def test_a_figure_in_the_BODY_reads_as_it_did_before_parts(tmp_path):
+    """The body keeps an unlabelled report: an entry about a figure in
+    the body carries no `part`, as every other body entry does not, and
+    is the context and the two sides and nothing else."""
+    report = compare(*_pair(tmp_path, _exhibits("", "", ""),
+                            _exhibits("", "", "center")))
+
+    assert report["paragraph"] == [{
+        "context": "<picture above: Figure 3. Panel number 3>",
+        "from": ["align left"], "to": ["align center"]}]
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("", "<w:keepNext/>"), ("<w:keepNext/>", "")],
+    ids=["gained", "lost"])
+def test_a_figure_that_only_GAINED_or_only_LOST_a_property_is_reported(
+        tmp_path, before, after):
+    """Keep-with-next switched on, or off, on a picture's paragraph, and
+    nothing else touched: one side's properties are then a SUBSET of the
+    other's, which is not the same as their being equal. Centring a
+    figure replaces one alignment with another and cannot tell the two
+    apart; a property that is simply there on one side can."""
+    def body(ppr: str) -> str:
+        return (_para(text="Results are shown below.") + _figure()
+                + _para(text="Figure 1. Panel number 1") + _figure(ppr)
+                + _para(text="Figure 2. Panel number 2") + _figure()
+                + _para(text="Figure 3. Panel number 3"))
+
+    (entry,) = compare(*_pair(tmp_path, body(before), body(after)))[
+        "paragraph"]
+
+    assert "Figure 2" in entry["context"]
+    assert (entry["from"], entry["to"]) == (
+        (["keepNext"], []) if before else ([], ["keepNext"]))
+
+
+def test_a_figure_whose_caption_is_NEW_does_not_hide_the_ones_after_it(
+        tmp_path):
+    """Figure 1 was renumbered in the same save that centred Figure 3. A
+    figure whose caption has no twin is left unpaired — MEDIA and
+    STRUCTURE speak for it — and the walk goes on to the next figure;
+    stopping there would have passed the gate on every figure below the
+    first recaptioned one."""
+    def body(first: str, last: str) -> str:
+        return (_figure() + _para(text=first)
+                + _figure() + _para(text="Figure 2. Panel number 2")
+                + _figure(last) + _para(text="Figure 3. Panel number 3"))
+
+    report = compare(*_pair(
+        tmp_path, body("Figure 1. Panel number 1", ""),
+        body("Figure A1. Moved to the appendix", '<w:jc w:val="center"/>')))
+
+    (entry,) = report["paragraph"]
+    assert "Figure 3" in entry["context"]
+    assert entry["to"] == ["align center"]
+
+
 def test_figures_REORDERED_with_their_captions_are_not_a_change(tmp_path):
     """Paired by caption, not by position: three figures that travel
     with their captions, alignment untouched, are no PARAGRAPH change,
