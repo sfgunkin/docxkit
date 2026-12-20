@@ -378,12 +378,67 @@ def test_a_RUSSIAN_chain_is_one_citation_of_its_FIRST_author(text, authors):
     it learned Cyrillic; the in-text grammar joined on "and" and "&"
     alone, so "(Иванов и Петров 2021)" was a citation of Петров — a
     work the list does not hold — and Иванов's entry had no mention."""
-    from docxkit._cite_grammar import find_citations
+    from docxkit._cite_grammar import find_citations, known_surnames
+    from docxkit.citations import parse_reference
 
-    (found,) = find_citations(text)
+    entry = parse_reference(
+        "Иванов, И., Сидоров, С. и Петров, П. (2021). Название. Журнал.")
+    assert entry is not None
+
+    (found,) = find_citations(text, known_surnames([entry]))
 
     assert (found.authors, found.surname, found.year) == (
         authors, "Иванов", "2021")
+
+
+_IVANOV_ALONE = "Иванов, И. (2021). Работа. Москва."
+_IVANOV_PETROV = "Иванов, И. и Петров, П. (2021). Название. Журнал."
+
+
+@pytest.mark.parametrize(("text", "entries", "authors"), [
+    # nothing in the list wrote these two names together
+    ("По данным Росстат и Иванов (2021), рост замедлился.",
+     [_IVANOV_ALONE], "Иванов"),
+    ("Россия и Иванов (2021) упоминаются вместе.", [_IVANOV_ALONE], "Иванов"),
+    ("Так (Всемирный банк и Иванов 2021).", [_IVANOV_ALONE], "Иванов"),
+    ("Росстат и Иванов (2021).",
+     [_IVANOV_ALONE, "Росстат. (2021). Ежегодник. Москва."], "Иванов"),
+    # the pair is an entry's, but of ANOTHER year
+    ("Иванов и Петров (2019) показали.", [_IVANOV_PETROV], "Петров"),
+    # the pair is an entry's the other way round
+    ("Петров и Иванов (2021) показали.", [_IVANOV_PETROV], "Иванов"),
+    # and with no list to ask, it is read as it always was
+    ("Иванов и Петров (2021) показали.", [], "Петров"),
+    # an entry's pair, in the case the sentence puts it in
+    ("По Иванову и Петрову (2021), рост замедлился.",
+     [_IVANOV_PETROV], "Иванову и Петрову"),
+    ("У Парсонса и Гилмура (2019) иначе.",
+     ["Парсонс, Т. и Гилмур, Д. (2019). Название. Журнал."],
+     "Парсонса и Гилмура"),
+])
+def test_the_joiner_joins_two_names_ONLY_where_an_entry_wrote_them_together(
+        text, entries, authors):
+    """Joining on every "и" read a sentence's own conjunction as a
+    co-authorship: "По данным Росстат и Иванов (2021)" had linked to
+    Иванов's entry and became an unmatched "Росстат и Иванов (2021)" —
+    or, with a Росстат entry of that year listed, a link to Росстат
+    over both names, and nothing for Иванов (re-check, 2026-12-20).
+
+    So the list decides: ONE citation when an entry of that year has
+    the first name as its first author and the others among its
+    co-authors, and otherwise the last name alone, as before "и" was a
+    joiner at all."""
+    from docxkit._cite_grammar import find_citations, known_surnames
+    from docxkit.citations import parse_reference
+
+    refs = [parse_reference(e) for e in entries]
+    assert None not in refs
+
+    (found,) = find_citations(text, known_surnames(
+        [r for r in refs if r is not None]))
+
+    assert found.authors == authors
+    assert text[found.start:found.end].startswith(authors)
 
 
 def test_a_Russian_chain_is_LINKED_to_the_entry_it_names():

@@ -22,6 +22,7 @@ from ._cite_grammar import (
     _answers,
     _ascii_stem,
     _reads_as_prose,
+    _settled_by_context,
     _staying_text,
     _stems,
     citations_clear_of,
@@ -616,7 +617,8 @@ class _Mentions:
     Frozen like the package's other value types: the fields are bound
     once by `link_all` and never rebound. What moves is what is INSIDE
     two of them — the report being appended to and the set of keys
-    already claimed — and both are the scan's whole output.
+    already claimed — and both are the scan's whole output. (`fielded`,
+    below them, is the scan's own note to itself and starts empty.)
     """
 
     report: LinkAllReport
@@ -641,6 +643,20 @@ class _Mentions:
     twin is missing is a candidate however many of its other mentions
     are linked.
     """
+    fielded: dict[str, str] = field(default_factory=dict)
+    """Key -> what to say of a work met inside a FIELD that is no link.
+
+    Such a mention claims nothing (see :meth:`scan`), so the work is
+    still open for the first plain mention; this is the note for the
+    work that never gets one: :meth:`only_in_fields`.
+    """
+
+    def only_in_fields(self) -> list[str]:
+        """The skips to report once every part is scanned: works whose
+        only mentions sit inside fields. One a plain mention claimed has
+        nothing to report — it was wired, or was wired already."""
+        return [said for key, said in self.fielded.items()
+                if key not in self.claimed]
 
     def _surnames(self) -> tuple[str, ...]:
         """What the reference list parsed, for the in-text scanner.
@@ -674,6 +690,7 @@ class _Mentions:
             # was refused as nested, its key claimed, and the work left
             # unlinked for good (review, 2026-12-20).
             masked = masked_visible_text(m.group(0))
+            in_link = masked_visible_text(m.group(0), links_only=True)
             for found in find_citations(text, self._surnames()):
                 c = resolve_lead(found, known=self.answers,
                                  ignore=self.ignored)
@@ -685,6 +702,12 @@ class _Mentions:
                     self.report.unmatched.append(
                         f"{text[c.start:c.end]!r} (¶{i + 1})")
                     continue
+                # A short form several entries license ("Bank") may be
+                # settled by the words before it ("World Bank"), and then
+                # the work it names is that entry's, key and all.
+                hits = _settled_by_context(text, c, self.by_key[key])
+                if not hits[1:]:
+                    key = hits[0].key
                 if key in self.claimed:
                     continue
                 if self.wanted is not None and key not in self.wanted:
@@ -693,11 +716,26 @@ class _Mentions:
                 # this pass cannot choose. Linking it to either sends the
                 # reader to a work the sentence may not mean, silently --
                 # so it is REPORTED, which is what an author can act on.
-                hits = self.by_key[key]
                 if len(hits) > 1:
                     self.report.unmatched.append(
                         f"{text[c.start:c.end]!r} (¶{i + 1}) "
                         + _ambiguity(hits))
+                    continue
+                # Inside a field that is NO link — a reference manager's,
+                # a TOC's. Not a place to write a link, since the field's
+                # next update replaces what is there, and not a link
+                # either: so it claims NOTHING, and the first plain
+                # mention gets the pair. Claimed, the work's plain repeat
+                # was passed over and its entry's back-link removed for
+                # want of a twin (re-check, 2026-12-20).
+                if "\x00" in masked[c.start:c.end] \
+                        and "\x00" not in in_link[c.start:c.end]:
+                    self.fielded.setdefault(key, (
+                        f"{text[c.start:c.end]!r} (\u00b6{i + 1}) is inside "
+                        "a field — a link written there is lost at the "
+                        "field's next update, and the work has no mention "
+                        "outside one: convert the field to text, or cite "
+                        "the work in plain text"))
                     continue
                 self.claimed.add(key)
                 name = self.names[hits[0].index]
@@ -941,12 +979,13 @@ def link_all(parts: Parts, *,
     # that carries no in-text bookmarks at all is a convention, not a
     # loss, and re-wiring its linked mentions would nest link in link.
     unmarked = {name for name in demanded if twin_name[name] not in taken}
-    scan = _Mentions(
+    mentions = _Mentions(
         report, answers, by_key, names, claimed, linked_anchors,
-        filed_as, ignored, wanted, unmarked).scan
+        filed_as, ignored, wanted, unmarked)
 
-    scan(paras, plan, (head_idx, last_idx))
-    note_paras, note_plans = _plan_notes(notes, scan)
+    mentions.scan(paras, plan, (head_idx, last_idx))
+    note_paras, note_plans = _plan_notes(notes, mentions.scan)
+    report.skipped += mentions.only_in_fields()
 
     # ONE bottom-up pass per part: earlier offsets stay valid however
     # much a later paragraph grows (table notes can sit BELOW the
@@ -1215,7 +1254,7 @@ def link_rest(parts: Parts, *,
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1})")
                     continue
-                hits = by_key[key]
+                hits = _settled_by_context(text, c, by_key[key])
                 if hits[1:]:              # more than one entry answers
                     report.unmatched.append(
                         f"{text[c.start:c.end]!r} ({where}{i + 1}) "

@@ -23,6 +23,7 @@ run, and a split that moved a name would be a split that broke a build.
 """
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 # re-exported from _cite_audit: `as` form marks it deliberate
@@ -55,6 +56,7 @@ from ._cite_grammar import REF_HEADINGS as REF_HEADINGS
 from ._cite_grammar import REF_STOPS as REF_STOPS
 from ._cite_grammar import YEAR_PATTERN as YEAR_PATTERN
 from ._cite_grammar import Citation as Citation
+from ._cite_grammar import KnownSurnames as KnownSurnames
 from ._cite_grammar import Reference as Reference
 from ._cite_grammar import _author_list as _author_list
 from ._cite_grammar import _entry_keys as _entry_keys
@@ -181,6 +183,29 @@ def _one_call(kind: str, name: str, issue: str,
     return calls.get(kind)
 
 
+def _stale_call(name: str, issue: str, landing: int) -> tuple[str, str]:
+    """The bucket and the proposal for a STALE BOOKMARK: deletion, unless
+    a link still lands on it.
+
+    No "VERIFY" hedge on the deletion: the audit checked the reference
+    list and the work is not in it, where the other debris kinds only
+    guess. But "the entry is gone" is not "nothing uses the bookmark".
+    With `landing` links still pointing at it, deleting it makes each
+    of them a BROKEN LINK — the plan proposing new damage, under the
+    one heading that asks for no second look (re-check, 2026-12-20).
+    Which way to mend that is the author's: put the entry back, or
+    take the link off the mention. So it goes to a person.
+    """
+    if not landing:
+        return "debris", f'delete_bookmark(doc, "{name}")   # {issue}'
+    links = "1 link still points" if landing == 1 else (
+        f"{landing} links still point")
+    return "investigate", (
+        f"{issue} — BUT {links} at it, and deleting the bookmark would "
+        "break that: restore the entry, or take the link and the bookmark "
+        f'out together (unlink_by_anchor(doc, "^{name}$"))')
+
+
 def repair_plan(parts: Parts) -> str:
     """Classify the audit's findings into PROPOSED repairs, for a human.
 
@@ -195,7 +220,8 @@ def repair_plan(parts: Parts) -> str:
     doc = parts[DOCUMENT].decode("utf-8")
     findings, _stats = _audit_findings(parts)
     bookmarks = set(_BOOKMARK_NAME_RE.findall(doc))
-    anchors = {a for a, _ in internal_links(doc)}
+    # how many links land on each name: see `_stale_call`
+    anchors = Counter(a for a, _ in internal_links(doc))
     paras = list(PARA_RE.finditer(doc))
     texts = [visible_text(m.group(0)) for m in paras]
     # BOTH note stores, and their prose as well as their machinery. What
@@ -211,7 +237,7 @@ def repair_plan(parts: Parts) -> str:
         if not note_xml:
             continue
         bookmarks |= set(_BOOKMARK_NAME_RE.findall(note_xml))
-        anchors |= {a for a, _ in internal_links(note_xml)}
+        anchors.update(a for a, _ in internal_links(note_xml))
         note_texts += [visible_text(m.group(0))
                        for m in PARA_RE.finditer(note_xml)]
     cited_text = {c.key for t in texts + note_texts
@@ -252,15 +278,13 @@ def repair_plan(parts: Parts) -> str:
             else:
                 buckets["investigate"].append(issue)
         elif f.kind == "STALE BOOKMARK":
-            # No "VERIFY" hedge here: the audit checked the reference list and
-            # the work is not in it. The other two kinds only guess at debris.
-            buckets["debris"].append(
-                f'delete_bookmark(doc, "{name}")   # {issue}')
+            bucket, said = _stale_call(name, issue, anchors[name])
+            buckets[bucket].append(said)
         elif f.kind in ("ORPHAN REF", "REF WITHOUT CITE"):
             km = _KEY_SHAPE_RE.match(name)
             key = (key_for(km.group(1), km.group(2)) if km else "?")
             if km and key not in cited_text and name + "txt" not in \
-                    bookmarks and name not in live:
+                    bookmarks and name not in live and name not in anchors:
                 buckets["debris"].append(
                     f'delete_bookmark(doc, "{name}")   # VERIFY the entry '
                     f"text is truly gone; {issue}")

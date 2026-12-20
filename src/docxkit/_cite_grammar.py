@@ -379,7 +379,20 @@ def _author_list(text: str) -> _AuthorList | None:
     return _AuthorList(given=given, co=tuple(co), et_al=et_al)
 
 
-def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
+class KnownSurnames(tuple[str, ...]):
+    """What :func:`known_surnames` answers: the surnames, as a tuple —
+    and, beside them, WHO WROTE WITH WHOM.
+
+    `chains` is one `(year, first author, co-authors)` per entry that
+    has co-authors. It rides on the tuple because every scanner already
+    hands that tuple to :func:`find_citations`, and the question it
+    answers is the scanner's: see :func:`_unlicensed_join`.
+    """
+
+    chains: tuple[tuple[str, str, frozenset[str]], ...] = ()
+
+
+def known_surnames(entries: Iterable[Reference]) -> KnownSurnames:
     """Every surname the reference list spells, for :func:`find_citations`.
 
     Each entry's lead surname, and each CO-author's surname of two
@@ -391,12 +404,70 @@ def known_surnames(entries: Iterable[Reference]) -> tuple[str, ...]:
     plain (LFP_Inflows_ECA, KGZ note, 2026-12-02)."""
     lead: set[str] = set()
     co: set[str] = set()
+    chains: list[tuple[str, str, frozenset[str]]] = []
     for ref in entries:
         lead.add(ref.surname)
         names = _author_list(ref.text)
         if names is not None:
             co.update(n for n in names.co if _MULTI_WORD_NAME_RE.fullmatch(n))
-    return tuple(sorted(n for n in lead | co if n))
+            if names.co:
+                chains.append((ref.year[:4], ref.surname,
+                               frozenset(names.co)))
+    known = KnownSurnames(sorted(n for n in lead | co if n))
+    known.chains = tuple(chains)
+    return known
+
+
+#: A Russian "и" JOINING two names of a chain — not the "и" of "и др.".
+_RU_JOIN_RE = re.compile(r",?\s+и\s+(?!др\b)")
+
+
+def _same_russian_name(said: str, filed: str) -> bool:
+    """Is `said` the surname `filed`, in whatever CASE the sentence
+    needed? "У Парсонса и Гилмура (2019)" names Парсонс and Гилмур.
+
+    Equal, or sharing all but an ending: three letters at most past the
+    common stem on either side ("Иванов" / "Ивановым", "Достоевский" /
+    "Достоевского"), and a stem of three at least. Loose on purpose —
+    it decides whether two names were WRITTEN TOGETHER, never which
+    entry a citation links to; the key does that, exactly.
+    """
+    a = said.casefold().replace("ё", "е")
+    b = filed.casefold().replace("ё", "е")
+    stem = 0
+    while stem < min(len(a), len(b)) and a[stem] == b[stem]:
+        stem += 1
+    return a == b or (stem >= 3 and max(len(a), len(b)) - stem <= 3)
+
+
+def _unlicensed_join(authors: str, years: str,
+                     chains: Sequence[tuple[str, str, frozenset[str]]],
+                     ) -> int:
+    """Where in `authors` the citation really starts: 0, or past the
+    last "и" when nothing in the reference list joins these names.
+
+    "и" is the word a Russian chain is joined with AND the word a
+    Russian sentence is: "По данным Росстат и Иванов (2021)" cites
+    Иванов. Joined on sight, it was an unmatched "Росстат и Иванов
+    (2021)" — or, with a Росстат entry of that year in the list, a link
+    to Росстат across both names and nothing for Иванов (re-check,
+    2026-12-20). Nothing in the sentence tells the two apart. The LIST
+    does: the names are one citation when an entry of that year has the
+    first as its first author and the others among its co-authors, and
+    otherwise the last name stands alone, which is how it was read
+    before "и" joined anything.
+    """
+    joins = list(_RU_JOIN_RE.finditer(authors))
+    if not joins:
+        return 0
+    said = [n for n in (_POSSESSIVE_RE.sub("", p.strip())
+                        for p in _CHAIN_SPLIT_RE.split(authors)) if n]
+    cited = {y[:4] for y in _YEAR_RE.findall(years)}
+    for year, first, co in chains:
+        if year in cited and _same_russian_name(said[0], first) and all(
+                any(_same_russian_name(n, c) for c in co) for n in said[1:]):
+            return 0
+    return joins[-1].end()
 
 
 def key_for(surname: str, year: str) -> str:
@@ -709,6 +780,47 @@ def extend_to_name(text: str, c: Citation, name: str) -> Citation:
     return c
 
 
+def _settled_by_context(text: str, c: Citation,
+                       hits: list[Reference]) -> list[Reference]:
+    """Of the entries a SHORT FORM reached, those the words before it name.
+
+    The grammar takes a plain institution from its last word, so "The
+    World Bank (2020)" arrives as "Bank (2020)" — and with an Asian
+    Development Bank of that year in the list, two entries license it.
+    That is reported as ambiguous, rightly, when "Bank (2020)" is all
+    the sentence says. Here it is not: the capitalised words standing
+    before it are part of the name, and the pass that reported it had
+    linked nothing where the old first-in-the-list rule linked one —
+    the right one or the wrong one, by list order (re-check,
+    2026-12-20).
+
+    So the name is widened leftwards through that run, longest first,
+    across a no-break space as :func:`extend_to_name` walks it, and the
+    entries kept are those that license the wider name (their own key,
+    or a word run of it: "World Bank" for "World Bank Group"). The
+    first width any entry answers to decides. `hits` comes back as it
+    was when one entry or one key is all there is, or when no width
+    helps — the caller reports what is left.
+    """
+    if len({r.key for r in hits}) < 2:
+        return hits
+    run: list[str] = []
+    before = text[:c.start]
+    while (m := _PREV_WORD_RE.search(before)):
+        word = m.group(1).lstrip(_OPENS_A_PHRASE)
+        if not word[:1].isupper() or word[-1] in _STOPS_A_NAME:
+            break
+        run.insert(0, word)
+        before = before[:m.start(1)]
+        if word != m.group(1):             # it opened the phrase
+            break
+    for k in range(len(run)):
+        key = key_for(" ".join([*run[k:], c.surname]), c.year)
+        if left := [r for r in hits if key in _entry_keys(r)]:
+            return left
+    return hits
+
+
 #: where one author ends and the NEXT begins — the same separators
 #: :data:`_AUTHORS` joins a chain with, read left to right
 _FIRST_SEP_RE = re.compile(rf",\s+|,?\s+{_AND}\s+")
@@ -840,7 +952,8 @@ _TILE_CLOSES_RE = re.compile(rf"{_YEAR}(?:,\s+pp?\.[^()]*)?\)")
 _TILE_CAME_FROM_RE = re.compile(rf"\({_YEAR}(?:\s*,\s*{_YEAR})*\s*,\s*$")
 
 
-def year_list_tile(text: str, label: str) -> bool:
+def year_list_tile(text: str, label: str,
+                   linked: str | None = None) -> bool:
     """Is `label`, somewhere in `text`, one tile of a narrative year list?
 
     "Sen (1985, 1992)" is two works under two links, and the links TILE
@@ -853,11 +966,19 @@ def year_list_tile(text: str, label: str) -> bool:
     to it can, and this reads that with the grammar's own year.
 
     Middle tiles ("1990" of three) are balanced and never asked about.
+
+    `linked` is the same text with every character inside a link masked
+    (`masked_visible_text(links_only=True)`), and given it only a place
+    where the label IS a link is asked. Without it "somewhere" excused
+    a damaged span whenever the same characters ended a real year list
+    elsewhere in the paragraph, in plain text (re-check, 2026-12-20).
     """
     found: list[int] = []
     at = text.find(label) if label else -1
     while at >= 0:
-        found.append(at)
+        if linked is None or linked[at:at + len(label)].count("\x00") \
+                == len(label):
+            found.append(at)
         at = text.find(label, at + 1)
     first = _TILE_OPENS_RE.search(label)
     if first is not None and "(" not in label[:first.start()] \
@@ -943,20 +1064,28 @@ def find_citations(text: str,
     because free capitalised adjacency is refused here on purpose — it
     would file "As Smith (2020) shows" under "As Smith". Told the name,
     the scanner matches it whole.
+
+    And it is what says whether a Russian "и" between two names joins
+    them (:func:`_unlicensed_join`): with no list, or none that wrote
+    the names together, the citation is the last name's alone.
     """
     if _YEAR_HINT_RE.search(text) is None:
         return []
     segment_re, narrative_re = _patterns_for(tuple(names))
+    chains = names.chains if isinstance(names, KnownSurnames) else ()
     found: list[Citation] = []
     for pm in _GROUP_RE.finditer(text):
         for base, inside in _scannable(pm):
             for m in segment_re.finditer(inside):
-                found += _per_year(m.group(1), m.group(2),
-                                   at=base + m.start(),
+                cut = _unlicensed_join(m.group(1), m.group(2), chains)
+                found += _per_year(m.group(1)[cut:], m.group(2),
+                                   at=base + m.start() + cut,
                                    years_at=base + m.start(2),
                                    end=base + m.end(), narrative=False)
     for m in narrative_re.finditer(text):
-        found += _per_year(m.group(1), m.group(2), at=m.start(),
+        cut = _unlicensed_join(m.group(1), m.group(2), chains)
+        found += _per_year(m.group(1)[cut:], m.group(2),
+                           at=m.start() + cut,
                            years_at=m.start(2), end=m.end(), narrative=True)
     return sorted(found, key=lambda c: c.start)
 
@@ -1343,7 +1472,17 @@ def wrap_visible_span(para_xml: str, at: int, end: int, anchor: str, *,
             + para_xml[last.end():])
 
 
-def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
+#: A reference manager's field holding a CITATION: Zotero's, the CSL
+#: plug-ins' (Mendeley's among them, under either name) and EndNote's.
+#: Not the same managers' bibliography fields — ZOTERO_BIBL — which hold
+#: the list, not a mention of a work.
+_MANAGED_CITE_RE = re.compile(
+    r"\s*ADDIN\s+(?:ZOTERO_ITEM|CSL_CITATION|EN\.CITE|Mendeley)\b",
+    re.IGNORECASE)
+
+
+def masked_visible_text(para_xml: str, *, links_only: bool = False,
+                        show_managed: bool = False) -> str:
     """The paragraph's visible text with already-linked characters masked.
 
     Characters inside a ``<w:hyperlink>`` element or a field span come
@@ -1359,11 +1498,21 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     `links_only` asks the other question — is this character INSIDE a
     link — and masks only the fields whose own instruction is a
     HYPERLINK, read by depth (:func:`_xml.fields`) so one nested in
-    another field still counts and the field around it does not. The
-    audit needs that one: it read the builder's mask as "linked" and
-    counted every citation a reference manager holds as a linked
-    mention, "2 of 2, 0 unlinked" on a manuscript with no hyperlink in
-    it (review, 2026-12-20).
+    another field still counts and the field around it does not. That
+    is how `link_all` tells a mention somebody already linked from one
+    that merely sits in a field.
+
+    `show_managed` is the AUDIT's mask: the default one, less the fields
+    a reference manager keeps a citation in (:data:`_MANAGED_CITE_RE`).
+    The audit read the builder's mask as "linked" and counted every
+    such citation as a linked mention — "2 of 2, 0 unlinked" on a
+    manuscript with no hyperlink in it (review, 2026-12-20). Those are
+    mentions an author can act on, by converting the field to text. A
+    citation in the result of a TOC, a REF or a PAGEREF is not: it is
+    copied from somewhere else and no pass will ever wire it, so
+    unmasking every non-link field reported findings nothing could
+    clear (re-check, the same day). A link or any other field INSIDE a
+    manager's field is still masked, by depth.
     """
     from ._xml import _FIELD_RE, _HYPERLINK_EL_RE, _keyword, fields
     regions = [(m.start(), m.end())
@@ -1371,9 +1520,12 @@ def masked_visible_text(para_xml: str, *, links_only: bool = False) -> str:
     if links_only:
         regions += [(f.start, f.end) for f in fields(para_xml)
                     if f.end > 0 and _keyword(f.instr) == "HYPERLINK"]
-    else:
-        regions += [(m.start(), m.end())
-                    for m in _FIELD_RE.finditer(para_xml)]
+        return _nul_inside(para_xml, regions)
+    held = [f for f in fields(para_xml) if f.end > 0] if show_managed else []
+    managed = {f.start for f in held if _MANAGED_CITE_RE.match(f.instr)}
+    regions += [(m.start(), m.end()) for m in _FIELD_RE.finditer(para_xml)
+                if m.start() not in managed]
+    regions += [(f.start, f.end) for f in held if f.start not in managed]
     return _nul_inside(para_xml, regions)
 
 

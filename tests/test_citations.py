@@ -3238,6 +3238,41 @@ def test_a_bookmark_for_a_work_the_paper_never_mentions_is_debris():
     assert not _bucket(plan, "recreate the lost link")
 
 
+@pytest.mark.parametrize("where", ["body", "footnote"])
+def test_a_bookmark_a_LINK_still_lands_on_is_never_proposed_for_deletion(
+        where):
+    """The same debris, with one difference: a hyperlink in the paper
+    still points at it. Deleting the bookmark turns that link into a
+    BROKEN LINK — the plan would be proposing new damage, and under
+    "debris — remove", the one heading with no VERIFY on it (re-check,
+    2026-12-20). What the link should become is the author's call:
+    restore the entry, or unlink the mention; so it is filed for a
+    person, and the line says how many links are at stake."""
+    from docxkit.citations import repair_plan
+
+    link = ('<w:hyperlink w:anchor="Zhang1999">' + R("Zhang (1999)")
+            + "</w:hyperlink>")
+    filler = "".join(P(R(f"Filler {i}.")) for i in range(5))
+    parts = xml_parts(
+        filler
+        + P(R("See ") + (link if where == "body" else "") + R(" here."))
+        + P(bookmark("Zhang1999", 21) + R("As Smith (2020) showed."))
+        + P(R("References"))
+        + P(R("Smith, J. (2020). A paper."))
+        + P(R("Wong, Q. (2021). Another paper.")))
+    if where == "footnote":
+        parts["word/footnotes.xml"] = (
+            '<w:footnotes><w:footnote w:id="1">' + P(R("See ") + link)
+            + "</w:footnote></w:footnotes>").encode()
+
+    plan = repair_plan(parts)
+
+    assert 'delete_bookmark(doc, "Zhang1999")' not in plan, plan
+    (line,) = [ln for ln in _bucket(plan, "investigate")
+               if "'Zhang1999'" in ln]
+    assert "1 link still points at it" in line, line
+
+
 def _counted(plan: str) -> tuple[int, int]:
     """(what the header promises, how many proposals are printed)."""
     head = re.match(r"REPAIR PLAN — (\d+) audit issue", plan)
