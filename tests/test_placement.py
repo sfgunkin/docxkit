@@ -3820,11 +3820,13 @@ def test_a_PLURAL_label_is_what_opens_a_list(sentence):
 # pattern every match is ONE mention, as it was before lists were read.
 
 def _under(prose: str, numbers: tuple[str, ...], word: str = "Table",
-           **patterns: re.Pattern[str]) -> dict[placement.Label, str]:
+           *, caption: re.Pattern[str],
+           mention: re.Pattern[str]) -> dict[placement.Label, str]:
     exhibits = "".join(P(f"{word} {n}. Caption") + TBL(f"t{n}")
                        for n in numbers)
     _, rep = placement.place(parts(prose + P("Tail.") + exhibits),
-                             fit=False, space=False, **patterns)
+                             fit=False, space=False, caption=caption,
+                             mention=mention)
     assert rep.problems == [], rep.problems
     return {pl.number: pl.anchor_text for pl in rep.placements}
 
