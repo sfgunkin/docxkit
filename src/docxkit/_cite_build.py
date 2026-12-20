@@ -773,18 +773,29 @@ def _wire_mentions(para: str, items: list[_Planned], *, at: str,
     it is a repair and is counted as one: nothing new points anywhere,
     and something that already pointed somewhere can be followed back
     again.
+
+    BOTH HALVES OR NEITHER. The bookmark can refuse after the link is
+    written — a later mention in the paragraph already links to the
+    entry, say, so there are now two and it will not choose — and the
+    paragraph carrying the new link was kept: the report said skipped,
+    the file had a forward link with no twin and no back-link, and the
+    next run read the work as already linked (review, 2026-12-20). Each
+    mention is built on a copy and adopted only when both steps held.
     """
     for cite, name, found_at in items:
         repeats = 0
+        wired = para
         try:
             if cite:
-                para, repeats = _link_first_plain(para, cite, name, found_at)
-            para = wrap_link_in_bookmark(
-                para, name, twin_name[name], next(bids),
+                wired, repeats = _link_first_plain(
+                    wired, cite, name, found_at)
+            wired = wrap_link_in_bookmark(
+                wired, name, twin_name[name], next(bids),
                 which="first" if repeats else "only")
         except AnchorError as exc:
             report.skipped.append(f"{cite!r} {at}: {exc}")
             continue
+        para = wired
         where = report.linked if cite else report.repaired
         where.append(f"{name} @ {at}" + (
             f" (the first of {repeats + 1} in the paragraph)"

@@ -314,3 +314,50 @@ def test_respan_link_REFUSES_a_rebuild_that_lost_or_gained_a_bookmark(
 
     with pytest.raises(AnchorError, match="count moved"):
         respan_link(xml, "Robeyns2005", "Robeyns 2005")
+
+
+def _fld(instr: str, result: str) -> str:
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            f'<w:r><w:instrText xml:space="preserve"> {instr} '
+            "</w:instrText></w:r>"
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            f"{result}"
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+
+@pytest.mark.parametrize("outer", [
+    "ADDIN ZOTERO_ITEM CSL_CITATION {}",     # a reference manager's
+    "REF Table1 \\h",                        # Word's own cross-reference
+])
+def test_a_field_AROUND_a_link_is_not_a_second_link_to_its_anchor(outer):
+    """`wrap_link_in_bookmark` counted a field as a link to `anchor`
+    when the anchor's quoted name stood ANYWHERE in the field's span —
+    so the field around an element link to it was a second one, and the
+    only link there was refused as "matched 2 links"."""
+    from docxkit.citations import wrap_link_in_bookmark
+
+    xml = P(R("As ") + _fld(outer, _link("Kanbur2007", "Kanbur (2007)"))
+            + R(" says."))
+
+    out = wrap_link_in_bookmark(xml, "Kanbur2007", "Kanbur2007txt", 7)
+
+    assert _inside(out, "Kanbur2007txt") == "Kanbur (2007)"
+    _parses(out)
+
+
+def test_a_field_is_a_link_to_the_anchor_its_OWN_instruction_names():
+    """…and a field that only MENTIONS the name is not one: a HYPERLINK
+    nested in another field is wrapped as the one link it is, and a
+    quoted name in some other field's instruction is no link at all."""
+    from docxkit.citations import wrap_link_in_bookmark
+
+    inner = _fld('HYPERLINK \\l "Kanbur2007"', R("Kanbur (2007)"))
+    xml = P(R("As ") + _fld("ADDIN ZOTERO_ITEM", inner) + R(" says."))
+
+    out = wrap_link_in_bookmark(xml, "Kanbur2007", "Kanbur2007txt", 7)
+
+    assert _inside(out, "Kanbur2007txt") == "Kanbur (2007)"
+    with pytest.raises(AnchorError, match="no link to Kanbur2007"):
+        wrap_link_in_bookmark(
+            P(_fld('QUOTE "Kanbur2007"', R("Kanbur2007"))),
+            "Kanbur2007", "Kanbur2007txt", 7)

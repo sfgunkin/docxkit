@@ -18,6 +18,7 @@ from ._xml import (
     BOOKMARK_START_ID_RE,
     BOOKMARK_TAG_RE,
     HYPERLINK_ANY_RE,
+    INSTR_ANCHOR_RE,
     PARA_RE,
     Field,
     _shows_nothing,
@@ -122,8 +123,14 @@ def wrap_link_in_bookmark(xml: str, anchor: str, name: str, bid: int,
     # by its MARKERS, and cut at them below: its runs can carry prose.
     found: list[tuple[int, tuple[int, int] | None, Field | None]] = [
         (m.start(), (m.start(), m.end()), None) for m in el.finditer(xml)]
+    # A field links to `anchor` when its OWN instruction says so. Asked
+    # whether the anchor's quoted name stood anywhere in the field's
+    # span, a reference manager's field holding an ELEMENT link to it
+    # (or a REF around a HYPERLINK) was a second link, and the one link
+    # there was refused as two (review, 2026-12-20).
     found += [(f.start, None, f) for f in fields(xml)
-              if f.end >= 0 and f'"{anchor}"' in xml[f.start:f.end]]
+              if f.end >= 0 and (to := INSTR_ANCHOR_RE.search(f.instr))
+              and to.group(1) == anchor]
     if not found:
         raise AnchorError(f"wrap_link_in_bookmark: no link to {anchor}")
     if len(found) > 1 and which == "only":

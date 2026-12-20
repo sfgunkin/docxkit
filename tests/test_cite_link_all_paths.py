@@ -773,3 +773,59 @@ def test_link_rest_does_not_guess_a_contested_short_form_either():
     assert _shown(parts)[1] == (
         "Again (UN 2019) and [[UNWomen2019: UN Women (2019)]].")
     assert len(report.unmatched) == 2, report.format()
+
+
+_OLD_LINK = ('<w:hyperlink w:anchor="Kanbur2007">'
+             + run("his 2007 paper") + "</w:hyperlink>")
+#: An entry whose back-link DEMANDS `Kanbur2007txt`, which nothing holds.
+_KANBUR_ENTRY = para(
+    '<w:bookmarkStart w:id="40" w:name="Kanbur2007"/>'
+    '<w:bookmarkEnd w:id="40"/>'
+    '<w:hyperlink w:anchor="Kanbur2007txt">' + run("Kanbur, R. (2007)")
+    + "</w:hyperlink>", run(". T. J."))
+
+
+def test_a_mention_whose_BOOKMARK_is_refused_is_not_left_half_linked():
+    """The pair is written in two steps — the link, then the bookmark
+    round it — and the second can refuse. The paragraph holding the
+    first step's link was kept: the report said "linked 0 … SKIPPED",
+    the file held a new forward link with no `<Key>txt` and no
+    back-link, and the next run called the work already linked.
+
+    Here the refusal is the plain one, on the state an author round
+    leaves (the entry's back-link survives, the in-text bookmark does
+    not): a later mention in the same paragraph already links to the
+    entry, so after the first step the paragraph holds two links to it
+    and the bookmark will not choose."""
+    parts = make_parts(
+        para(run("Kanbur (2007) says so, and "), _OLD_LINK,
+             run(" says it again."))
+        + para(run("References"))
+        + _KANBUR_ENTRY)
+    before = _shown(parts)[0]
+
+    report = link_all(parts)
+
+    assert report.linked == [], report.format()
+    assert any("Kanbur (2007)" in s for s in report.skipped), report.format()
+    assert _shown(parts)[0] == before == (
+        "Kanbur (2007) says so, and [[Kanbur2007: his 2007 paper]] says "
+        "it again.")
+
+
+def test_a_refused_mention_does_not_undo_the_one_wired_BEFORE_it():
+    """Restoring is per MENTION: the paragraph goes back to what it was
+    before the refused one, and a mention already wired in it stays."""
+    parts = make_parts(
+        para(run("Kanbur (2007) and Lee (2011) say so, and "), _OLD_LINK,
+             run(" says it again."))
+        + para(run("References"))
+        + _KANBUR_ENTRY
+        + para(run("Lee, A. (2011). T. J.")))
+
+    report = link_all(parts)
+
+    assert report.linked == ["Lee2011 @ ¶1"], report.format()
+    assert _shown(parts)[0] == (
+        "Kanbur (2007) and {Lee2011txt}[[Lee2011: Lee (2011)]] say so, "
+        "and [[Kanbur2007: his 2007 paper]] says it again.")
