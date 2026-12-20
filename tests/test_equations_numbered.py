@@ -227,13 +227,80 @@ def test_a_bookmark_that_encloses_NO_run_beside_the_maths_is_carried():
                      r'<w:bookmarkEnd w:id="8"/>', out)
 
 
-def test_a_bookmark_that_runs_ON_past_the_paragraph_encloses_its_runs():
-    opened = para('<w:bookmarkStart w:id="9" w:name="span"/>', M,
-                  run(" (3)", preserve=True))
-    xml = make_parts(opened + para(run("More."), '<w:bookmarkEnd w:id="9"/>')
-                     + PORTRAIT)[DOCUMENT].decode()
+def _marker(kind: str, half: str, ident: int, name: str = "") -> str:
+    named = f' w:name="{name}"' if name else ""
+    return f'<w:{kind}{half} w:id="{ident}"{named}/>'
 
-    with pytest.raises(equations.AnchorError, match="the bookmark 'span'"):
+
+B_START = _marker("bookmark", "Start", 9, "span")
+B_END = _marker("bookmark", "End", 9)
+C_START = _marker("commentRange", "Start", 5)
+C_END = _marker("commentRange", "End", 5)
+NUMBER = run(" (3)", preserve=True)
+
+#: A range that only PASSES THROUGH the equation's paragraph, or holds
+#: the maths: both halves were kept, in order, before these paragraphs
+#: were refused, and nothing was lost. Refusing them stopped
+#: `house.apply` on a healthy paper (review of the fix, 2026-12-20).
+THROUGH = {
+    "opened here, closed in the next paragraph":
+        para(B_START, M, NUMBER) + para(run("More."), B_END),
+    "opened above, closed here":
+        para(run("Above."), B_START) + para(M, NUMBER, B_END),
+    "closed here, in front of the maths":
+        para(run("Above."), B_START) + para(B_END, M, NUMBER),
+    "opened here, after the number":
+        para(M, NUMBER, B_START) + para(run("More."), B_END),
+    "round the whole content":
+        para(_marker("bookmark", "Start", 9, "_Hlk123"), M, NUMBER, B_END),
+    "Word's _GoBack round the number":
+        para(M, _marker("bookmark", "Start", 9, "_GoBack"), NUMBER, B_END),
+    "Word's _Hlk round the number":
+        para(M, _marker("bookmark", "Start", 9, "_Hlk77"), NUMBER, B_END),
+    "a comment's range round the whole content":
+        para(C_START, M, NUMBER, C_END),
+    "a comment's range opened here":
+        para(C_START, M, NUMBER) + para(run("More."), C_END),
+    "a comment's range round the number":
+        para(M, C_START, NUMBER, C_END),
+}
+
+
+@pytest.mark.parametrize("body", THROUGH.values(), ids=list(THROUGH))
+def test_a_range_that_PASSES_THROUGH_the_paragraph_is_carried(body):
+    xml = make_parts(para(run("Prose.")) + body + PORTRAIT)[DOCUMENT].decode()
+    marks = re.compile(r"<w:(?:bookmark|commentRange)(?:Start|End)\b[^>]*/>")
+
+    out, n = equations.number_displays(xml)
+
+    assert n == 1
+    # every half is still there, and in the order it stood
+    assert marks.findall(out) == marks.findall(xml)
+    assert "<w:t>(3)</w:t>" in out
+
+
+@pytest.mark.parametrize("body", THROUGH.values(), ids=list(THROUGH))
+def test_display_carries_it_too(body):
+    paragraph = next(p for p in re.findall(r"<w:p\b.*?</w:p>", body)
+                     if "<m:oMath" in p)
+    marks = re.compile(r"<w:(?:bookmark|commentRange)(?:Start|End)\b[^>]*/>")
+
+    out = equations.display(paragraph, absorb=True)
+
+    assert marks.findall(out) == marks.findall(paragraph)
+
+
+def test_a_NAMED_bookmark_round_the_number_alone_is_still_refused():
+    """The one range the cut really damages: a cross-reference target on
+    the number. The number goes to another cell, the bookmark stays and
+    encloses nothing, and the REF field that points at it prints
+    nothing."""
+    target = para(M, _marker("bookmark", "Start", 9, "_Ref4711"), NUMBER,
+                  B_END)
+    xml = make_parts(para(run("Prose.")) + target + PORTRAIT)[
+        DOCUMENT].decode()
+
+    with pytest.raises(equations.AnchorError, match="the bookmark '_Ref4711'"):
         equations.number_displays(xml)
 
 

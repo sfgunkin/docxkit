@@ -55,7 +55,7 @@ parts dict for the caller to save.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -72,7 +72,7 @@ from ._xml import (
     visible_text,
 )
 from .errors import AnchorError
-from .find import _PSTYLE_RE, heading_level
+from .find import _PSTYLE_RE, COUNT_UNIT, heading_level
 
 __all__ = [
     "AnchorError",
@@ -103,30 +103,33 @@ _JOIN = r"(?:,\s*|\s+and\s+|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
 #: naming the old number while the heading moved (review, 2026-12-20).
 #: A dot counts only before a digit, so a sentence's full stop stays out.
 _NUM = r"\d+(?:\.\d+)*"
-#: The word, as prose writes it. Capitalised it is taken after any word
-#: boundary, as it always was; lower-case — "see section 4", which is how
-#: most sentences say it and which was no mention at all, so the audit
-#: passed a dangling one and `renumber` left it behind (review,
-#: 2026-12-20) — only as a word of its own: not the tail of
-#: "cross-section 3" or "subsection 3".
-_WORD = r"(?:\bSection|(?<![\w-])section)"
+#: The word is read CAPITALISED only. Lower-case it is as often another
+#: document's — "section 4 of the Labour Code", "section 8 of the
+#: questionnaire" — or no reference at all ("the 2019 cross section 5
+#: percent of firms"), and reading it renumbered a statute, changed a
+#: statistic and stopped `renumber` on a healthy paper (tried and
+#: withdrawn, review of 2026-12-20). A missed lower-case mention is the
+#: cheaper error.
+#:
 #: A list's members: a number and at least one more, joined by `_JOIN` —
 #: except that a list which has said "and" is finished, so a comma and an
-#: integer followed by a word are a COUNT and not a member. "Sections 2
+#: integer followed by a UNIT are a count and not a member. "Sections 2
 #: and 3, 15 percent of firms" read as the list 2, 3, 15: a breach for a
 #: Section 15 nobody mentioned, and a refusal from `renumber` (review,
 #: 2026-12-20). Narrow on purpose — before the "and", and when the list
-#: goes on ("…, 5 and 6"), a comma joins as it always did.
+#: goes on ("…, 5 and 6"), a comma joins as it always did; and what
+#: counts as a unit is `find.COUNT_UNIT`, where the reason it is no
+#: wider is written.
 _AND = r"\s+and\s+"
 _NOT_AND = r"(?:,\s*|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
-_COUNT = r",\s*\d+\s+(?!(?:and|through|to)\b)[^\W\d_]"
+_COUNT = rf",\s*\d+{COUNT_UNIT}"
 _SAID_AND = rf"{_AND}{_NUM}(?:(?!{_COUNT}){_JOIN}{_NUM})*"
 _MEMBERS = (rf"{_NUM}(?:(?:{_NOT_AND}{_NUM})+(?:{_SAID_AND})?"
             rf"|{_SAID_AND})")
-_LIST_RE = re.compile(rf"{_WORD}s\s+({_MEMBERS})")
+_LIST_RE = re.compile(rf"\bSections\s+({_MEMBERS})")
 _JOIN_RE = re.compile(_JOIN)
 _RANGE_JOIN_RE = re.compile(r"^(?:\s*[–—-]\s*|\s+through\s+|\s+to\s+)$")
-_ONE_RE = re.compile(rf"(?:{_WORD}\s+|§\s*)({_NUM})")
+_ONE_RE = re.compile(rf"(?:\bSection\s+|§\s*)({_NUM})")
 _APX_RE = re.compile(r"\bAppendix\s+([A-Z])\.(\d+)")
 #: a bare "A.3": not after a word character or a dot (an initial, a
 #: decimal), not an exhibit's number ("Table A.3"), and not the "A.3" of
@@ -525,6 +528,34 @@ def _bare(text: str, pos: int = 0) -> list[re.Match[str]]:
             if not any(lo <= m.start() < hi for lo, hi in taken)]
 
 
+def _answered(number: str, known: Collection[str]) -> str:
+    """`number` as deep as a HEADING answers it.
+
+    A mention is read to any depth since 2026-12-20, and a paper whose
+    third level is run-in paragraphs — "2.1.2 Calibration. We set …" —
+    has no heading 2.1.2 and never had: its "Section 2.1.2" breached a
+    healthy audit and stopped `renumber` (review of that fix, the same
+    day). So a number no heading carries is read at the nearest heading
+    above it, PROVIDED that heading has no numbered heading under it:
+    where Section 2.1 has 2.1.1 and 2.1.2, "Section 2.1.9" names one of
+    them and there is none.
+
+    Never above the second level: "Section 2.3" under a Section 2 with
+    no subsections was a breach when two levels were all a mention had,
+    and is one.
+    """
+    if number in known:
+        return number
+    parts = number.split(".")
+    for depth in range(len(parts) - 1, 1, -1):
+        above = ".".join(parts[:depth])
+        if above in known:
+            if any(k.startswith(above + ".") for k in known):
+                return number
+            return above
+    return number
+
+
 def _check_mentions(paras: list[str], exists: set[str],
                     report: SectionReport) -> None:
     bad = report.breaches
@@ -533,19 +564,22 @@ def _check_mentions(paras: list[str], exists: set[str],
             report.mentions += 1
             members = _JOIN_RE.split(m.group(1))
             joins = _JOIN_RE.findall(m.group(1))
+            # as typed, for the range's direction and for the report;
+            # answered, for whether a heading is there (`_answered`)
+            there = {x for x in members if _answered(x, exists) in exists}
             for member in members:
-                if member not in exists:
+                if member not in there:
                     bad.append(f"Sections {m.group(1)}: no Section {member}"
                                f"  {_around(text, m)}")
             for lo, join, hi in zip(members, joins, members[1:],
                                     strict=False):
-                if (_RANGE_JOIN_RE.match(join) and lo in exists
-                        and hi in exists and _key(lo) >= _key(hi)):
+                if (_RANGE_JOIN_RE.match(join) and lo in there
+                        and hi in there and _key(lo) >= _key(hi)):
                     bad.append(f"Sections {lo}–{hi}: the range does not run "
                                f"upward  {_around(text, m)}")
         for m in _ONE_RE.finditer(text):
             report.mentions += 1
-            if m.group(1) not in exists:
+            if _answered(m.group(1), exists) not in exists:
                 bad.append(f"Section {m.group(1)}: no such section  "
                            f"{_around(text, m)}")
         for m in (*_APX_RE.finditer(text), *_bare(text)):
@@ -742,6 +776,12 @@ def _new_numbers(heads: list[Heading]) -> dict[str, str]:
 
 
 def _look(number: str, full: Mapping[str, str], where: str) -> str:
+    """`number` in the new numbering. One deeper than the headings go
+    moves with the heading that answers it (:func:`_answered`) and
+    keeps its own tail: 3.1.2 under a 3.1 that becomes 2.1 is 2.1.2."""
+    read = _answered(number, full)
+    if read != number:
+        return full[read] + number[len(read):]
     if number not in full:
         raise AnchorError(
             f"renumber: {where}: Section {number} is mentioned and no heading "
@@ -762,7 +802,7 @@ def _list_phrase(m: re.Match[str], full: Mapping[str, str],
     body = m.group(1)
     members, joins = _JOIN_RE.split(body), _JOIN_RE.findall(body)
     word = m.group(0)[:m.start(1) - m.start(0)]
-    single = re.sub(r"(ection)s", r"\1", word)      # in the author's case
+    single = word.replace("Sections", "Section")
     if any(_RANGE_JOIN_RE.match(j) for j in joins):
         if len(members) != 2:
             raise AnchorError(f"renumber: {where}: {m.group(0)!r} mixes a "

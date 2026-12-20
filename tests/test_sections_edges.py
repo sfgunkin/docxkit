@@ -828,6 +828,59 @@ def test_renumber_moves_a_three_level_mention_WITH_its_heading():
     assert sections.audit(done.parts).ok
 
 
+# A mention is read as deep as a HEADING answers it. A paper whose third
+# level is run-in paragraphs ("2.1.2 Calibration. We set …") has no
+# heading 2.1.2, and never had: read to three levels, its mention of
+# Section 2.1.2 breached a healthy audit and stopped `renumber` (review
+# of the fix, 2026-12-20). Where Section 2.1 has no numbered heading
+# under it, the mention is read at 2.1, as it was before.
+
+RUN_IN = (H("1 Intro") + H("3 Model") + H("3.1 Setup", 2)
+          + P("3.1.2 Calibration. We set beta to 0.96.")
+          + P("The calibration in Section 3.1.2 follows the literature.")
+          + P("Sections 3.1.1 and 3.1.2, and Sections 3.1.1 to 3.1.2.")
+          + H("4 Conclusion"))
+
+
+def test_a_mention_DEEPER_than_the_headings_is_read_at_the_heading():
+    report = sections.audit(make_parts(RUN_IN))
+
+    assert report.mentions == 3
+    assert report.breaches == [
+        "the top-level headings run 1 3 4 — expected 1 2 3"]
+
+
+def test_renumber_moves_the_heading_under_a_deeper_mention():
+    done = sections.renumber(make_parts(RUN_IN))
+    body = done.parts["word/document.xml"].decode()
+
+    assert done.numbers == {"3": "2", "3.1": "2.1", "4": "3"}
+    assert "The calibration in Section 2.1.2 follows the literature." in body
+    # (a range of two is written "X and Y", as for any range)
+    assert "Sections 2.1.1 and 2.1.2, and Sections 2.1.1 and 2.1.2." in body
+    # the run-in paragraph is prose, not a heading: it is the author's
+    assert "3.1.2 Calibration." in body
+    assert sections.audit(done.parts).ok
+
+
+def test_a_deeper_mention_is_dangling_where_the_level_HAS_headings():
+    """Section 2.1 has numbered headings under it, so 2.1.9 names one of
+    them, and there is none."""
+    with pytest.raises(sections.AnchorError,
+                       match=r"Section 2\.1\.9 is mentioned"):
+        sections.renumber(make_parts(
+            DEEP + H("2.1.3 Firms", 3) + P("See Section 2.1.9.")))
+
+
+def test_the_SECOND_level_is_never_read_at_the_first():
+    """"Section 2.3" where Section 2 has no subsections was a breach
+    before three levels were read, and is one."""
+    report = sections.audit(make_parts(
+        H("1 Intro") + H("2 Model") + P("See Section 2.3 for it.")))
+
+    assert [b.split(":")[0] for b in report.breaches] == ["Section 2.3"]
+
+
 def test_a_sentence_ending_on_a_section_number_keeps_its_full_stop():
     """The number ends at its last digit: "Section 2.1." is 2.1 and a
     full stop, at any depth."""
@@ -848,52 +901,41 @@ def test_a_three_level_RANGE_is_rewritten_like_any_other():
             in done.parts["word/document.xml"].decode())
 
 
-# --- "section 3", as most prose writes it (review, 2026-12-20) -------------
+# --- "section 4", lower-case, is NOT a mention (review, 2026-12-20) --------
 #
-# Only the capitalised word was a mention. A paper that writes "see
-# section 4" had no mention at all: the audit counted none and passed a
-# dangling one, and `renumber` moved the heading and left the sentence.
+# Reading it was tried and withdrawn the same day. Lower-case, the word
+# is as often another document's section, or no reference at all, and
+# each of these sentences was damaged: a statute renumbered, a statistic
+# changed from 5 to 4 percent, and a healthy paper's audit breached and
+# its `renumber` refused for a Section 8 it never had.
 
-ONE_TWO_FOUR = H("1. One") + H("2. Two") + H("4. Four")
-
-
-def test_the_audit_reads_a_LOWER_CASE_mention():
-    report = sections.audit(make_parts(
-        H("1. One") + H("2. Two")
-        + P("As section 2 shows, and sections 1 and 2 agree; "
-            "section 5 is missing.")))
-
-    assert report.mentions == 3
-    assert [b.split(":")[0] for b in report.breaches] == ["Section 5"]
+NOT_OURS = [
+    "Dismissal is regulated by section 4 of the Labour Code.",
+    "In the 2019 cross section 5 percent of firms export.",
+    "Wages are recorded in section 8 of the questionnaire.",
+    "The cross\u2011section 4 estimates are larger.",
+]
 
 
-def test_renumber_moves_a_lower_case_mention_and_keeps_its_CASE():
+@pytest.mark.parametrize("prose", NOT_OURS)
+def test_a_LOWER_CASE_section_is_not_a_mention_of_this_paper(prose):
+    whole = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + H("4. Four")
+        + H("5. Five") + P(prose)))
+
+    assert whole.mentions == 0
+    assert whole.ok, whole.breaches
+
+
+@pytest.mark.parametrize("prose", NOT_OURS)
+def test_renumber_leaves_a_lower_case_section_as_it_is_written(prose):
     done = sections.renumber(make_parts(
-        ONE_TWO_FOUR + P("See section 4, and sections 2 and 4 together.")))
+        H("1. One") + H("2. Two") + P(prose) + H("4. Four")
+        + H("5. Five")), merged_into={"3": "2"})
 
-    assert ("See section 3, and sections 2 and 3 together."
-            in done.parts["word/document.xml"].decode())
-
-
-def test_a_lower_case_list_that_collapses_stays_lower_case():
-    done = sections.renumber(make_parts(
-        ONE_TWO_FOUR + P("This follows sections 3 and 4.")),
-        merged_into={"3": "4"})
-
-    assert ("This follows section 3."
-            in done.parts["word/document.xml"].decode())
-
-
-@pytest.mark.parametrize("prose", [
-    "The cross-section 9 estimates differ.",
-    "See subsection 9 of the survey manual.",
-    "The intersection 9 is closed.",
-])
-def test_a_word_that_only_ENDS_in_section_is_not_a_mention(prose):
-    report = sections.audit(make_parts(H("1. One") + H("2. Two") + P(prose)))
-
-    assert report.mentions == 0
-    assert report.ok, report.breaches
+    assert done.numbers["4"] == "3"
+    assert done.mentions == []
+    assert f">{prose}<" in done.parts["word/document.xml"].decode()
 
 
 # --- a count after a finished list (review, 2026-12-20) --------------------
@@ -901,12 +943,20 @@ def test_a_word_that_only_ENDS_in_section_is_not_a_mention(prose):
 # "Sections 2 and 3, 15 percent of firms exit" read as the list 2, 3, 15:
 # a breach for a Section 15 nobody mentioned, and a refusal from
 # `renumber`. A list that has said "and" is finished, so a comma and an
-# integer followed by a word are a count.
+# integer followed by a UNIT are a count (`find.COUNT_UNIT`).
+#
+# The unit is the whole of the test. "Followed by a word" was the first
+# reading, and it took the 5 of "Sections 1, 2 and 4, 5 show the same"
+# for a count: the list was renumbered to "1, 2 and 3, 5", the 5 left
+# stale, and the audit passed (review of the fix, 2026-12-20).
 
 @pytest.mark.parametrize("prose", [
     "In Sections 2 and 3, 15 percent of firms exit.",
-    "In Sections 1, 2 and 3, 40 firms exit each year.",
     "In Sections 1 to 2 and 3, 15 percent of firms exit.",
+    "In Sections 2 and 3, 15% of firms exit.",
+    "In Sections 2 and 3, 15 per cent of firms exit.",
+    "In Sections 2 and 3, 15 percentage points separate them.",
+    "In Sections 2 and 3, 15 pp separate them.",
 ])
 def test_a_COUNT_after_a_list_that_said_and_is_not_a_member(prose):
     report = sections.audit(make_parts(
@@ -930,6 +980,10 @@ def test_renumber_rewrites_the_list_and_leaves_the_count():
     ("Sections 1, 9 percent of which.", "9"),      # no "and" came before
     ("Sections 1 and 2, 9.", "9"),                 # nothing is counted
     ("Sections 1 and 2, 9.1 percent.", "9.1"),     # a subsection's number
+    ("Sections 1, 2 and 3, 9 show the same.", "9"),      # a verb, no unit
+    ("Sections 1 and 2, 9 of which are long.", "9"),
+    ("In Sections 1, 2 and 3, 40 firms exit.", "40"),    # a noun, no unit
+    ("Sections 1 and 2, 9 percentiles apart.", "9"),     # not the word
 ])
 def test_what_is_still_a_member_is_still_checked(prose, missing):
     report = sections.audit(make_parts(
@@ -937,3 +991,20 @@ def test_what_is_still_a_member_is_still_checked(prose, missing):
 
     assert [b.split("  ")[0].split(": ")[1] for b in report.breaches] == [
         f"no Section {missing}"]
+
+
+@pytest.mark.parametrize(("prose", "after"), [
+    ("Sections 1, 2 and 4, 5 show the same.",
+     "Sections 1, 2 and 3, 4 show the same."),
+    ("Sections 4 and 5, 2 of which are long, follow.",
+     "Sections 3 and 4, 2 of which are long, follow."),
+])
+def test_a_number_with_NO_unit_after_it_is_renumbered_with_its_list(
+        prose, after):
+    """Left out of the list it would be left stale — one member of a
+    list naming the old numbering, and an audit that passes."""
+    done = sections.renumber(make_parts(
+        H("1. One") + H("2. Two") + P(prose) + H("4. Four")
+        + H("5. Five")), merged_into={"3": "2"})
+
+    assert f">{after}<" in done.parts["word/document.xml"].decode()

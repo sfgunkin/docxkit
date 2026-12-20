@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from lxml.etree import XSLT, _Element
 
 from ._xml import (
+    BOOKMARK_END_ID_RE,
+    BOOKMARK_NAME_RE,
+    BOOKMARK_START_ID_RE,
     MATH_ZONE_RE,
     MT_RE,
     OMML_STRUCT,
@@ -126,9 +129,26 @@ _STRUCT_RE = OMML_STRUCT_RE
 #   (3′) (3')      primes
 #
 # Still prose: a sign, a comma, a space or a word inside the brackets.
+#
+# WHERE the added forms are read is narrower than the forms (review of
+# the widening, the same day), because each is also something else:
+#
+# * in a BODY paragraph — `EQ_NUMBER_RE`, `_TRAILING_NUMBER_RE` — all of
+#   them, less a four-digit year with or without a letter: "(2020)" and
+#   "(2020a)" after the maths are a citation's;
+# * in a TABLE, only in the shape `number_displays` itself writes
+#   (`_is_grid`). Anywhere else in a table "(2.10)" is a t-ratio and
+#   "(N-1)" a degree of freedom, and a cell is a number cell only in
+#   the forms read before the widening (`_CELL_NUMBER_RE`).
+_EQ_LABEL_NARROW = r"[A-Z]?\.?\d+"
 _EQ_LABEL = (r"(?:[A-Z]?\.?\d+|[A-Z][-\u2013]\d+|[1-9]\d*\.\d+)"
              r"(?:[a-z]|[\u2032\u2033']+)?")
-EQ_NUMBER_RE = re.compile(rf"\(\s*({_EQ_LABEL})\s*\)")
+_NOT_A_YEAR = r"(?!\d{4}[a-z]?\s*\))"
+EQ_NUMBER_RE = re.compile(rf"\(\s*{_NOT_A_YEAR}({_EQ_LABEL})\s*\)")
+#: a number in a cell of its own, in any table: the forms as they were
+_CELL_NUMBER_RE = re.compile(rf"\(\s*({_EQ_LABEL_NARROW})\s*\)")
+#: the number in the last cell of an equation grid: every form
+_GRID_NUMBER_RE = re.compile(rf"\(\s*({_EQ_LABEL})\s*\)")
 
 # Word ships the transform with Office; the version folder varies.
 _XSL_CANDIDATES = (
@@ -1189,6 +1209,13 @@ def is_display(para_xml: str) -> bool:
     check never saw it and it stayed inline. Three of one manuscript's
     seven were invisible to every equation tool for that reason.
     """
+    return _maths_only(para_xml, EQ_NUMBER_RE)
+
+
+def _maths_only(para_xml: str, number: re.Pattern[str]) -> bool:
+    """:func:`is_display`, with what counts as an equation number given:
+    `EQ_NUMBER_RE` in a body paragraph, `_CELL_NUMBER_RE` in a table
+    that is not an equation grid."""
     if "<m:oMath" not in para_xml:
         return False
     para_xml = _accepted_side(para_xml)
@@ -1197,7 +1224,7 @@ def is_display(para_xml: str) -> bool:
     # strip the maths first: visible_text includes m:t, so leaving it in
     # would make every display equation look like a paragraph of prose
     prose = visible_text(OMATH_RE.sub("", para_xml))
-    without_number = EQ_NUMBER_RE.sub("", prose)
+    without_number = number.sub("", prose)
     return not without_number.strip(" \t\r\n.,;:")
 
 
@@ -1271,9 +1298,17 @@ def display_equations(xml: str, *,
     many: see `docxkit math`, which prints the count it did not check.
     """
     paragraphs = [m for m in PARA_RE.finditer(xml) if is_display(m.group(0))]
+    tables = element_spans(xml, "tbl")
+    # In a table that is not an equation grid, a number beside the
+    # maths is read in the forms it had before the widening, as a
+    # number in a cell of its own is: "ln(w) (2.10)" is a label and its
+    # t-ratio.
+    plain = [t for t in tables if not _is_grid(xml[t[0]:t[1]])]
+    paragraphs = [m for m in paragraphs
+                  if not any(in_span(m.start(), t) for t in plain)
+                  or _maths_only(m.group(0), _CELL_NUMBER_RE)]
     if in_tables:
         return paragraphs
-    tables = element_spans(xml, "tbl")
     numbered = _vehicle_rows(xml)
     return [m for m in paragraphs
             if not any(in_span(m.start(), t) for t in tables)
@@ -1283,7 +1318,34 @@ def display_equations(xml: str, *,
 def _is_number_cell(cell_xml: str) -> bool:
     """A cell holding an equation number and nothing else."""
     text = visible_text(cell_xml).strip()
-    return bool(text) and not EQ_NUMBER_RE.sub("", text).strip()
+    return bool(text) and not _CELL_NUMBER_RE.sub("", text).strip()
+
+
+def _is_grid(table_xml: str) -> bool:
+    """Is this table an equation GRID: the shape :func:`number_displays`
+    writes, and the only place in a table where the wider forms of an
+    equation number are read (`_EQ_LABEL`)?
+
+    ONE row; the number alone in the LAST cell; and in the cells before
+    it nothing but maths and empty spacers, with maths in at least one.
+
+    The accepted residue: a one-row table [maths] [(1.25)] whose second
+    cell is a statistic has exactly this shape, and is read as equation
+    (1.25) — `number_displays` rebuilds it as a grid. Nothing in the
+    file tells the two apart. What the shape does rule out is the case
+    that matters: a regression table, whose rows are several and hold a
+    coefficient beside the symbol.
+    """
+    if len(element_spans(table_xml, "tr")) != 1:
+        return False
+    cells = [table_xml[lo:hi] for lo, hi in element_spans(table_xml, "tc")]
+    if len(cells) < 2:
+        return False
+    *before, last = cells
+    return (bool(_GRID_NUMBER_RE.fullmatch(visible_text(last).strip()))
+            and any(OMATH_RE.search(c) for c in before)
+            and not any(visible_text(OMATH_RE.sub("", c)).strip()
+                        for c in before))
 
 
 def _vehicle_rows(xml: str) -> list[tuple[int, int]]:
@@ -1303,10 +1365,11 @@ def _vehicle_rows(xml: str) -> list[tuple[int, int]]:
     rows: list[tuple[int, int]] = []
     for lo, _hi in element_spans(xml, "tbl"):
         block = xml[lo:_hi]
+        grid = _is_grid(block)
         for r_lo, r_hi in element_spans(block, "tr"):
             row = block[r_lo:r_hi]
-            if any(_is_number_cell(row[c_lo:c_hi])
-                   for c_lo, c_hi in element_spans(row, "tc")):
+            if grid or any(_is_number_cell(row[c_lo:c_hi])
+                           for c_lo, c_hi in element_spans(row, "tc")):
                 rows.append((lo + r_lo, lo + r_hi))
     return rows
 
@@ -1406,16 +1469,9 @@ _RUN_STANDS_IN = {
     "moveFrom": "a tracked move", "moveTo": "a tracked move",
     "hyperlink": "a hyperlink", "fldSimple": "a field",
 }
-#: The two halves of a range a paragraph can hold between its runs.
-_RANGE_HALVES = {
-    "bookmarkStart": ("bookmark", "Start"),
-    "bookmarkEnd": ("bookmark", "End"),
-    "commentRangeStart": ("comment", "Start"),
-    "commentRangeEnd": ("comment", "End"),
-}
-_RANGE_RE = re.compile(rf"<w:({'|'.join(_RANGE_HALVES)})\b[^>]*/?>")
-_RANGE_ID_RE = re.compile(r'\bw:id="([^"]*)"')
-_RANGE_NAME_RE = re.compile(r'\bw:name="([^"]*)"')
+#: Bookmarks Word keeps for itself — the last edit, a paste's target —
+#: which no field refers to, so one left empty is no loss.
+_WORDS_OWN = ("_GoBack", "_Hlk")
 
 
 def _beside(para_xml: str) -> list[re.Match[str]]:
@@ -1425,36 +1481,42 @@ def _beside(para_xml: str) -> list[re.Match[str]]:
             if not any(lo <= r.start() < hi for lo, hi in zones)]
 
 
-def _ranges_round(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
-    """The bookmarks and comment ranges that enclose one of `runs`.
+def _emptied(para_xml: str, runs: list[re.Match[str]]) -> list[str]:
+    """The bookmarks that cutting `runs` would leave enclosing NOTHING.
 
-    A range is read to the paragraph's edge when its other half is not
-    in the paragraph: one opened here and closed further down encloses
-    every run after its start, and one closed here that opened further
-    up every run before its end.
+    The markers themselves are not cut — both halves of every range
+    stay in the paragraph, in order — so a range is damaged only when
+    all it held goes: a named bookmark round the number and nothing
+    else, which is how a cross-reference to the equation is made. The
+    number moves to another cell and the REF field that points at the
+    bookmark prints nothing.
+
+    Everything else is carried, as it was before 2026-12-20. The first
+    version of this refused any range round a run, a range passing
+    through the paragraph included — opened above and closed here,
+    opened here and closed below, round the maths and the number
+    together — and so stopped `house.apply` on paragraphs where both
+    halves were kept and nothing was lost (review of the fix, the same
+    day). A range still open at the paragraph's edge keeps what it
+    holds outside; one that holds the maths keeps the maths; Word's own
+    marks (`_WORDS_OWN`) have no reader; and a comment's range that
+    comes to hold nothing still anchors its comment at the equation —
+    it is the comment's REFERENCE that must not go, and that is a run
+    (`_RUN_HOLDS`).
     """
-    marks = [(m.start(), *_RANGE_HALVES[m.group(1)], m.group(0))
-             for m in _RANGE_RE.finditer(para_xml)]
+    zones = [m.start() for m in MATH_ZONE_RE.finditer(para_xml)]
+    ends = {m.group(1): m.start()
+            for m in BOOKMARK_END_ID_RE.finditer(para_xml)}
     out: list[str] = []
-    for at, kind, half, tag in marks:
-        ident = _RANGE_ID_RE.search(tag)
-        if ident is None:
-            continue                    # no id: it pairs with nothing
-        other = next((pos for pos, k, h, t in marks
-                      if k == kind and h != half
-                      and (found := _RANGE_ID_RE.search(t)) is not None
-                      and found.group(1) == ident.group(1)), None)
-        if half == "End" and other is not None:
-            continue                    # read once, from its start
-        lo, hi = ((at, other if other is not None else len(para_xml))
-                  if half == "Start" else (0, at))
-        if any(lo <= r.start() < hi and run_holds_content(r.group(0))
-               for r in runs):
-            name = _RANGE_NAME_RE.search(tag)
-            out.append(f"the bookmark {name.group(1)!r}"
-                       if kind == "bookmark" and name is not None
-                       else "a bookmark" if kind == "bookmark"
-                       else "a comment's range")
+    for start in BOOKMARK_START_ID_RE.finditer(para_xml):
+        lo, hi = start.start(), ends.get(start.group(1))
+        name = BOOKMARK_NAME_RE.match(para_xml, lo)
+        if (hi is not None and lo < hi and name is not None
+                and not name.group(1).startswith(_WORDS_OWN)
+                and not any(lo <= zone < hi for zone in zones)
+                and any(lo <= r.start() < hi
+                        and run_holds_content(r.group(0)) for r in runs)):
+            out.append(f"the bookmark {name.group(1)!r}")
     return out
 
 
@@ -1484,7 +1546,7 @@ def _carried(para_xml: str) -> list[str]:
         found += [(lo, name) for lo, hi in element_spans(para_xml, tag)
                   if any(lo <= r.start() < hi for r in runs)]
     names = [name for _at, name in sorted(found)]
-    return list(dict.fromkeys(names + _ranges_round(para_xml, runs)))
+    return list(dict.fromkeys(names + _emptied(para_xml, runs)))
 
 
 def _refuse_carried(para_xml: str) -> None:
@@ -1814,8 +1876,8 @@ _NO_BORDERS = ("<w:tblBorders>"
                + "</w:tblBorders>")
 #: A number the paragraph ENDS on — "(3)", "(A.2)", with the punctuation
 #: after the maths kept in front of it.
-_TRAILING_NUMBER_RE = re.compile(rf"^(.*?)\s*(\(\s*{_EQ_LABEL}\s*\))\s*$",
-                                 re.DOTALL)
+_TRAILING_NUMBER_RE = re.compile(
+    rf"^(.*?)\s*(\(\s*{_NOT_A_YEAR}{_EQ_LABEL}\s*\))\s*$", re.DOTALL)
 #: What a table may not hold for it to be rebuilt from scratch: rebuilding
 #: would drop it. A NAME reader: an empty `<w:ins/>` flag is a revision
 #: all the same.
@@ -1978,7 +2040,7 @@ def number_displays(xml: str) -> tuple[str, int]:
             block = xml[grid[0]:grid[1]]
             lo, hi = element_spans(block, "tc")[-1]
             number = visible_text(block[lo:hi]).strip()
-            if not EQ_NUMBER_RE.fullmatch(number):
+            if not (_CELL_NUMBER_RE.fullmatch(number) or _is_grid(block)):
                 continue                # a grid, but not a numbered one
             # The rebuild keeps this paragraph and that number. Whatever
             # else the grid holds — a line of prose under the equation,

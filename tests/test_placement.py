@@ -812,21 +812,17 @@ def spacing_of(out: dict[str, bytes], starts: str) -> dict[str, str | None]:
 def test_a_hoisted_bookmark_at_the_TOP_of_the_body_stops_the_walk():
     """`head > 0`. The walk back over hoisted bookmarks has to stop at
     the start of the body; `>= 0` reads `kids[-1]` there, which is the
-    LAST child — and a marker stands at the end of a document often
-    enough that the walk then runs backwards from it.
-
-    The bookmark closes in its caption: one that closed beyond the
-    block would not be the block's (`_closes_beyond`), and it is the
-    walk this test is about."""
+    LAST child — and Word closes a bookmark at the end of a document
+    often enough that the walk then runs backwards from it."""
     out, rep = placement.place(parts(
         '<w:bookmarkStart w:id="7" w:name="Таблица1"/>'
-        + P('Таблица 1. Заголовок<w:bookmarkEnd w:id="7"/>') + TBL("шапка")
+        + P("Таблица 1. Заголовок") + TBL("шапка")
         + P("Как показано в таблице 1, всё сходится.")
-        + '<w:proofErr w:type="spellEnd"/>'))
+        + '<w:bookmarkEnd w:id="7"/>'))
 
     assert rep.placements[0].moved
     kinds = [el.tag.split("}")[-1] for el in body_of(out)]
-    assert kinds == ["p", "bookmarkStart", "p", "tbl", "proofErr"], kinds
+    assert kinds == ["p", "bookmarkStart", "p", "tbl", "bookmarkEnd"], kinds
 
 
 def test_a_star_note_travels_with_its_table():
@@ -3556,37 +3552,49 @@ def test_the_gap_under_a_table_is_written_on_what_follows_it_AFTER_the_moves():
     assert spacing.get(NS + "before") == "160"
 
 
-PAGE_BREAKS = {
-    "a page break": '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
-    "a column break": '<w:p><w:r><w:br w:type="column"/></w:r></w:p>',
-    "pageBreakBefore": "<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>",
-}
+# ------- a page break under a table: what `place` does TODAY (12-20) -----
+#
+# A paragraph with no text under a table is the block's, a page-break
+# paragraph included. Leaving the break behind (struct-6) was tried and
+# withdrawn the same day: these papers keep their exhibits at the end,
+# one to a page, with a page-break paragraph between them, and with the
+# breaks left behind three of them stood in a row at the tail — which
+# is how blank sheets are made. Whether the break belongs to the table
+# or to the page after it needs a render to say. This pins the outcome
+# as it was before the attempt.
+
+PAGE_BREAK = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
 
-@pytest.mark.parametrize("breaker", PAGE_BREAKS.values(), ids=PAGE_BREAKS)
-def test_a_PAGE_BREAK_under_a_table_is_not_the_tables_to_take(breaker):
-    """A paragraph with no text under a table is a spacer, and travels.
-    One whose whole content is a page break is the author's, and says
-    where the next page starts: it went with the table to its mention,
-    and the page that followed the table's old place lost its break
-    (review, 2026-12-20)."""
+def pages_of(out: dict[str, bytes]) -> list[str]:
+    """`order`, with each page-break paragraph shown as "PB"."""
+    body = body_of(out)
+    return ["PB" if el.find(f".//{NS}br[@{NS}type='page']") is not None
+            else text for el, text in zip(body, order(out), strict=True)]
+
+
+def test_the_PAGE_BREAK_under_an_exhibit_at_the_end_travels_with_it():
     out, rep = placement.place(parts(
-        P("Table 1 reports means.") + P("Other prose.")
-        + P("Table 1. Means") + TBL("a") + breaker + P("More prose.")),
-        fit=False, space=False)
-    xml = out["word/document.xml"].decode()
+        P("Table 1 reports means.") + P("Middle.")
+        + P("Table 2 reports medians.") + P("Conclusion.")
+        + PAGE_BREAK + P("Table 1. Means") + TBL("a") + P("Note: one.")
+        + PAGE_BREAK + P("Table 2. Medians") + TBL("b") + P("Note: two.")
+        + PAGE_BREAK + P("Appendix text.")), fit=False, space=False)
 
-    assert rep.placements[0].moved
-    assert order(out) == ["p:Table 1 reports means.", "p:Table 1. Means",
-                          "tbl:a", "p:Other prose.", "p:", "p:More prose."]
-    mark = next(m for m in ('w:type="page"', 'w:type="column"',
-                            "pageBreakBefore") if m in breaker)
-    assert xml.index("Other prose.") < xml.index(mark) < xml.index("More")
+    assert [p.moved for p in rep.placements] == [True, True]
+    assert pages_of(out) == [
+        "p:Table 1 reports means.",
+        "p:Table 1. Means", "tbl:a", "p:Note: one.", "PB",
+        "p:Middle.", "p:Table 2 reports medians.",
+        "p:Table 2. Medians", "tbl:b", "p:Note: two.", "PB",
+        "p:Conclusion.", "PB", "p:Appendix text."]
+    # no two breaks stand together: no blank sheet
+    assert "PB PB" not in " ".join(pages_of(out))
 
 
-def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
-    """The spacer under a table is the block's, as it always was, and a
-    plain `w:br` is a line break: nothing about the page."""
+def test_an_EMPTY_paragraph_and_a_LINE_break_travel_with_the_table():
+    """The spacer under a table is the block's, and a plain `w:br` is a
+    line break: nothing about the page."""
     out, _ = placement.place(parts(
         P("Table 1 reports means.") + P("Other prose.")
         + P("Table 1. Means") + TBL("a")
@@ -3599,51 +3607,81 @@ def test_an_EMPTY_paragraph_and_a_LINE_break_still_travel():
                           "p:More prose."]
 
 
-def test_a_bookmark_that_OPENS_above_a_table_and_closes_beyond_it_stays():
-    """The walk under a table takes an end marker only when what it
-    closes opened inside the block; the walk above took every start
-    marker without asking where it closes. A range opened just above
-    the caption and closed two paragraphs below the table travelled
-    with the table, past its own end: `bookmarkEnd … bookmarkStart`,
-    and nothing reported (review, 2026-12-20)."""
+# ------- a range opened above a table: what `place` does TODAY (12-20) ---
+#
+# A start marker hoisted in front of a caption travels with the block
+# whatever it closes. Leaving one behind when its end lies outside the
+# block (struct-12) was tried and withdrawn the same day: left behind,
+# the start came out AFTER its end whenever the end sat in the next
+# table's caption and that table moved too, and a block already under
+# its anchor was moved out of the range that enclosed it. Which of the
+# two orders Word forgives is a question for a render. These pin the
+# outcome as it was before the attempt.
+
+def kinds_of(out: dict[str, bytes]) -> list[str]:
+    """Each body child: its text, or the marker it is with its id."""
+    seq = []
+    for el in body_of(out):
+        name = el.tag.split("}")[-1]
+        if name in ("p", "tbl"):
+            text = "".join(t.text or "" for t in el.iter(NS + "t"))
+            ends = "".join(f"[end {b.get(NS + 'id')}]"
+                           for b in el.iter(NS + "bookmarkEnd"))
+            seq.append(text + ends)
+        else:
+            seq.append(f"<{name} {el.get(NS + 'id')}>")
+    return seq
+
+
+RANGE_START = '<w:bookmarkStart w:id="3" w:name="r"/>'
+
+
+def test_a_range_that_closes_in_the_NEXT_caption_keeps_its_order():
+    """Both tables move, and the start goes with the first: the range
+    still opens before it closes."""
     out, rep = placement.place(parts(
-        P("Intro.")
-        + '<w:bookmarkStart w:id="3" w:name="range"/>'
-        + P("Table 1. Means") + TBL("a")
-        + P("Para under.") + P("Last of the range.")
-        + '<w:bookmarkEnd w:id="3"/>'
-        + P("Table 1 reports means.")), fit=False, space=False)
+        P("Table 1 reports means.") + P("Middle.") + P("Table 2 too.")
+        + P("Conclusion.") + RANGE_START
+        + P("Table 1. Means") + TBL("a") + P("Note: one.")
+        + P('Table 2. Medians<w:bookmarkEnd w:id="3"/>') + TBL("b")),
+        fit=False, space=False)
 
-    assert rep.placements[0].moved
-    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
-    assert kinds == ["p", "bookmarkStart", "p", "p", "bookmarkEnd",
-                     "p", "p", "tbl"], kinds
+    assert [p.moved for p in rep.placements] == [True, True]
+    assert kinds_of(out) == [
+        "Table 1 reports means.", "<bookmarkStart 3>", "Table 1. Means",
+        "a", "Note: one.", "Middle.", "Table 2 too.",
+        "Table 2. Medians[end 3]", "b", "Conclusion."]
 
 
-def test_a_COMMENT_range_opened_above_a_table_stays_with_its_end_too():
+def test_a_block_ALREADY_under_its_anchor_inside_a_range_is_not_moved():
+    """The marker between the mention and the caption is the block's
+    own first element, so the block already follows its anchor."""
+    doc = parts(
+        P("Table 1 reports means.") + RANGE_START
+        + P("Table 1. Means") + TBL("a") + P("Note: one.")
+        + P("More prose.")
+        + P('Closing prose.<w:bookmarkEnd w:id="3"/>') + P("Conclusion."))
+
+    out, rep = placement.place(doc, fit=False, space=False)
+
+    assert [p.moved for p in rep.placements] == [False]
+    assert kinds_of(out) == kinds_of(doc)
+
+
+def test_a_range_closed_BEYOND_the_block_travels_with_its_start():
+    """The withdrawn fix's own case, as it stands: the start goes up
+    with the table and the range stretches over what lies between."""
     out, _ = placement.place(parts(
-        P("Intro.")
-        + '<w:commentRangeStart w:id="5"/>'
-        + P("Table 1. Means") + TBL("a")
-        + P('Para under.<w:commentRangeEnd w:id="5"/>')
-        + P("Table 1 reports means.")), fit=False, space=False)
+        P("Table 1 reports means.") + P("Middle.") + RANGE_START
+        + P("Table 1. Means") + TBL("a") + P("Note: one.")
+        + P("More prose.")
+        + P('Closing prose.<w:bookmarkEnd w:id="3"/>')),
+        fit=False, space=False)
 
-    xml = out["word/document.xml"].decode()
-    assert xml.index("commentRangeStart") < xml.index("commentRangeEnd")
-    assert xml.index("commentRangeEnd") < xml.index("Table 1. Means")
-
-
-def test_a_start_marker_with_NO_end_anywhere_travels_as_it_did():
-    """Nothing closes it, so nothing can be inverted, and what Word
-    hoisted in front of a caption is the caption's until shown not."""
-    out, _ = placement.place(parts(
-        P("Intro.")
-        + '<w:bookmarkStart w:id="3" w:name="open"/>'
-        + P("Table 1. Means") + TBL("a")
-        + P("Table 1 reports means.")), fit=False, space=False)
-
-    kinds = [el.tag.split("}")[-1] for el in body_of(out)]
-    assert kinds == ["p", "p", "bookmarkStart", "p", "tbl"], kinds
+    assert kinds_of(out) == [
+        "Table 1 reports means.", "<bookmarkStart 3>", "Table 1. Means",
+        "a", "Note: one.", "Middle.", "More prose.",
+        "Closing prose.[end 3]"]
 
 
 def test_clearing_keepNext_writes_NO_empty_pPr():
@@ -3735,9 +3773,51 @@ def test_a_russian_list_is_read_the_same_way():
     "Tables 2, 3.",                                    # nothing joins on
     "Table 2 – 3 percent in all.",                     # a clause's dash
     "Tables 4–3 are reversed.",
+    # After a SINGULAR label nothing is a list: each of these put Table 3
+    # under the sentence, with no problem reported (review of the fix,
+    # 2026-12-20).
+    "The share is 12 percent in Table 2 and 3 percent elsewhere.",
+    "Poverty falls in Table 2, and 3 regions drive it.",
+    "Table 2-3 percent is the gap.",
+    "See Table 2 and 3 other sources.",
+    "Как видно из таблицы 2 и 3 процента выборки.",    # genitive SINGULAR
+    # ...and after a plural one, a number before a unit is a count
+    "In Tables 1 and 2, 3 percent of households are poor.",
+    "Tables 1 and 2 and 3 percent of the sample.",
+    "Tables 1, 2 and 3% of the sample.",
+    "Tables 1–3 percent wide.",
 ])
 def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
     later = "Finally, Table 3 again, in the conclusion."
     anchors = _anchors(P(sentence) + P(later))
 
     assert anchors[3] == later
+
+
+@pytest.mark.parametrize("sentence", [
+    "The room tables 2 groups of people.",
+    "The committee tables 2, the chair said.",
+    "It tables 2 percent of the motions.",
+    "The chair’s room tables 2 groups.",      # not ASCII before it
+])
+def test_tables_the_VERB_with_one_number_after_it_mentions_nothing(sentence):
+    """The plural label was added to the mention pattern so that a list
+    could be read. With ONE number after it there is no list, and
+    "Tables 2" is not how a table is mentioned — but it is how the verb
+    is used, and Table 2 went to stand under it."""
+    later = "Finally, Table 2 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[2] == later
+
+
+@pytest.mark.parametrize("sentence", [
+    "Из таблиц 2 и 3 видно, что результаты устойчивы.",
+    "По таблицам 2 и 3 видно, что результаты устойчивы.",
+    "TABLES 2 AND 3 REPORT THE MAIN RESULTS.",
+])
+def test_a_PLURAL_label_is_what_opens_a_list(sentence):
+    later = "Finally, Table 3 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[3] == sentence

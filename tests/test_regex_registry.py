@@ -1945,7 +1945,7 @@ PREFIX_READS: dict[tuple[str, str], str] = {
         "`_SPLIT_T_RE.fullmatch`, reads as no text, and rides left or "
         "right exactly as a non-text piece does"),
     ("batch.py", "diagnose: in(<m:oMath)"): _MATH_PRESENCE,
-    ("equations.py", "is_display: in(<m:oMath)"): _MATH_PRESENCE,
+    ("equations.py", "_maths_only: in(<m:oMath)"): _MATH_PRESENCE,
     ("find.py", "site: in(<m:oMath)"): _MATH_PRESENCE,
     ("body.py", "para: startswith(<w:pPr)"): (
         "builder input: the properties a caller spells for a new paragraph "

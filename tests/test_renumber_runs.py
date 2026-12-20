@@ -98,8 +98,14 @@ def test_a_PAGEREF_field_follows_the_bookmark_it_names(keyword):
 @pytest.mark.parametrize("sentence, shifted", [
     ("In Table 3, 12 percent of households are poor.",
      "In Table 4, 12 percent of households are poor."),
-    ("As shown in Table 3, 40 firms exit each year.",
-     "As shown in Table 4, 40 firms exit each year."),
+    ("In Table 3, 12% of households are poor.",
+     "In Table 4, 12% of households are poor."),
+    ("In Table 3, 12 per cent are poor; the gap is small.",
+     "In Table 4, 12 per cent are poor; the gap is small."),
+    ("In Table 3, 12 percentage points separate them.",
+     "In Table 4, 12 percentage points separate them."),
+    ("In Table 3, 12 pp separate them.",
+     "In Table 4, 12 pp separate them."),
 ])
 def test_a_SINGULAR_label_then_a_comma_and_a_COUNT_is_one_mention(
         sentence, shifted):
@@ -120,6 +126,15 @@ def test_a_SINGULAR_label_then_a_comma_and_a_COUNT_is_one_mention(
     "See Table 3, 4.",                         # nothing counted after it
     "Table 3–5 report the rest.",
     "в таблицах 3, 12 процентов",               # an inflected label: unknown
+    # A count needs a UNIT after it (`find.COUNT_UNIT`). "Followed by a
+    # word" was the first reading, and a verb is a word: each of these
+    # was shifted in half — "Table 4, 4 show" — with nothing flagged
+    # (review of the fix, 2026-12-20).
+    "Table 3, 4 show the results.",
+    "As Table 3, 4 report, the effect is small.",
+    "Table 3, 4 columns wide, lists them.",
+    "As shown in Table 3, 40 firms exit each year.",
+    "Table 3, 4 percentiles apart.",            # not the word
 ])
 def test_what_still_reads_as_a_list_is_flagged_and_left_alone(sentence):
     xml = doc(para(run(sentence)))
@@ -128,6 +143,14 @@ def test_what_still_reads_as_a_list_is_flagged_and_left_alone(sentence):
 
     assert out == xml
     assert len(report.flagged) == 1, report.flagged
+
+
+def test_a_FIGURE_list_under_a_singular_label_is_flagged_too():
+    xml = doc(para(run("Figure 3, 4 show the trends.")))
+    out, report = shift(xml, "Figure", frm=3)
+
+    assert out == xml
+    assert report.flagged == ["Figure 3, 4 show the trends."]
 
 
 def test_the_private_paragraph_shifter_keeps_its_three_argument_call():
