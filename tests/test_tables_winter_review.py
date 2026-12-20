@@ -548,7 +548,7 @@ def test_set_decimals_by_column_needs_no_grid_either():
     assert report.changed == 1
 
 
-# --- tables-7: and reads the decimal mark the table is written in -----------
+# --- tables-7: and rounds a decimal COMMA when it is told the mark is one ----
 
 RUSSIAN = doc(tbl(tr(tc("Показатель"), tc("Коэф."), tc("N")),
                   tr(tc("Возраст"), tc("0,02774"), tc("1 234,5")),
@@ -559,11 +559,8 @@ RUSSIAN = doc(tbl(tr(tc("Показатель"), tc("Коэф."), tc("N")),
 def test_set_decimals_rounds_a_DECIMAL_COMMA_table():
     """`parse_number` and `update` have read "0,31" as 0.31 since
     2026-09-23. This asked for a point, found none in a Russian table,
-    and reported (0, 0) — nothing to do."""
-    assert tables.decimal_mark(c for row in only(RUSSIAN).rows
-                               for c in row) == ","
-
-    out, report = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3)
+    and reported (0, 0) — nothing to do. It can be told now."""
+    out, report = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3, decimal=",")
 
     assert only(out).rows[1:] == [["Возраст", "0,028", "1 234,500"],
                                   ["Доход", "−1,660**", "(0,017)"]]
@@ -572,9 +569,9 @@ def test_set_decimals_rounds_a_DECIMAL_COMMA_table():
 
 
 def test_set_decimals_twice_on_a_decimal_comma_table_is_once():
-    once, _ = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3)
+    once, _ = tables.set_decimals(RUSSIAN, only(RUSSIAN), 3, decimal=",")
 
-    twice, report = tables.set_decimals(once, only(once), 3)
+    twice, report = tables.set_decimals(once, only(once), 3, decimal=",")
 
     assert twice == once
     assert (report.changed, report.unchanged) == (0, 4)
@@ -593,19 +590,42 @@ def test_a_comma_in_a_decimal_POINT_table_is_still_not_a_decimal():
     assert report.changed == 1
 
 
-def test_set_decimals_does_not_read_an_ENGLISH_count_table_as_decimals():
-    """The reviewer's table (recheck of 2026-12-20). Its counts are
-    "1,234"-shaped, which say nothing; its percentages sat in brackets,
-    which cast no vote; and one cell lists models "1,2". That one cell
-    made it a decimal-comma table and the counts came back "1,23",
-    "143,07", "144,30" — numbers destroyed, a report of seven changed.
-    One "(12.5)" settles it: this table is written with a point."""
-    xml = doc(tbl(tr(tc("Group"), tc("N"), tc("(%)")),
-                  tr(tc("Models 1,2"), tc("1,234"), tc("(12.5)")),
-                  tr(tc("1,2"), tc("143,070"), tc("(87.5)")),
-                  tr(tc("Total"), tc("144,304"), tc("(100.0)"))))
+def table_of(*rows: list[str]) -> str:
+    return doc(tbl(*[tr(*[tc(c) for c in row]) for row in rows]))
 
+
+#: Three tables no vote reads right (second recheck of 2026-12-20).
+COUNTS_WITH_A_LIST = table_of(["Group", "N", "(%)"],
+                              ["Models 1,2", "1,234", "(12.5)"],
+                              ["1,2", "143,070", "(87.5)"],
+                              ["Total", "144,304", "(100.0)"])
+COUNTS_BY_AGE_BAND = table_of(["Age", "N", "n"],
+                              ["18,24", "1,234", "143,070"],
+                              ["25,34", "2,345", "12"])
+NUMBERED_LABELS = table_of(["1.1 Мужчины", "0,02774", "1,6601"],
+                           ["1.2 Женщины", "0,04711", "0,31999"])
+DATED_HEADER = table_of(["v", "01.01.2020", "01.01.2021"],
+                        ["a", "0,02774", "1,6601"],
+                        ["b", "0,04711", "0,31999"])
+
+
+@pytest.mark.parametrize("xml", [COUNTS_BY_AGE_BAND, NUMBERED_LABELS,
+                                 DATED_HEADER, RUSSIAN])
+def test_set_decimals_touches_NO_comma_unless_told_the_mark_is_one(xml):
+    """The default is what it always was: a number is rounded only if
+    it carries a decimal POINT. Two attempts to read the mark off the
+    table each got one of these wrong — age bands "18,24" made a count
+    table a decimal one ("1,234" → "1,23"), and numbered labels
+    "1.1 …" made a decimal-comma table a point one — so nothing is
+    read off the table any more."""
     out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert (out, report.changed) == (xml, 0)
+
+
+def test_the_default_still_rounds_the_points_of_a_table_that_has_commas():
+    out, report = tables.set_decimals(COUNTS_WITH_A_LIST,
+                                      only(COUNTS_WITH_A_LIST), 2)
 
     assert only(out).rows[1:] == [["Models 1,2", "1,234", "(12.50)"],
                                   ["1,2", "143,070", "(87.50)"],
@@ -613,32 +633,32 @@ def test_set_decimals_does_not_read_an_ENGLISH_count_table_as_decimals():
     assert report.changed == 3
 
 
-@pytest.mark.parametrize("other", ["1,2", "1,234,567", "12,5 and 0.5", "n/a"])
-def test_ONE_comma_cell_does_not_make_a_table_of_counts_a_comma_table(other):
-    """No point anywhere, and still not evidence enough: the counts are
-    ambiguous and a single cell — a list, a stray — is one voice. The
-    table comes back as it was, which is what it did before the review."""
-    xml = doc(tbl(tr(tc("Group"), tc("N"), tc("Note")),
-                  tr(tc("A"), tc("1,234"), tc(other)),
-                  tr(tc("B"), tc("143,070"), tc(""))))
+@pytest.mark.parametrize(("xml", "rows"), [
+    (NUMBERED_LABELS, [["1.1 Мужчины", "0,03", "1,66"],
+                       ["1.2 Женщины", "0,05", "0,32"]]),
+    (DATED_HEADER, [["v", "01.01.2020", "01.01.2021"],
+                    ["a", "0,03", "1,66"], ["b", "0,05", "0,32"]]),
+])
+def test_decimal_COMMA_rounds_the_commas_and_leaves_the_points(xml, rows):
+    out, report = tables.set_decimals(xml, only(xml), 2, decimal=",")
 
-    out, report = tables.set_decimals(xml, only(xml), 2)
+    assert only(out).rows == rows
+    assert report.changed == 4
 
-    assert (out, report.changed) == (xml, 0)
+
+def test_decimal_comma_leaves_a_decimal_POINT_cell_as_it_was():
+    xml = table_of(["Var", "b", "t"], ["Age", "0,3149", "2.5512"])
+
+    out, report = tables.set_decimals(xml, only(xml), 2, decimal=",")
+
+    assert only(out).rows[1] == ["Age", "0,31", "2.5512"]
+    assert report.changed == 1
 
 
-def test_an_ambiguous_cell_is_a_decimal_once_the_table_is_a_comma_table():
-    """Two cells that can only be decimal commas, one of them starred
-    and one in brackets, and no point: "1,234" here is 1.234."""
-    xml = doc(tbl(tr(tc("Var"), tc("b"), tc("se")),
-                  tr(tc("Age"), tc("0,3149**"), tc("(0,0471)")),
-                  tr(tc("Inc"), tc("1,234"), tc("—"))))
-
-    out, report = tables.set_decimals(xml, only(xml), 2)
-
-    assert only(out).rows[1:] == [["Age", "0,31**", "(0,05)"],
-                                  ["Inc", "1,23", "—"]]
-    assert report.changed == 3
+@pytest.mark.parametrize("mark", ["", ";", "comma", None, ", "])
+def test_set_decimals_refuses_a_decimal_mark_that_is_neither(mark):
+    with pytest.raises(ValueError, match="decimal must be"):
+        tables.set_decimals(RUSSIAN, only(RUSSIAN), 2, decimal=mark)
 
 
 # --- tables-8: an empty cell is usually a SELF-CLOSING paragraph ------------
