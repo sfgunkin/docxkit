@@ -58,6 +58,7 @@ __all__ = [
     "remap",
     "remap_parts",
     "shift",
+    "shift_parts",
 ]
 
 # a mention number engaged in a range or list — the continuation the
@@ -289,6 +290,15 @@ def shift(xml: str, label: str, *, frm: int, by: int = 1,
     before shipping — those are the range and list mentions ("Tables
     5–7") only the author can rewrite.
     """
+    _check_shift(xml, label, frm, by, prefix)
+    return _apply(xml, label, prefix,
+                  lambda n: n + by if n >= frm else n)
+
+
+def _check_shift(xml: str, label: str, frm: int, by: int,
+                 prefix: str) -> None:
+    """:func:`shift`'s refusals, read off the part that holds the
+    captions."""
     if by == 0:
         raise AnchorError("shift: by=0 would rewrite nothing")
     if frm + by < 1:
@@ -308,8 +318,28 @@ def shift(xml: str, label: str, *, frm: int, by: int = 1,
             f"{sorted(shifted)} - remove or renumber the caption in the "
             f"way first")
 
-    return _apply(xml, label, prefix,
-                  lambda n: n + by if n >= frm else n)
+
+def shift_parts(parts: Parts, label: str, *, frm: int, by: int = 1,
+                prefix: str = "") -> ShiftReport:
+    """:func:`shift` across every text-bearing part, in place.
+
+    What :func:`remap_parts` is to :func:`remap`, and for the same
+    reason: a mention lives wherever prose does. The captions are read
+    from the body, which is where the collision check needs them, and
+    every refusal is made before any part is written.
+    """
+    _check_shift(parts[DOCUMENT].decode("utf-8"), label, frm, by, prefix)
+    total = ShiftReport()
+    for name, xml in text_parts(parts):
+        new_xml, rep = _apply(xml, label, prefix,
+                              lambda n: n + by if n >= frm else n)
+        parts[name] = new_xml.encode("utf-8")
+        total.mentions += rep.mentions
+        total.bookmarks += rep.bookmarks
+        total.anchors += rep.anchors
+        total.fields += rep.fields
+        total.flagged += rep.flagged
+    return total
 
 
 def _apply(xml: str, label: str, prefix: str,

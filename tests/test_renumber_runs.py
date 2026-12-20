@@ -16,7 +16,7 @@ whitespace here.
 from __future__ import annotations
 
 import pytest
-from conftest import NS, field, para, run
+from conftest import NS, field, note, notes, para, run
 
 from docxkit._xml import printed_text
 from docxkit.renumber import audit, shift
@@ -91,6 +91,47 @@ def test_a_PAGEREF_field_follows_the_bookmark_it_names(keyword):
     assert 'w:name="Table4"' in out, out
     assert f"{keyword} Table4 \\h" in out, out
     assert report.fields == 1, report
+
+
+def _package(body: str, footnote: str) -> dict[str, bytes]:
+    return {"word/document.xml": doc(body).encode("utf-8"),
+            "word/footnotes.xml": notes(
+                "footnotes", note(footnote, nid=2)).encode("utf-8")}
+
+
+def test_shift_parts_shifts_the_mention_in_a_FOOTNOTE_too():
+    """`remap` had `remap_parts` since DSI's footnote 7 went on saying
+    «в таблице 9»; `shift` had no such sibling, so the commoner of the
+    two renumberings left every footnote mention behind."""
+    from docxkit import renumber
+
+    parts = _package(para(run("Table 3. A")) + para(run("Table 3 shows.")),
+                     "See Table 3 for details.")
+    report = renumber.shift_parts(parts, "Table", frm=3)
+
+    assert "See Table 4 for details." in parts["word/footnotes.xml"].decode()
+    assert "Table 4. A" in parts["word/document.xml"].decode()
+    assert report.mentions == 3, report
+    assert renumber.audit_parts(parts, "Table") == [
+        "Table: numbering is not 1..1: [4]"]
+
+
+def test_shift_parts_checks_the_BODY_before_it_writes_any_part():
+    """The collision check reads the captions, which live in the body;
+    refused, no part has moved — the footnotes included."""
+    from docxkit import renumber
+    from docxkit.errors import AnchorError
+
+    parts = _package(para(run("Table 3. A")) + para(run("Table 4. B")),
+                     "See Table 4 for details.")
+    before = dict(parts)
+
+    with pytest.raises(AnchorError, match="would collide"):
+        renumber.shift_parts(parts, "Table", frm=4, by=-1)
+    with pytest.raises(AnchorError, match="by=0"):
+        renumber.shift_parts(parts, "Table", frm=4, by=0)
+
+    assert parts == before
 
 
 def test_audit_reads_a_mention_that_ends_at_a_tab():
