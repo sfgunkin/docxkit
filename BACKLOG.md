@@ -1368,6 +1368,29 @@ Workaround: `aliases`.
 
 Repro: `D:/docxkit-winter-ref/review/cite/probe1.py` (B3b).
 
+### S4 — a lead-in before a listed Russian pair costs the pair its link; in English it links the lead-in's entry
+<!-- status: open -->
+
+**Found by the review of 2026-12-20; a fix was made and withdrawn the
+same day.** In "По данным Росстат, Иванов и Сидоров (2020)" the scanner
+takes Росстат as the chain's first name, no entry has those three, and
+the citation is cut to an unmatched "Сидоров (2020)" while "Иванов,
+И., и Сидоров, С. (2020)" is reported uncited. That miss is visible.
+
+**The simple fix (`4ae8dc9`: keep the chain whole when its tail is a
+listed pair, let `resolve_lead` drop the head) was reverted in
+`d682791`.** When the head has an entry of its own in that year,
+`resolve_lead` keeps it and the whole span is linked to the HEAD's
+entry with no audit finding — a visible miss turned into an invisible
+wrong link. English has always done exactly that, and still does:
+"According to Eurostat, Jones and Brown (2020)" with a Eurostat (2020)
+entry listed links the span to `Eurostat2020`.
+
+A real fix decides between head and pair from the list before any link
+is written, for both languages, and passes both rows of
+`test_KNOWN_GAP_a_lead_in_before_a_listed_pair_costs_the_pair_its_link`.
+Cases: `D:/docxkit-winter-ref/recheck3/cite/battery4.py` (x01–x06).
+
 ### S2 — `placement.place` takes the page break under a table with it
 <!-- status: open -->
 
