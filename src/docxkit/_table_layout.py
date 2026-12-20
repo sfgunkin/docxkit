@@ -29,10 +29,11 @@ from ._table_core import (
     Table,
     _captions_named,
     _cell_text,
+    _comma_role,
     _fresh,
+    _shape,
     _Span,
     cells_of,
-    decimal_mark,
     rows_of,
 )
 from ._xml import (
@@ -969,8 +970,8 @@ _DECIMAL_CELL_RE = re.compile(
 _GROUPED_RE = re.compile(r"[,  ]")
 #: The same cell in a table whose decimal mark is the COMMA: ``0,31``,
 #: ``1 234,5``. There a comma never groups — spaces do — and exactly one
-#: is the mark. Tried only where :func:`decimal_mark` says the table is
-#: written that way, so ``1,234`` beside ``0.25`` stays a count.
+#: is the mark. Tried only where `_written_with_a_comma` says the table
+#: is written that way, so ``1,234`` beside ``0.25`` stays a count.
 _DECIMAL_COMMA_CELL_RE = re.compile(
     r"^(?P<open>[(\[]?\s*)"
     r"(?P<sign>[-−+]?)"
@@ -1043,6 +1044,38 @@ def _to_places(text: str, places: int, *,
     return out, midpoint
 
 
+def _written_with_a_comma(texts: Iterable[str]) -> bool:
+    """Is this table's decimal mark the comma, beyond doubt?
+
+    Asked before `set_decimals` rewrites a cell with no decimal point
+    in it, where a wrong yes DESTROYS numbers: an English count table —
+    "1,234", "143,070", percentages in brackets, one cell listing models
+    "1,2" — was voted a comma table by that one cell
+    (:func:`_table_core.decimal_mark` does not hear a bracketed number)
+    and its counts came back "1,23" and "143,07" (recheck of
+    2026-12-20). So the vote here is stricter than the readers':
+
+    - a number votes behind an opening bracket too — the standard
+      errors and the percentages are half the evidence in a table;
+    - ``1,234`` (one to three digits, a comma, exactly three) is a
+      count in English and a decimal elsewhere, and casts no vote;
+    - ONE cell that shows a decimal point, or thousands grouped by
+      commas, settles it: not a comma table;
+    - and one comma cell alone is a list or a stray, so it takes two.
+
+    Anything short of that is False, and `set_decimals` then does what
+    it did before it read commas at all.
+    """
+    commas = 0
+    for text in texts:
+        shown = _shape(text)[1]
+        role = _comma_role(shown)
+        if "." in shown or role == "thousands":
+            return False
+        commas += role == "decimal"
+    return commas > 1
+
+
 def set_decimals(xml: str, table: Table, places: int, *,
                  columns: Sequence[int] | None = None
                  ) -> tuple[str, DecimalsReport]:
@@ -1051,9 +1084,15 @@ def set_decimals(xml: str, table: Table, places: int, *,
     A cell is rewritten only if it is a single number that ALREADY
     carries a decimal point, so years, counts, cluster totals and every
     em dash are left as they are. In a table written with a decimal
-    COMMA (:func:`decimal_mark` — a Russian table's ``0,31``) the comma
-    is that point, and is what is written back; until 2026-12-20 such a
-    table came back untouched with nothing reported. Brackets,
+    COMMA (a Russian table's ``0,31``) the comma is that point, and is
+    what is written back; until 2026-12-20 such a table came back
+    untouched with nothing reported. A table is one only beyond doubt
+    (`_written_with_a_comma`): at least two cells that can only be
+    decimal commas, and not one cell with a decimal point or with
+    comma-grouped thousands. Short of that, a cell with no decimal
+    point is left alone — which is a comma table with one such cell
+    not rounded, rather than an English count table turned into
+    decimals. Brackets,
     parentheses, the sign character as written (ASCII hyphen or U+2212)
     and trailing significance stars are all preserved: only the digits
     are replaced, through a run-aware edit, so stars raised to
@@ -1089,11 +1128,8 @@ def set_decimals(xml: str, table: Table, places: int, *,
     # coefficients rounded and the standard errors beside them left
     # (review of 2026-12-20).
     cells = list(_cell_walk(body, None))
-    # The mark the TABLE is written in, read as `parse_number` and
-    # `update` read it. Asked of each cell alone, "1,234" is a count in
-    # one table and 1.234 in another.
-    comma_table = decimal_mark(
-        _cell_text(tc.group(0)) for _, tc, _, _ in cells) == ","
+    comma_table = _written_with_a_comma(
+        _cell_text(tc.group(0)) for _, tc, _, _ in cells)
     for tr, tc, col, _span in cells:
         if wanted is not None and col not in wanted:
             continue

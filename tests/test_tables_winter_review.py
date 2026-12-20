@@ -396,6 +396,54 @@ def test_a_comma_in_a_decimal_POINT_table_is_still_not_a_decimal():
     assert report.changed == 1
 
 
+def test_set_decimals_does_not_read_an_ENGLISH_count_table_as_decimals():
+    """The reviewer's table (recheck of 2026-12-20). Its counts are
+    "1,234"-shaped, which say nothing; its percentages sat in brackets,
+    which cast no vote; and one cell lists models "1,2". That one cell
+    made it a decimal-comma table and the counts came back "1,23",
+    "143,07", "144,30" — numbers destroyed, a report of seven changed.
+    One "(12.5)" settles it: this table is written with a point."""
+    xml = doc(tbl(tr(tc("Group"), tc("N"), tc("(%)")),
+                  tr(tc("Models 1,2"), tc("1,234"), tc("(12.5)")),
+                  tr(tc("1,2"), tc("143,070"), tc("(87.5)")),
+                  tr(tc("Total"), tc("144,304"), tc("(100.0)"))))
+
+    out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert only(out).rows[1:] == [["Models 1,2", "1,234", "(12.50)"],
+                                  ["1,2", "143,070", "(87.50)"],
+                                  ["Total", "144,304", "(100.00)"]]
+    assert report.changed == 3
+
+
+@pytest.mark.parametrize("other", ["1,2", "1,234,567", "12,5 and 0.5", "n/a"])
+def test_ONE_comma_cell_does_not_make_a_table_of_counts_a_comma_table(other):
+    """No point anywhere, and still not evidence enough: the counts are
+    ambiguous and a single cell — a list, a stray — is one voice. The
+    table comes back as it was, which is what it did before the review."""
+    xml = doc(tbl(tr(tc("Group"), tc("N"), tc("Note")),
+                  tr(tc("A"), tc("1,234"), tc(other)),
+                  tr(tc("B"), tc("143,070"), tc(""))))
+
+    out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert (out, report.changed) == (xml, 0)
+
+
+def test_an_ambiguous_cell_is_a_decimal_once_the_table_is_a_comma_table():
+    """Two cells that can only be decimal commas, one of them starred
+    and one in brackets, and no point: "1,234" here is 1.234."""
+    xml = doc(tbl(tr(tc("Var"), tc("b"), tc("se")),
+                  tr(tc("Age"), tc("0,3149**"), tc("(0,0471)")),
+                  tr(tc("Inc"), tc("1,234"), tc("—"))))
+
+    out, report = tables.set_decimals(xml, only(xml), 2)
+
+    assert only(out).rows[1:] == [["Age", "0,31**", "(0,05)"],
+                                  ["Inc", "1,23", "—"]]
+    assert report.changed == 3
+
+
 # --- tables-8: an empty cell is usually a SELF-CLOSING paragraph ------------
 
 def gaps(empty: str) -> str:
