@@ -15,11 +15,12 @@ import re
 from collections import Counter
 
 import pytest
-from conftest import PAST_THE_INT_CACHE, ins, make_parts, para, run
+from conftest import PAST_THE_INT_CACHE, dele, ins, make_parts, para, run
 from test_tracked_gates import MARK, _compare_output
 
 from docxkit._report import Report, Severity
 from docxkit._tracked_gates import (
+    _bookmark_marks,
     _cell_edges,
     _first_difference,
     _revision_gap,
@@ -27,11 +28,16 @@ from docxkit._tracked_gates import (
     accepted_extras,
     accepted_losses,
     accepted_math,
+    bookmark_additions,
     bookmark_changes,
+    bookmark_names,
     cell_property_changes,
     compare_collateral,
     display_lost,
     drop_kept_bookmarks,
+    final_paragraph_cause,
+    inserted_only_bookmarks,
+    reject_text,
     return_note_spaces,
     unaccepted,
 )
@@ -44,6 +50,7 @@ from docxkit._tracked_report import (
 )
 from docxkit._xml import DOCUMENT
 from docxkit.errors import PackageError
+from docxkit.tracked import rejected_view
 
 # --- what the redline loses, and not what it gains --------------------------
 
@@ -279,7 +286,6 @@ def test_a_DUPLICATED_name_is_said_as_one_and_its_repair_WORKS():
     every such name: advice that did nothing. Said as a duplicate now,
     and the repair drops the surplus, keeping the copy on the clean
     copy's words."""
-    from docxkit._tracked_gates import _bookmark_marks, bookmark_names
     clean, accepted = make_parts(_DEFINED), make_parts(_DUPLICATED)
 
     (said,) = accepted_extras(clean, accepted)
@@ -857,3 +863,273 @@ def test_Word_s_own_names_are_judged_by_COUNT_within_the_allowance(
     said = bookmark_changes(base, view, Counter({"_Hlk0": other}))
 
     assert any("Word's own _ names" in line for line in said) is flagged
+
+
+# --- the survivors of the 2026-12-20 sweep, source lines past 1206 ----------
+#
+# What was left once the sweep's list was replayed against the two files
+# its harness lacked (`test_revision.py`, `test_reject_properties.py`),
+# and most of it one shape: a gate asked from one side. Two labels that
+# sort either way round, a downgrade read from the view's side, a name
+# the accept has FEWER of, a second moved block, a seventh lost
+# bookmark, a stray that wraps a kept one.
+
+
+def _link(anchor: str, label: str) -> str:
+    return f'<w:hyperlink w:anchor="{anchor}">{run(label)}</w:hyperlink>'
+
+
+def _mark(name: str, bid: int, *inside: str) -> str:
+    return (f'<w:bookmarkStart w:id="{bid}" w:name="{name}"/>'
+            + "".join(inside) + f'<w:bookmarkEnd w:id="{bid}"/>')
+
+
+def test_a_rename_pairs_the_SAME_words_and_no_others_in_either_order():
+    """Paired on the label: a lost `Figure 2` and a gained `Table 9`
+    are two findings, whichever of the two labels sorts first."""
+    for lost, gained in (("Figure 2", "Table 9"), ("Table 9", "Figure 2")):
+        base = make_parts(para(_mark("Old", 5), _link("Old", lost)))
+        view = make_parts(para(_mark("New", 5), _link("New", gained)))
+
+        text = reject_text(base, view)
+
+        assert text.retargeted_links == []
+        assert text.lost_links == [f"-> Old ({lost!r})"]
+        assert text.gained_links == [f"-> New ({gained!r})"]
+
+
+def _eq(text: str) -> str:
+    return para(run("where "), _EQ.format(text))
+
+
+def test_a_math_DOWNGRADE_is_not_beyond_math_from_either_side():
+    """Both sides are downgraded before they are compared, so a view
+    holding U+2212 where the baseline holds the hyphen is the same
+    substitution read the other way — and a real change beside it is
+    still beyond it."""
+    minus, hyphen = _eq("a\u2212b"), _eq("a-b")
+
+    for was, now in ((minus, hyphen), (hyphen, minus)):
+        text = reject_text(make_parts(was), make_parts(now))
+
+        assert not text.glyphs_equal(DOCUMENT)
+        assert text.beyond_math == {}
+    assert reject_text(make_parts(hyphen),
+                       make_parts(_eq("a\u2212c"))).beyond_math
+
+
+def test_a_name_the_accept_has_FEWER_of_is_no_duplicate():
+    """Five copies in the clean copy, three after the accept: nothing
+    was kept that the clean copy deleted, and nothing was duplicated."""
+    clean = make_parts(para(_marks(*["Lee2010"] * 5), run("x")))
+    accepted = make_parts(para(_marks(*["Lee2010"] * 3), run("x")))
+
+    assert accepted_extras(clean, accepted) == []
+    (said,) = accepted_extras(accepted, clean)
+    assert "DUPLICATED" in said and "5 copies" in said and "has 3" in said
+
+
+def _copies(*words: str) -> str:
+    return "".join(_lee(50 + i, w) for i, w in enumerate(words))
+
+
+def test_the_repair_drops_the_SURPLUS_of_a_name_the_clean_copy_has_thrice():
+    """Five copies against three: two go, and they are the two on words
+    the clean copy's copies do not mark."""
+    clean = make_parts(_copies("One.", "Two.", "Three."))
+    accepted = make_parts(_copies("Stray.", "One.", "Two.", "Astray.",
+                                  "Three."))
+
+    assert drop_kept_bookmarks(accepted, clean) == ["Lee2010"]
+
+    assert bookmark_names(accepted) == bookmark_names(clean)
+    assert _bookmark_marks(accepted[DOCUMENT].decode("utf-8")) == [
+        ("Lee2010", "One."), ("Lee2010", "Two."), ("Lee2010", "Three.")]
+
+
+def test_the_repair_names_and_touches_ONLY_a_name_with_copies_to_spare():
+    """A name both hold once, and one the accept has FEWER of than the
+    clean copy, are not the repair's: neither is returned and neither
+    loses a copy."""
+    clean = make_parts(para(_marks("Same2001", *["Fewer2003"] * 5),
+                            run("x")))
+    accepted = make_parts(para(_marks("Same2001", "Gone2005",
+                                      *["Fewer2003"] * 3), run("x")))
+
+    assert drop_kept_bookmarks(accepted, clean) == ["Gone2005"]
+    assert bookmark_names(accepted) == Counter(Same2001=1, Fewer2003=3)
+
+
+def test_of_copies_on_the_SAME_words_the_first_stays():
+    """From the back: the first copy of a name is the one Word reads, so
+    it is the last to go — among the strays and among the copies on the
+    clean copy's own words alike."""
+    clean = make_parts(_lee(7, "Lee, K. (2010)."))
+    accepted = make_parts(
+        _lee(50, "Stray.") + para(run("first:"))
+        + _lee(51, "Lee, K. (2010).") + para(run("second:"))
+        + _lee(52, "Lee, K. (2010).") + _lee(53, "Astray."))
+    two_strays = make_parts(_lee(60, "Stray.") + para(run("then"))
+                            + _lee(61, "Stray."))
+
+    drop_kept_bookmarks(accepted, clean)
+    drop_kept_bookmarks(two_strays, make_parts(_lee(7, "Stray.")))
+
+    body = accepted[DOCUMENT].decode("utf-8")
+    assert body.count("<w:bookmarkStart") == 1
+    assert (body.index("first:") < body.index("<w:bookmarkStart")
+            < body.index("second:"))
+    body = two_strays[DOCUMENT].decode("utf-8")
+    assert body.count("<w:bookmarkStart") == 1
+    assert body.index("<w:bookmarkStart") < body.index("then")
+
+
+def test_a_stray_that_ENDS_its_paragraph_is_written_back_dropped():
+    """The repaired part is written whatever the text after the dropped
+    tag sorts like: a stray closing a paragraph leaves `</w:p>` where
+    its start stood, which sorts below it."""
+    accepted = make_parts(para(run("Nagler, M. (2024)."),
+                               _mark("ref_noone_2018", 41)))
+
+    assert drop_kept_bookmarks(accepted, make_parts(_CLEAN)) == [
+        "ref_noone_2018"]
+    assert b"bookmark" not in accepted[DOCUMENT]
+
+
+@pytest.mark.parametrize("kept_id", [3, 7], ids=["below", "above"])
+def test_a_stray_WRAPPED_around_a_kept_bookmark_takes_its_OWN_end(kept_id):
+    """Ends are paired to starts by id. The stray's start is followed
+    first by the kept bookmark's end, whose id sorts below the stray's
+    in one case and above it in the other."""
+    clean = make_parts(para(run("See "), _mark("Kept2001", kept_id,
+                                               run("Kept 2001")),
+                            run(" and more.")))
+    accepted = make_parts(para(_mark(
+        "Stray1999", 5, run("See "),
+        _mark("Kept2001", kept_id, run("Kept 2001")), run(" and more."))))
+
+    assert drop_kept_bookmarks(accepted, clean) == ["Stray1999"]
+
+    body = accepted[DOCUMENT].decode("utf-8")
+    assert re.findall(r'<w:bookmark(Start|End) w:id="(\d+)"', body) == [
+        ("Start", str(kept_id)), ("End", str(kept_id))]
+    assert _bookmark_marks(body) == [("Kept2001", "Kept 2001")]
+
+
+def test_each_bookmark_marks_its_OWN_words_when_one_sits_inside_another():
+    body = para(_mark("Outer", 5, run("one "), _mark("Inner", 3, run("two")),
+                      run(" three")),
+                '<w:bookmarkStart w:id="9" w:name="Open"/>', run(" four"))
+
+    assert _bookmark_marks(body) == [("Outer", "one two three"),
+                                     ("Inner", "two"), ("Open", "")]
+
+
+def test_what_the_clean_copy_ADDED_is_one_entry_for_each_extra_copy():
+    """The stamp `validate` reads as its witness: additions only. A name
+    the clean copy DELETED is no addition, and listing it would excuse a
+    bookmark the reject gained."""
+    original = make_parts(para(_marks("Gone1999", "Both2001"), run("x")))
+    clean = make_parts(para(_marks("Both2001", "Both2001", "Both2001",
+                                   "New2005"), run("x")))
+
+    assert bookmark_additions(original, clean) == ["Both2001", "Both2001",
+                                                   "New2005"]
+
+
+_WHEN = 'w:author="Revision" w:date="2026-11-20T00:00:00Z"'
+
+
+def _reinserted(names: list[str]) -> tuple[dict[str, bytes], list[str]]:
+    """A redline in R19's shape for each of `names` — the labelled
+    stretch deleted and written again, the bookmark on the inserted
+    copy only — and what the reject side says of it."""
+    original = make_parts("".join(
+        para(run("See "), _mark(n, 100 + i, run(f"Work {i}")), run("."))
+        for i, n in enumerate(names)))
+    redline = make_parts("".join(
+        para(dele(f"See Work {i}.", 300 + i),
+             f'<w:ins w:id="{500 + i}" {_WHEN}>' + run("See ")
+             + _mark(n, 100 + i, run(f"Work {i}")) + run(".") + "</w:ins>")
+        for i, n in enumerate(names)))
+    return redline, bookmark_changes(
+        original, rejected_view(redline), original)
+
+
+@pytest.mark.parametrize(("lost", "more"), [(6, ""), (7, " and 1 more"),
+                                            (13, " and 7 more")])
+def test_the_first_SIX_lost_bookmarks_are_shown_and_the_rest_COUNTED(
+        lost, more):
+    """Six, seven and thirteen: at six nothing is left to count, at
+    seven one is, and thirteen is past the stretch (six to eleven) where
+    `- 6` and `% 6` give one answer."""
+    names = [f"Cite{i:02d}txt" for i in range(lost)]
+    redline, diffs = _reinserted(names)
+
+    cause = inserted_only_bookmarks(diffs, redline)
+
+    shown = ", ".join(f"{n} ('Work {i}')" for i, n in enumerate(names[:6]))
+    assert cause.startswith(
+        f"Compare re-inserted the text carrying {shown}{more}: it deleted")
+
+
+def test_a_bookmark_in_the_SECOND_moved_block_is_moved_too():
+    """One `w:moveTo` opened and closed before it: the walk is back
+    outside, and the next one opens around the bookmark."""
+    original = make_parts(
+        para(run("First moved."))
+        + para(_mark("Lee2009txt", 3, run("Lee 2009")), run(" bounds."))
+        + para(run("Kept.")))
+    redline = make_parts(
+        f'<w:p><w:moveTo w:id="40" {_WHEN}>' + run("First moved.")
+        + "</w:moveTo></w:p>"
+        + f'<w:p><w:moveTo w:id="41" {_WHEN}>'
+        + _mark("Lee2009txt", 3, run("Lee 2009")) + run(" bounds.")
+        + "</w:moveTo></w:p>" + para(run("Kept."))
+        + f'<w:p><w:moveFrom w:id="42" {_WHEN}>' + run("First moved.")
+        + "</w:moveFrom></w:p>"
+        + f'<w:p><w:moveFrom w:id="43" {_WHEN}>' + run("Lee 2009 bounds.")
+        + "</w:moveFrom></w:p>")
+    diffs = bookmark_changes(original, rejected_view(redline), original)
+
+    cause = inserted_only_bookmarks(diffs, redline)
+
+    assert diffs == ["bookmarkStart: lost 'Lee2009txt'"]
+    assert cause.startswith("Lee2009txt ('Lee 2009') sat on text the round "
+                            "MOVED")
+    assert "\n" not in cause
+
+
+def _ending(*texts: str) -> dict[str, bytes]:
+    return make_parts("".join(para(run(t)) for t in texts))
+
+
+def test_the_final_paragraph_cause_QUOTES_both_last_paragraphs():
+    """What was last and what is last now, each read off the END of its
+    document — with a first paragraph the reject does bring back, and
+    the two texts in either order."""
+    for was_last, now_last in (("Note: Table A3.", "Note: Table 24."),
+                               ("Note: Table 24.", "Note: Table A3.")):
+        original = _ending("Opening.", "Middle.", was_last)
+        revised = _ending("Opening, revised.", "Middle.", now_last)
+        rejected = _ending("Opening.", "Middle.", "")
+
+        cause = final_paragraph_cause(rejected, original, revised)
+
+        assert cause.startswith(
+            f"The body's FINAL paragraph changed ({was_last!r} was last, "
+            f"{now_last!r} is now)")
+
+
+def test_a_BLANK_final_paragraph_has_no_cause_and_a_blank_FIRST_one_has():
+    """An empty last paragraph cannot be "brought back", so there is
+    nothing to name; an empty FIRST one says nothing about the last."""
+    blank_last = _ending("Opening.", "Middle.", "")
+    blank_first = _ending("", "Middle.", "Note: Table A3.")
+    rejected = _ending("Elsewhere.", "Other.")
+
+    assert final_paragraph_cause(
+        rejected, blank_last, _ending("Opening.", "New end.")) == ""
+    assert final_paragraph_cause(
+        rejected, blank_first, _ending("", "New end.")).startswith(
+        "The body's FINAL paragraph changed ('Note: Table A3.' was last")
