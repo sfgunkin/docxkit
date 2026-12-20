@@ -134,8 +134,10 @@ _STRUCT_RE = OMML_STRUCT_RE
 # the widening, the same day), because each is also something else:
 #
 # * in a BODY paragraph — `EQ_NUMBER_RE`, `_TRAILING_NUMBER_RE` — all of
-#   them, less a four-digit year with or without a letter: "(2020)" and
-#   "(2020a)" after the maths are a citation's;
+#   them, less a YEAR FOLLOWED BY A LETTER: "(2020a)" after the maths
+#   is how a second paper of that year is cited. The letter is the
+#   whole of it — the form the widening added. A plain integer is read
+#   whatever its length, as it always was: "(2020)", "(1000)";
 # * in a TABLE, only in the shape `number_displays` itself writes
 #   (`_is_grid`). Anywhere else in a table "(2.10)" is a t-ratio and
 #   "(N-1)" a degree of freedom, and a cell is a number cell only in
@@ -143,7 +145,7 @@ _STRUCT_RE = OMML_STRUCT_RE
 _EQ_LABEL_NARROW = r"[A-Z]?\.?\d+"
 _EQ_LABEL = (r"(?:[A-Z]?\.?\d+|[A-Z][-\u2013]\d+|[1-9]\d*\.\d+)"
              r"(?:[a-z]|[\u2032\u2033']+)?")
-_NOT_A_YEAR = r"(?!\d{4}[a-z]?\s*\))"
+_NOT_A_YEAR = r"(?!(?:19|20)\d\d[a-z]\s*\))"
 EQ_NUMBER_RE = re.compile(rf"\(\s*{_NOT_A_YEAR}({_EQ_LABEL})\s*\)")
 #: a number in a cell of its own, in any table: the forms as they were
 _CELL_NUMBER_RE = re.compile(rf"\(\s*({_EQ_LABEL_NARROW})\s*\)")

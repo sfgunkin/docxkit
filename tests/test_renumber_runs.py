@@ -106,6 +106,13 @@ def test_a_PAGEREF_field_follows_the_bookmark_it_names(keyword):
      "In Table 4, 12 percentage points separate them."),
     ("In Table 3, 12 pp separate them.",
      "In Table 4, 12 pp separate them."),
+    ("In Table 3, 12 p.p. separate them.",
+     "In Table 4, 12 p.p. separate them."),
+    # a full stop after the unit, and no page number after that
+    ("The gap in Table 3, 12 pp. It narrows later.",
+     "The gap in Table 4, 12 pp. It narrows later."),
+    ("The gap in Table 3, 12 p.p.",
+     "The gap in Table 4, 12 p.p."),
 ])
 def test_a_SINGULAR_label_then_a_comma_and_a_COUNT_is_one_mention(
         sentence, shifted):
@@ -135,6 +142,14 @@ def test_a_SINGULAR_label_then_a_comma_and_a_COUNT_is_one_mention(
     "Table 3, 4 columns wide, lists them.",
     "As shown in Table 3, 40 firms exit each year.",
     "Table 3, 4 percentiles apart.",            # not the word
+    # "pp" is percentage points, and "pp." before a page number is
+    # "pages": this one became "See Table 4, 4 pp. 12-14." with nothing
+    # flagged (second review of the fixes, 2026-12-20).
+    "See Table 3, 4 pp. 12-14.",
+    "See Table 3, 4 pp 12–14.",
+    "See Table 3, 4 pp.12.",
+    "See Table 3, 4 p.p. 12-14.",
+    "See Table 3, 4 PP. 7.",
 ])
 def test_what_still_reads_as_a_list_is_flagged_and_left_alone(sentence):
     xml = doc(para(run(sentence)))

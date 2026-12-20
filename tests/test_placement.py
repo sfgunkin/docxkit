@@ -3744,6 +3744,9 @@ def _anchors(prose: str) -> dict[placement.Label, str]:
     ("Tables 2–4 report the main results.", {2, 3, 4}),
     ("Tables 2-4 report the main results.", {2, 3, 4}),
     ("Tables 1, 3–4 report the main results.", {1, 3, 4}),
+    # "pp." before a page number is "pages", not percentage points, so
+    # the 3 is a table (second review of the fixes, 2026-12-20)
+    ("See Tables 2 and 3 pp. 40–45 of the annex.", {2, 3}),
 ])
 def test_every_member_of_a_LIST_is_mentioned_where_the_list_is(
         sentence, members):
@@ -3795,23 +3798,6 @@ def test_a_number_that_is_not_a_member_anchors_nothing(sentence):
 
 
 @pytest.mark.parametrize("sentence", [
-    "The room tables 2 groups of people.",
-    "The committee tables 2, the chair said.",
-    "It tables 2 percent of the motions.",
-    "The chair’s room tables 2 groups.",      # not ASCII before it
-])
-def test_tables_the_VERB_with_one_number_after_it_mentions_nothing(sentence):
-    """The plural label was added to the mention pattern so that a list
-    could be read. With ONE number after it there is no list, and
-    "Tables 2" is not how a table is mentioned — but it is how the verb
-    is used, and Table 2 went to stand under it."""
-    later = "Finally, Table 2 again, in the conclusion."
-    anchors = _anchors(P(sentence) + P(later))
-
-    assert anchors[2] == later
-
-
-@pytest.mark.parametrize("sentence", [
     "Из таблиц 2 и 3 видно, что результаты устойчивы.",
     "По таблицам 2 и 3 видно, что результаты устойчивы.",
     "TABLES 2 AND 3 REPORT THE MAIN RESULTS.",
@@ -3821,3 +3807,87 @@ def test_a_PLURAL_label_is_what_opens_a_list(sentence):
     anchors = _anchors(P(sentence) + P(later))
 
     assert anchors[3] == sentence
+
+
+# ---- a list is the BUILT-IN pattern's reading, on its own label word ----
+#
+# "Plural" was decided on the last word before the digits, and with a
+# caller's own pattern that word is not the label: under
+# `Table\s*S(\d+)` the "S" of "Table S1" was an English plural, so
+# "Table S1 and 2 other sources" was a list, and (for one commit) a
+# plural with no list after it mentioned nothing and no table was
+# placed (second review of the fixes, 2026-12-20). With a caller's
+# pattern every match is ONE mention, as it was before lists were read.
+
+def _under(prose: str, numbers: tuple[str, ...], word: str = "Table",
+           *, caption: re.Pattern[str],
+           mention: re.Pattern[str]) -> dict[placement.Label, str]:
+    exhibits = "".join(P(f"{word} {n}. Caption") + TBL(f"t{n}")
+                       for n in numbers)
+    _, rep = placement.place(parts(prose + P("Tail.") + exhibits),
+                             fit=False, space=False, caption=caption,
+                             mention=mention)
+    assert rep.problems == [], rep.problems
+    return {pl.number: pl.anchor_text for pl in rep.placements}
+
+
+CALLERS = {
+    "S outside the group": (
+        ("S1", "S2"), "Table", r"^\s*Table\s*S(\d+)\s*\.",
+        r"Table\s*S(\d+)", "Table S1 reports means.",
+        "Table S2 reports medians."),
+    "a dotted letter": (
+        ("S.1", "S.2"), "Table", r"^\s*Table\s*S\.(\d+)\s*\.",
+        r"Tables?\s*S\.(\d+)", "Table S.1 reports means.",
+        "Table S.2 reports medians."),
+    "nos before the number": (
+        ("1", "2"), "Table", r"^\s*Table\s*(\d+)\s*\.",
+        r"Tables?\s+(?:No\.\s*|nos\s+)?(\d+)", "Table nos 1 reports means.",
+        "Table No. 2 reports medians."),
+    "a label that ends in s": (
+        ("1", "2"), "Annexes", r"^\s*Annexes\s*(\d+)\s*\.",
+        r"Annexes\s*(\d+)", "Annexes 1 reports means.",
+        "Annexes 2 reports medians."),
+}
+
+
+@pytest.mark.parametrize("case", CALLERS.values(), ids=list(CALLERS))
+def test_a_CALLERS_pattern_places_each_table_at_its_own_mention(case):
+    numbers, word, caption, mention, first, second = case
+    under = _under(P(first) + P("Middle.") + P(second), numbers, word,
+                   caption=re.compile(caption), mention=re.compile(mention))
+
+    assert list(under.values()) == [first, second]
+
+
+@pytest.mark.parametrize("case", [
+    (("S1", "S2"), "Table", r"^\s*Table\s*S(\d+)\s*\.", r"Table\s*S(\d+)",
+     "See Table S1 and 2 other sources.", "Later, Table S2 gives medians."),
+    (("1", "2"), "Annexes", r"^\s*Annexes\s*(\d+)\s*\.", r"Annexes\s*(\d+)",
+     "Annexes 1 and 2 of them matter.", "Later, Annexes 2 is discussed."),
+    (("1", "2"), "Table", r"^\s*Table\s*(\d+)\s*\.", r"Tables?\s*(\d+)",
+     "Tables 1 and 2 report the results.", "Later, Table 2 gives medians."),
+], ids=["S read as a plural", "a label ending in s", "the caller's plural"])
+def test_a_CALLERS_pattern_reads_no_list(case):
+    """Every match is one mention: the second number is found where the
+    caller's pattern finds it."""
+    numbers, word, caption, mention, first, second = case
+    under = _under(P(first) + P("Middle.") + P(second), numbers, word,
+                   caption=re.compile(caption), mention=re.compile(mention))
+
+    assert list(under.values()) == [first, second]
+
+
+@pytest.mark.parametrize("sentence", [
+    "The room tables 2 groups of people.",
+    "The committee tables 2, the chair said.",
+    "The chair’s room tables 2 percent of the motions.",
+])
+def test_the_built_in_plural_with_NO_list_after_it_mentions_nothing(sentence):
+    """"Tables" is in the built-in pattern so that a list can be read.
+    With one number after it there is none, and before lists were read
+    "tables 2" matched nothing — it is how the VERB is used."""
+    later = "Finally, Table 2 again, in the conclusion."
+    anchors = _anchors(P(sentence) + P(later))
+
+    assert anchors[2] == later

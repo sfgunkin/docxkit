@@ -984,6 +984,10 @@ def test_renumber_rewrites_the_list_and_leaves_the_count():
     ("Sections 1 and 2, 9 of which are long.", "9"),
     ("In Sections 1, 2 and 3, 40 firms exit.", "40"),    # a noun, no unit
     ("Sections 1 and 2, 9 percentiles apart.", "9"),     # not the word
+    # "pp." before a page number is "pages" (second review, 2026-12-20)
+    ("See Sections 1 and 2, 9 pp. 12-14.", "9"),
+    ("See Sections 1 and 2, 9 pp 12–14.", "9"),
+    ("See Sections 1 and 2, 9 p.p. 12.", "9"),
 ])
 def test_what_is_still_a_member_is_still_checked(prose, missing):
     report = sections.audit(make_parts(

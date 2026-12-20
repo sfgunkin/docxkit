@@ -83,8 +83,15 @@ TABLE_LABELS = ("Table", "Таблица")
 #: both, since the labels and joiners beside it are read in Russian too.
 #: "12 firms", "4 columns" and "3 regions" are counts as well, and stay
 #: list members to this reading: flagged, for the author.
-COUNT_UNIT = (r"\s*(?:%|(?:percent(?:age\s+points?)?|per\s+cent|pp"
-              r"|процент\w*)\b|p\.p\.|п\.\s?п\.)")
+#:
+#: "pp" is also "pages". Before a page number — a full stop or a space,
+#: or both, and then a digit: "pp. 12-14", "pp 12" — it and "p.p." are
+#: no unit, or "See Table 3, 4 pp. 12-14." is shifted in half with
+#: nothing flagged (second review of the fixes, 2026-12-20).
+_NO_PAGE = r"(?![.\s]*\d)"
+COUNT_UNIT = (r"\s*(?:%|(?:percent(?:age\s+points?)?|per\s+cent"
+              rf"|pp{_NO_PAGE}|процент\w*)\b|p\.p\.{_NO_PAGE}"
+              r"|п\.\s?п\.)")
 
 @lru_cache(maxsize=8)
 def caption_re(labels: tuple[str, ...] = DEFAULT_LABELS) -> re.Pattern[str]:
