@@ -478,11 +478,11 @@ def _holds(path: Path, digest: str) -> bool:
         return False
 
 
-def _take_back(redline: Path) -> None:
+def _take_back(kept: Path) -> None:
     """Remove the redline of a promote that did not happen. `verdict`
     reads a kept redline as "this batch reached the manuscript"."""
-    package._clear_readonly(redline)       # `copy2` carries the bit
-    redline.unlink(missing_ok=True)
+    package._clear_readonly(kept)          # `copy2` carries the bit
+    kept.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------- withdraw
