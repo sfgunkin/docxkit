@@ -72,7 +72,7 @@ from ._xml import (
     visible_text,
 )
 from .errors import AnchorError
-from .find import _PSTYLE_RE, heading_level
+from .find import _PSTYLE_RE, COUNT_UNIT, heading_level
 
 __all__ = [
     "AnchorError",
@@ -113,14 +113,16 @@ _NUM = r"\d+(?:\.\d+)*"
 #:
 #: A list's members: a number and at least one more, joined by `_JOIN` —
 #: except that a list which has said "and" is finished, so a comma and an
-#: integer followed by a word are a COUNT and not a member. "Sections 2
+#: integer followed by a UNIT are a count and not a member. "Sections 2
 #: and 3, 15 percent of firms" read as the list 2, 3, 15: a breach for a
 #: Section 15 nobody mentioned, and a refusal from `renumber` (review,
 #: 2026-12-20). Narrow on purpose — before the "and", and when the list
-#: goes on ("…, 5 and 6"), a comma joins as it always did.
+#: goes on ("…, 5 and 6"), a comma joins as it always did; and what
+#: counts as a unit is `find.COUNT_UNIT`, where the reason it is no
+#: wider is written.
 _AND = r"\s+and\s+"
 _NOT_AND = r"(?:,\s*|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
-_COUNT = r",\s*\d+\s+(?!(?:and|through|to)\b)[^\W\d_]"
+_COUNT = rf",\s*\d+{COUNT_UNIT}"
 _SAID_AND = rf"{_AND}{_NUM}(?:(?!{_COUNT}){_JOIN}{_NUM})*"
 _MEMBERS = (rf"{_NUM}(?:(?:{_NOT_AND}{_NUM})+(?:{_SAID_AND})?"
             rf"|{_SAID_AND})")

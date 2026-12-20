@@ -27,6 +27,7 @@ from ._xml import (
 from .errors import AnchorError
 
 __all__ = [
+    "COUNT_UNIT",
     "DEFAULT_LABELS",
     "LABEL_FORMS",
     "NUMBER_END",
@@ -64,6 +65,26 @@ DEFAULT_LABELS = ("Figure", "Table", "Рисунок", "Таблица")
 #: horizontal rule (`<w:pict>` is Word's spelling for one) after a
 #: "Table 1." captioned UNDERNEATH its table took the table away.
 TABLE_LABELS = ("Table", "Таблица")
+
+#: What a number is followed by when it is a COUNT and not one more
+#: member of a list of exhibits or sections: "In Table 3, 12 percent of
+#: households", "Sections 2 and 3, 15 percent of firms". A fragment, to
+#: be written directly after the number's digits (it takes the space).
+#:
+#: A UNIT, and nothing looser. "Followed by a word" was tried first, and
+#: a verb is a word: "Table 3, 4 show the results" was read as Table 3
+#: and a count of 4, shifted in half and not flagged; "Sections 1, 2 and
+#: 4, 5 show" left its 5 stale; a table was placed under "Table 1 and 3
+#: other sources" (review of the winter fixes, 2026-12-20). The two
+#: mistakes do not cost the same — a count read as a member is flagged
+#: or refused, a member read as a count is changed in silence — so the
+#: list is the share of something and no other noun: per cent in its
+#: three spellings, percentage points in theirs, and the Russian for
+#: both, since the labels and joiners beside it are read in Russian too.
+#: "12 firms", "4 columns" and "3 regions" are counts as well, and stay
+#: list members to this reading: flagged, for the author.
+COUNT_UNIT = (r"\s*(?:%|(?:percent(?:age\s+points?)?|per\s+cent|pp"
+              r"|процент\w*)\b|p\.p\.|п\.\s?п\.)")
 
 @lru_cache(maxsize=8)
 def caption_re(labels: tuple[str, ...] = DEFAULT_LABELS) -> re.Pattern[str]:

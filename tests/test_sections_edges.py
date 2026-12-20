@@ -890,12 +890,20 @@ def test_renumber_leaves_a_lower_case_section_as_it_is_written(prose):
 # "Sections 2 and 3, 15 percent of firms exit" read as the list 2, 3, 15:
 # a breach for a Section 15 nobody mentioned, and a refusal from
 # `renumber`. A list that has said "and" is finished, so a comma and an
-# integer followed by a word are a count.
+# integer followed by a UNIT are a count (`find.COUNT_UNIT`).
+#
+# The unit is the whole of the test. "Followed by a word" was the first
+# reading, and it took the 5 of "Sections 1, 2 and 4, 5 show the same"
+# for a count: the list was renumbered to "1, 2 and 3, 5", the 5 left
+# stale, and the audit passed (review of the fix, 2026-12-20).
 
 @pytest.mark.parametrize("prose", [
     "In Sections 2 and 3, 15 percent of firms exit.",
-    "In Sections 1, 2 and 3, 40 firms exit each year.",
     "In Sections 1 to 2 and 3, 15 percent of firms exit.",
+    "In Sections 2 and 3, 15% of firms exit.",
+    "In Sections 2 and 3, 15 per cent of firms exit.",
+    "In Sections 2 and 3, 15 percentage points separate them.",
+    "In Sections 2 and 3, 15 pp separate them.",
 ])
 def test_a_COUNT_after_a_list_that_said_and_is_not_a_member(prose):
     report = sections.audit(make_parts(
@@ -919,6 +927,10 @@ def test_renumber_rewrites_the_list_and_leaves_the_count():
     ("Sections 1, 9 percent of which.", "9"),      # no "and" came before
     ("Sections 1 and 2, 9.", "9"),                 # nothing is counted
     ("Sections 1 and 2, 9.1 percent.", "9.1"),     # a subsection's number
+    ("Sections 1, 2 and 3, 9 show the same.", "9"),      # a verb, no unit
+    ("Sections 1 and 2, 9 of which are long.", "9"),
+    ("In Sections 1, 2 and 3, 40 firms exit.", "40"),    # a noun, no unit
+    ("Sections 1 and 2, 9 percentiles apart.", "9"),     # not the word
 ])
 def test_what_is_still_a_member_is_still_checked(prose, missing):
     report = sections.audit(make_parts(
@@ -926,3 +938,20 @@ def test_what_is_still_a_member_is_still_checked(prose, missing):
 
     assert [b.split("  ")[0].split(": ")[1] for b in report.breaches] == [
         f"no Section {missing}"]
+
+
+@pytest.mark.parametrize(("prose", "after"), [
+    ("Sections 1, 2 and 4, 5 show the same.",
+     "Sections 1, 2 and 3, 4 show the same."),
+    ("Sections 4 and 5, 2 of which are long, follow.",
+     "Sections 3 and 4, 2 of which are long, follow."),
+])
+def test_a_number_with_NO_unit_after_it_is_renumbered_with_its_list(
+        prose, after):
+    """Left out of the list it would be left stale — one member of a
+    list naming the old numbering, and an audit that passes."""
+    done = sections.renumber(make_parts(
+        H("1. One") + H("2. Two") + P(prose) + H("4. Four")
+        + H("5. Five")), merged_into={"3": "2"})
+
+    assert f">{after}<" in done.parts["word/document.xml"].decode()
