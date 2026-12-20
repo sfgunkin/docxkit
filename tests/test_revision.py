@@ -5490,6 +5490,36 @@ def test_a_RENUMBERING_after_a_re_mint_never_pairs_a_Figure_with_a_Table(
     assert [(r.was, r.now) for r in relabelled] == lines
 
 
+def test_ONE_anchor_cited_in_two_wordings_and_its_sentences_swapped():
+    """A caption is cited by number, by position and by page, all
+    three under one name. The paragraphs changed places and nothing
+    else did: each citation is its equal-reading twin, not the first
+    link of that name in reading order (`Figure 1 -> above`)."""
+    def story(*labels: str) -> str:
+        return _refs_in_turn(*(("_Ref1", label) for label in labels))
+
+    lost, relabelled = _xref_changes(story("Figure 1", "above", "page 12"),
+                                     story("page 12", "Figure 1", "above"))
+
+    assert lost == [] and relabelled == []
+
+
+def test_ONE_anchor_cited_twice_and_RENUMBERED_keeps_word_with_word():
+    """The same, with a figure inserted above: the numbered citation
+    and the page one both read otherwise, and neither becomes the
+    other. Two other anchors keep the count from agreeing by luck."""
+    def story(*labels: str) -> str:
+        return (_refs_in_turn(*(("_Ref1", label) for label in labels))
+                + _refs_in_turn(("_Ref2", "Table 1"), ("_Ref3", "Table 2")))
+
+    lost, relabelled = _xref_changes(story("Figure 1", "above", "page 12"),
+                                     story("page 13", "above", "Figure 2"))
+
+    assert lost == []
+    assert [(r.was, r.now) for r in relabelled] == [
+        ("Figure 1", "Figure 2"), ("page 12", "page 13")]
+
+
 def test_the_links_NAMED_as_lost_are_of_the_kind_that_ran_short():
     """Three references re-minted and one left, to a table: the table
     is the one that stands, and the two figures are the two gone. (In

@@ -284,6 +284,9 @@ def _word_changes(working: Parts, prev: Parts,
        anchor that is still a link's target anywhere on the hand-back
        is that link, wherever it stands and whatever it reads — a
        sentence moves between the body and a note with its field.
+       One anchor cited several times (by number, "above", by page)
+       pairs its citations as step 3 does: equal label, then label
+       word, then reading order.
     2. **What is left is COUNTED, per family** (:data:`_FAMILY_RE`): a
        `_Toc` link or an `_ENREF_` one never stands in for a `_Ref`.
        A family has lost something only when MORE of its links are
@@ -334,14 +337,20 @@ def _word_changes(working: Parts, prev: Parts,
     lost: list[str] = []
     moved: list[tuple[str, str]] = []
     now = links(working)
+    before = links(prev)
+    for alike in (lambda a, b: a == b,
+                  lambda a, b: label_word(a) == label_word(b),
+                  lambda _a, _b: True):
+        for link in list(before):
+            twin = next((x for x in now
+                         if x[0] == link[0] and alike(link[1], x[1])), None)
+            if twin is not None:
+                moved.append((link[1], twin[1]))
+                before.remove(link)
+                now.remove(twin)
     left: dict[str, list[str]] = {}
-    for name, label in links(prev):
-        twin = next((i for i, (n, _lab) in enumerate(now) if n == name),
-                    None)
-        if twin is None:
-            left.setdefault(family(name), []).append(label)
-        else:
-            moved.append((label, now.pop(twin)[1]))
+    for name, label in before:
+        left.setdefault(family(name), []).append(label)
     for kind, old in left.items():
         new = [label for name, label in now if family(name) == kind]
         for label in list(old):
