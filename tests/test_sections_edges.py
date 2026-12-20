@@ -848,52 +848,41 @@ def test_a_three_level_RANGE_is_rewritten_like_any_other():
             in done.parts["word/document.xml"].decode())
 
 
-# --- "section 3", as most prose writes it (review, 2026-12-20) -------------
+# --- "section 4", lower-case, is NOT a mention (review, 2026-12-20) --------
 #
-# Only the capitalised word was a mention. A paper that writes "see
-# section 4" had no mention at all: the audit counted none and passed a
-# dangling one, and `renumber` moved the heading and left the sentence.
+# Reading it was tried and withdrawn the same day. Lower-case, the word
+# is as often another document's section, or no reference at all, and
+# each of these sentences was damaged: a statute renumbered, a statistic
+# changed from 5 to 4 percent, and a healthy paper's audit breached and
+# its `renumber` refused for a Section 8 it never had.
 
-ONE_TWO_FOUR = H("1. One") + H("2. Two") + H("4. Four")
-
-
-def test_the_audit_reads_a_LOWER_CASE_mention():
-    report = sections.audit(make_parts(
-        H("1. One") + H("2. Two")
-        + P("As section 2 shows, and sections 1 and 2 agree; "
-            "section 5 is missing.")))
-
-    assert report.mentions == 3
-    assert [b.split(":")[0] for b in report.breaches] == ["Section 5"]
+NOT_OURS = [
+    "Dismissal is regulated by section 4 of the Labour Code.",
+    "In the 2019 cross section 5 percent of firms export.",
+    "Wages are recorded in section 8 of the questionnaire.",
+    "The cross\u2011section 4 estimates are larger.",
+]
 
 
-def test_renumber_moves_a_lower_case_mention_and_keeps_its_CASE():
+@pytest.mark.parametrize("prose", NOT_OURS)
+def test_a_LOWER_CASE_section_is_not_a_mention_of_this_paper(prose):
+    whole = sections.audit(make_parts(
+        H("1. One") + H("2. Two") + H("3. Three") + H("4. Four")
+        + H("5. Five") + P(prose)))
+
+    assert whole.mentions == 0
+    assert whole.ok, whole.breaches
+
+
+@pytest.mark.parametrize("prose", NOT_OURS)
+def test_renumber_leaves_a_lower_case_section_as_it_is_written(prose):
     done = sections.renumber(make_parts(
-        ONE_TWO_FOUR + P("See section 4, and sections 2 and 4 together.")))
+        H("1. One") + H("2. Two") + P(prose) + H("4. Four")
+        + H("5. Five")), merged_into={"3": "2"})
 
-    assert ("See section 3, and sections 2 and 3 together."
-            in done.parts["word/document.xml"].decode())
-
-
-def test_a_lower_case_list_that_collapses_stays_lower_case():
-    done = sections.renumber(make_parts(
-        ONE_TWO_FOUR + P("This follows sections 3 and 4.")),
-        merged_into={"3": "4"})
-
-    assert ("This follows section 3."
-            in done.parts["word/document.xml"].decode())
-
-
-@pytest.mark.parametrize("prose", [
-    "The cross-section 9 estimates differ.",
-    "See subsection 9 of the survey manual.",
-    "The intersection 9 is closed.",
-])
-def test_a_word_that_only_ENDS_in_section_is_not_a_mention(prose):
-    report = sections.audit(make_parts(H("1. One") + H("2. Two") + P(prose)))
-
-    assert report.mentions == 0
-    assert report.ok, report.breaches
+    assert done.numbers["4"] == "3"
+    assert done.mentions == []
+    assert f">{prose}<" in done.parts["word/document.xml"].decode()
 
 
 # --- a count after a finished list (review, 2026-12-20) --------------------

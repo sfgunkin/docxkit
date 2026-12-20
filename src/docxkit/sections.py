@@ -103,13 +103,14 @@ _JOIN = r"(?:,\s*|\s+and\s+|\s+through\s+|\s+to\s+|\s*[–—-]\s*)"
 #: naming the old number while the heading moved (review, 2026-12-20).
 #: A dot counts only before a digit, so a sentence's full stop stays out.
 _NUM = r"\d+(?:\.\d+)*"
-#: The word, as prose writes it. Capitalised it is taken after any word
-#: boundary, as it always was; lower-case — "see section 4", which is how
-#: most sentences say it and which was no mention at all, so the audit
-#: passed a dangling one and `renumber` left it behind (review,
-#: 2026-12-20) — only as a word of its own: not the tail of
-#: "cross-section 3" or "subsection 3".
-_WORD = r"(?:\bSection|(?<![\w-])section)"
+#: The word is read CAPITALISED only. Lower-case it is as often another
+#: document's — "section 4 of the Labour Code", "section 8 of the
+#: questionnaire" — or no reference at all ("the 2019 cross section 5
+#: percent of firms"), and reading it renumbered a statute, changed a
+#: statistic and stopped `renumber` on a healthy paper (tried and
+#: withdrawn, review of 2026-12-20). A missed lower-case mention is the
+#: cheaper error.
+#:
 #: A list's members: a number and at least one more, joined by `_JOIN` —
 #: except that a list which has said "and" is finished, so a comma and an
 #: integer followed by a word are a COUNT and not a member. "Sections 2
@@ -123,10 +124,10 @@ _COUNT = r",\s*\d+\s+(?!(?:and|through|to)\b)[^\W\d_]"
 _SAID_AND = rf"{_AND}{_NUM}(?:(?!{_COUNT}){_JOIN}{_NUM})*"
 _MEMBERS = (rf"{_NUM}(?:(?:{_NOT_AND}{_NUM})+(?:{_SAID_AND})?"
             rf"|{_SAID_AND})")
-_LIST_RE = re.compile(rf"{_WORD}s\s+({_MEMBERS})")
+_LIST_RE = re.compile(rf"\bSections\s+({_MEMBERS})")
 _JOIN_RE = re.compile(_JOIN)
 _RANGE_JOIN_RE = re.compile(r"^(?:\s*[–—-]\s*|\s+through\s+|\s+to\s+)$")
-_ONE_RE = re.compile(rf"(?:{_WORD}\s+|§\s*)({_NUM})")
+_ONE_RE = re.compile(rf"(?:\bSection\s+|§\s*)({_NUM})")
 _APX_RE = re.compile(r"\bAppendix\s+([A-Z])\.(\d+)")
 #: a bare "A.3": not after a word character or a dot (an initial, a
 #: decimal), not an exhibit's number ("Table A.3"), and not the "A.3" of
@@ -762,7 +763,7 @@ def _list_phrase(m: re.Match[str], full: Mapping[str, str],
     body = m.group(1)
     members, joins = _JOIN_RE.split(body), _JOIN_RE.findall(body)
     word = m.group(0)[:m.start(1) - m.start(0)]
-    single = re.sub(r"(ection)s", r"\1", word)      # in the author's case
+    single = word.replace("Sections", "Section")
     if any(_RANGE_JOIN_RE.match(j) for j in joins):
         if len(members) != 2:
             raise AnchorError(f"renumber: {where}: {m.group(0)!r} mixes a "
