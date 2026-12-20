@@ -1912,6 +1912,40 @@ def _shape(old: str) -> tuple[str, str, str]:
     return opened, shown, old[len(opened) + len(shown):]
 
 
+#: A figure in brackets of its own, after the number: its SE, p-value,
+#: interval or count. It annotates the number and is not a second one.
+_BRACKETED_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+#: A number that starts a token: not the 2 of "km2", not the digits
+#: after a point.
+_ANOTHER_NUMBER_RE = re.compile(r"(?<![\w.])(?:\d|\.\d)")
+
+
+def _shows_two_numbers(old: str) -> bool:
+    """Does the cell print a second value beside the one it leads with?
+
+    An interval, a range, a pair: ``[0.12, 0.45]``, ``0.12-0.45``,
+    ``0.32 ± 0.05``. Given ONE number, `_render_value` wrote it over the
+    first and kept the rest as the "suffix" — ``[0.36, 0.45]``, half new
+    and half old and as plausible as the truth (recheck of 2026-12-20).
+
+    Not a second value: what `_render_value` documents as the suffix.
+    Stars, a ``%``, a unit (the 2 of ``km2`` starts no token), and a
+    figure in brackets OF ITS OWN after the number — ``0.32 (0.05)``,
+    ``-0.623** [0.038]``, ``0.25 (n = 120)``. Inside the bracket the
+    number itself opens, a further figure is its sibling.
+    """
+    opened, shown, rest = _shape(old)
+    if not shown:
+        return False
+    if opened:
+        close = rest.find(")" if opened[0] == "(" else "]")
+        inside, rest = (rest, "") if close == -1 else (
+            rest[:close], rest[close + 1:])
+        if _ANOTHER_NUMBER_RE.search(inside):
+            return True
+    return _ANOTHER_NUMBER_RE.search(_BRACKETED_RE.sub(" ", rest)) is not None
+
+
 def _plain_number(value: object) -> object:
     """A real number that is not Python's own ``int`` or ``float``, as one.
 
@@ -1985,6 +2019,12 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
     number's suffix onto line 1 and the SE line was emptied (review of
     2026-09-24). Write those cells with :func:`set_result`.
 
+    A NUMBER given for a cell that shows more than one — an interval
+    ``[0.12, 0.45]``, a range, ``0.32 ± 0.05`` — is refused: it would
+    replace the first and keep the rest. Pass such a cell its whole new
+    text as a string. A figure in brackets of its own after the number
+    (``0.32 (0.05)``) is not a second number, and rides along as before.
+
     Returns the new XML and a :class:`CellChange` per cell whose text
     actually changed. An update you expected to be a no-op (same data,
     regenerated) returning a non-empty report is the data and the paper
@@ -2026,6 +2066,13 @@ def update(xml: str, table: Table, rows: Iterable[Sequence[object]], *,
             tc = tcs[col0 + j]
             old = _cell_text(tc.group(0))
             value = _missing_as_none(given, f"row {row0 + i} col {col0 + j}")
+            if isinstance(value, int | float) and _shows_two_numbers(old):
+                raise AnchorError(
+                    f"update: row {row0 + i} col {col0 + j} of table "
+                    f"{table.index} shows more than one number ({old!r}) "
+                    f"and was given one ({value!r}) - which of them it "
+                    f"replaces is a guess. Pass the cell's whole new text "
+                    f"as a string")
             new = _render_value(old, value, decimal=mark)
             if new == old:
                 continue

@@ -293,6 +293,49 @@ def test_a_bracket_that_opens_no_number_is_still_no_shape():
     assert only(out).rows[2][3] == "0.5"
 
 
+def one_cell(text: str) -> str:
+    return doc(tbl(tr(tc("Var"), tc("b")), tr(tc("Age"), tc(text)), grid=2))
+
+
+@pytest.mark.parametrize("text", [
+    "[0.12, 0.45]", "(0.12; 0.45)", "(0.12 – 0.45)", "0.12, 0.45",
+    "0.12–0.45", "10-20", "0.32 ± 0.05", "0.32 0.05", "2019 2020",
+    "0.32 p=0.04", "2010/11", "3 of 12"])
+def test_update_REFUSES_one_number_for_a_cell_that_shows_two(text):
+    """A confidence interval "[0.12, 0.45]" given 0.3567 came back
+    "[0.36, 0.45]": half of it new, half old, and every bit as plausible
+    as the truth (recheck of 2026-12-20). One number cannot say what a
+    cell of two should read. The whole text can — as a string."""
+    xml = one_cell(text)
+
+    with pytest.raises(AnchorError, match=r"row 1 col 1 .*more than one "
+                                          r"number.*as a string"):
+        tables.update(xml, only(xml), [[0.3567]], col0=1)
+
+    out, _ = tables.update(xml, only(xml), [["[0.21, 0.52]"]], col0=1)
+    assert only(out).rows[1][1] == "[0.21, 0.52]"
+
+
+@pytest.mark.parametrize(("text", "written"), [
+    ("0.32 (0.05)", "0.36 (0.05)"),          # the SE in its own bracket
+    ("−0.623** [0.038]", "0.357** [0.038]"),
+    ("0.32 [0.12, 0.45]", "0.36 [0.12, 0.45]"),
+    ("(0.047)", "(0.357)"), ("[0.038]", "[0.357]"), ("(1)", "(0)"),
+    ("0.32***", "0.36***"), ("12.5 %", "0.4 %"), ("12.5%", "0.4%"),
+    ("5 persons", "0 persons"), ("3.2 km2", "0.4 km2"), ("12.3a", "0.4a"),
+    ("1,200", "0"), ("12 345", "0"), ("0.25 (n = 120)", "0.36 (n = 120)"),
+])
+def test_update_still_writes_one_number_beside_what_only_annotates_it(
+        text, written):
+    """Stars, a unit, a percent sign, and a second figure in brackets
+    of its own all FOLLOW the number; none of them is a second value."""
+    xml = one_cell(text)
+
+    out, _ = tables.update(xml, only(xml), [[0.3567]], col0=1)
+
+    assert only(out).rows[1][1] == written
+
+
 def test_update_leaves_a_raised_NOTE_MARKER_in_its_own_run():
     """"12.3" with a superscript "a" given 12.4 read back "12.4a" — in
     ONE plain run, the marker's own run emptied, so it printed full
