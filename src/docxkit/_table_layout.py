@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 from ._table_core import (
     _NUM_RE,
+    _P_EMPTY_RE,
     _SPAN_RE,
     Table,
     _cell_text,
@@ -1616,6 +1617,21 @@ _STATS_RE = re.compile(
     re.IGNORECASE)
 
 
+def _paragraphs_open(xml: str) -> str:
+    """`xml` with each self-closing ``<w:p/>`` written open and shut.
+
+    For a writer about to set a property on EVERY paragraph of a cell or
+    a row. `PARA_RE` refuses a self-closing paragraph on purpose — its
+    close tag is somebody else's — and that is how an empty cell is
+    nearly always written (`_table_core._ensure_run` counts them). So
+    the paragraph-by-paragraph writers walked past exactly the cells
+    `house` documents its paragraph default as being FOR: a gap in a
+    column kept the document's face and spacing, got no ``keepNext``
+    and no alignment, and a value written into it later printed in the
+    wrong face (review of 2026-12-20). Attributes are kept. Call it only
+    on markup that is about to be rewritten: it respells the paragraph.
+    """
+    return _P_EMPTY_RE.sub(lambda m: f"<w:p{m.group(1)}></w:p>", xml)
 
 
 def _set_jc(para: str, val: str) -> str:
@@ -1625,6 +1641,7 @@ def _set_jc(para: str, val: str) -> str:
 
 def _align_cell(tc: str, val: str) -> str:
     """Every paragraph in the cell aligned `val`."""
+    tc = _paragraphs_open(tc)
     out, at = [], 0
     for m in PARA_RE.finditer(tc):
         out.append(tc[at:m.start()])
@@ -2242,6 +2259,7 @@ def _house_para(para: str, face: _Face) -> str:
 def _house_cell(tc: str, face: _Face, *, bold: bool) -> tuple[str, int, int]:
     """One cell's runs and paragraph defaults, set to the house face."""
     runs = paragraphs = 0
+    tc = _paragraphs_open(tc)
     out = tc
     for para in reversed(list(PARA_RE.finditer(tc))):
         new = para.group(0)
@@ -2338,7 +2356,7 @@ def keep_together(xml: str, table: Table, *,
             f"clean build together and rebuild the redline from it")
     changed = 0
     for tr in reversed(list(rows_of(body))[:-1]):
-        row = tr.group(0)
+        row = _paragraphs_open(tr.group(0))
         for p in reversed(list(PARA_RE.finditer(row))):
             new = set_para_property(p.group(0), "keepNext", "<w:keepNext/>")
             if new != p.group(0):

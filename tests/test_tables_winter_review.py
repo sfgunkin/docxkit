@@ -393,3 +393,70 @@ def test_a_comma_in_a_decimal_POINT_table_is_still_not_a_decimal():
 
     assert only(out).rows[1] == ["Age", "0.25", "1,234"]
     assert report.changed == 1
+
+
+# --- tables-8: an empty cell is usually a SELF-CLOSING paragraph ------------
+
+def gaps(empty: str) -> str:
+    """A table with one empty cell, its paragraph spelled `empty`."""
+    return doc(tbl(tr(tc("Var"), tc("(1)")),
+                   tr(tc("Age"), f"<w:tc>{empty}</w:tc>"),
+                   tr(tc("N"), tc("100")), grid=2))
+
+
+EMPTY_PARAGRAPHS = ["<w:p/>", '<w:p w:rsidR="00AB12CD"/>', "<w:p></w:p>"]
+HOUSE_MARK = ('<w:pPr><w:spacing w:after="0" w:line="240" '
+              'w:lineRule="auto"/><w:rPr><w:rFonts w:ascii="Arial Narrow" '
+              'w:hAnsi="Arial Narrow" w:cs="Arial Narrow" '
+              'w:eastAsia="Arial Narrow"/><w:sz w:val="20"/>'
+              '<w:szCs w:val="20"/></w:rPr></w:pPr>')
+
+
+@pytest.mark.parametrize("empty", EMPTY_PARAGRAPHS)
+def test_house_gives_an_EMPTY_cell_its_paragraph_default(empty):
+    """The default goes on the paragraph mark "because an empty cell has
+    no run to carry it" — and the walk that put it there could not see
+    `<w:p/>`, which is how an empty cell is nearly always written. The
+    gap stayed at the document's face and spacing, and whatever was
+    typed or written into it later printed in them."""
+    xml = gaps(empty)
+
+    out, report = tables.house(xml, only(xml))
+
+    opening = empty.replace("></w:p>", ">").replace("/>", ">")
+    assert cell_xml(out, 1, 1) == f"<w:tc>{opening}{HOUSE_MARK}</w:p></w:tc>"
+    assert report.paragraphs == 6
+
+
+@pytest.mark.parametrize("empty", EMPTY_PARAGRAPHS)
+def test_a_value_written_into_a_housed_gap_is_in_the_house_face(empty):
+    xml = gaps(empty)
+    housed, _ = tables.house(xml, only(xml))
+
+    out = tables.set_cell(housed, only(housed), 1, 1, "0.32")
+
+    (run,) = RUN_RE.findall(cell_xml(out, 1, 1))
+    assert 'w:ascii="Arial Narrow"' in run and '<w:sz w:val="20"/>' in run
+
+
+@pytest.mark.parametrize("empty", EMPTY_PARAGRAPHS)
+def test_keep_together_and_align_reach_an_empty_cell_too(empty):
+    xml = gaps(empty)
+
+    kept, changed = tables.keep_together(xml, only(xml))
+    ruled, _ = tables.booktabs(xml, only(xml), align="center")
+
+    assert "<w:keepNext/>" in cell_xml(kept, 1, 1)
+    assert changed == 4                     # every paragraph of rows 0, 1
+    assert '<w:jc w:val="center"/>' in cell_xml(ruled, 1, 1)
+
+
+def test_keep_together_leaves_the_LAST_rows_empty_paragraph_as_written():
+    """Nothing is written to the last row, so nothing in it is respelled
+    either: an edit changes the bytes it edits and no others."""
+    xml = doc(tbl(tr(tc("Var"), tc("(1)")), tr(tc("N"), "<w:tc><w:p/></w:tc>"),
+                  grid=2))
+
+    out, _ = tables.keep_together(xml, only(xml))
+
+    assert cell_xml(out, 1, 1) == "<w:tc><w:p/></w:tc>"
