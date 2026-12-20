@@ -64,8 +64,18 @@ _SPAN_RE = re.compile(r'<w:gridSpan w:val="(\d+)"\s*/>')
 # the vertical half of the same story: a continuation cell carries no
 # text, so only the flag distinguishes "empty" from "merged upward"
 _VMERGE_RE = re.compile(r'<w:vMerge(?:\s+w:val="(\w+)")?\s*/>')
-# a leading signed number, tolerating the typographic minus and separators
-_NUM_RE = re.compile(r"[-−+]?\d[\d,  ]*(?:\.\d+)?")
+# A leading signed number, tolerating the typographic minus and
+# separators. A space (or U+00A0) joins digits only where it GROUPS
+# them: before exactly three. Any space used to, and `_cell_text` joins
+# a cell's paragraphs with one, so "125" over "45" read 12545 and
+# "2019 2020" read 20192020 (review of 2026-12-20). An integer may still
+# be FOLLOWED by spaces ("12 **"), as it always could. The second
+# branch is Stata's number with no leading zero, ".25", which was no
+# number at all. The alternation stays inside a group: `_STARS_RE` and
+# `_table_layout._STARRED_CELL_RE` build on this pattern.
+_NUM_RE = re.compile(
+    r"[-−+]?(?:\d(?:[\d,]|[ \u00a0](?=\d{3}(?!\d)))*"
+    r"(?:\.\d+|[ \u00a0]+)?|\.\d+)")
 # a picture: the OTHER thing a caption can name. `w:pict` is the VML
 # spelling Word still writes for a pasted image.
 _IMAGE_RE = re.compile(r"<w:drawing[ >]|<w:pict[ >]")
@@ -1772,6 +1782,9 @@ def _render_value(old: str, value: object, *,
     text = f"{value:,.{decimals}f}" if group else f"{value:.{decimals}f}"
     # Python writes "," and "."; swap in the cell's own marks in one pass.
     text = text.translate({ord(","): group, ord("."): mark})
+    if not whole.lstrip("-−+") and abs(value) < 1:
+        # ".25": the cell prints no leading zero, so neither does this
+        text = text.replace("0" + mark, mark, 1)
     if "−" in shown:
         text = text.replace("-", "−")
     if shown.startswith("+") and value > 0:

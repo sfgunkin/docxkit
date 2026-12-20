@@ -665,3 +665,51 @@ def test_two_captions_of_one_number_are_still_refused():
 
     with pytest.raises(AnchorError, match="matched 2 paragraphs"):
         tables.house(xml, only(xml), caption="Table 3.")
+
+
+# --- tables-13: a space joins digits only where it groups thousands ---------
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("125 45", 125.0),              # two lines of one cell, joined
+    ("2019 2020", 2019.0),
+    ("12 345", 12345.0),            # thousands, as before
+    ("1\u00a0234\u00a0567", 1234567.0),
+    ("1 234,5", 1234.5),
+    ("12 **", 12.0),
+    ("5 persons", 5.0),
+    ("12, 13", 12.0),
+    (".25", 0.25),                  # Stata prints no leading zero
+    ("−.25**", -0.25),
+])
+def test_parse_number_groups_by_three_and_reads_a_bare_point(text, value):
+    """Any space joined digits, and `_cell_text` joins a cell's
+    paragraphs with one: a cell of "125" over "45" read 12545."""
+    assert tables.parse_number(text) == value
+
+
+def test_a_cell_of_two_numbers_on_two_lines_reads_as_its_first():
+    xml = doc(tbl(tr(tc(p(r("125")) + p(r("45")))), grid=1))
+
+    assert only(xml).numbers() == [[125.0]]
+
+
+def test_update_keeps_the_missing_leading_zero_of_a_bare_point_cell():
+    """".25" was no number at all, so 0.3 was written "0.3" by the
+    no-shape fallback. It has a shape — two places, no zero."""
+    xml = doc(tbl(tr(tc("Var"), tc("b"), tc("c")),
+                  tr(tc("Age"), tc(".25"), tc("−.25**"))))
+
+    out, _ = tables.update(xml, only(xml), [[0.3, -0.5]], col0=1)
+    more, _ = tables.update(xml, only(xml), [[1.3, 0.25]], col0=1)
+
+    assert only(out).rows[1] == ["Age", ".30", "−.50**"]
+    assert only(more).rows[1] == ["Age", "1.30", ".25**"]
+
+
+def test_superscript_stars_still_reads_a_bare_point_number():
+    xml = doc(tbl(tr(tc("Var"), tc("b")), tr(tc("Age"), tc(".25**")),
+                  grid=2))
+
+    out, count = tables.superscript_stars(xml, only(xml))
+
+    assert (runs_of(out, 1, 1), count) == ([(".25", False), ("**", True)], 1)
