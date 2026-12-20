@@ -251,11 +251,14 @@ def _link_changes(working: Parts, prev: Parts,
     return lost, relabelled
 
 
-#: The FAMILY of a Word-minted anchor: `_Ref`, `_Toc`, `_Hlk`, and
-#: whatever an add-in reserves the underscore for (`_ENREF_12` is
-#: `_ENREF`). Letters only, so the number that makes the name unique is
-#: not part of it.
-_FAMILY_RE = re.compile(r"_[A-Za-z]*")
+#: The FAMILY of a Word-minted anchor is the LAST run of letters before
+#: the digits its name ends in, case kept: `_Ref123` is `Ref`,
+#: `_ENREF_2` is `ENREF`, and `_Toc123` and `__RefHeading___Toc1` are
+#: both `Toc` — the second is how LibreOffice writes a heading's anchor
+#: back, and read from the front of the name it was a family of its
+#: own, so a round trip through Writer was every contents line lost.
+#: A name with no letters in it falls in one family with its like.
+_FAMILY_RE = re.compile(r"[^\W\d_]+")
 
 #: The WORD of a link's label is what stands before its number —
 #: `Figure`, `Table`, `Section`, and nothing for a contents line — so
@@ -285,7 +288,10 @@ def _word_changes(working: Parts, prev: Parts,
        `_Toc` link or an `_ENREF_` one never stands in for a `_Ref`.
        A family has lost something only when MORE of its links are
        unmatched on the previous side than on the hand-back, and it
-       has lost the difference.
+       has lost the difference. A cut in one family beside an
+       addition in another is therefore refused, on purpose: the link
+       named really is gone, and a lone deliberate cut is refused on
+       every tree.
     3. **Which ones** — the unmatched pair first by equal label, then
        within one LABEL WORD (:data:`_LABEL_WORD_RE`: a Figure with a
        Figure, a Table with a Table) in reading order, and only then
@@ -319,8 +325,8 @@ def _word_changes(working: Parts, prev: Parts,
                 if word_minted(name)]
 
     def family(name: str) -> str:
-        found = _FAMILY_RE.match(name)
-        return found.group(0) if found else ""
+        runs = _FAMILY_RE.findall(name.rstrip("0123456789"))
+        return runs[-1] if runs else ""
 
     def label_word(label: str) -> str:
         return _LABEL_WORD_RE.split(label, maxsplit=1)[0].strip()
