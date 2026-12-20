@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+from fractions import Fraction
 
 import pytest
 from conftest import NS
@@ -713,3 +714,31 @@ def test_superscript_stars_still_reads_a_bare_point_number():
     out, count = tables.superscript_stars(xml, only(xml))
 
     assert (runs_of(out, 1, 1), count) == ([(".25", False), ("**", True)], 1)
+
+
+# --- tables-14c: a number is a number whoever made it -----------------------
+
+def test_update_takes_the_numbers_numpy_hands_out_of_an_array():
+    """`df.values.tolist()` converts; `df.iloc[0, 1]`, `arr.mean()` and
+    a float32 column do not, and each was a TypeError naming "int64"."""
+    np = pytest.importorskip("numpy")
+    xml = doc(tbl(tr(tc("Var"), tc("N"), tc("b")),
+                  tr(tc("Age"), tc("1,200"), tc("0.25**"))))
+
+    out, changes = tables.update(
+        xml, only(xml), [[np.int64(3400), np.float32(0.5)]], col0=1)
+
+    assert only(out).rows[1] == ["Age", "3,400", "0.50**"]
+    assert [c.moved for c in changes] == [2200.0, 0.25]
+
+
+def test_update_takes_any_real_number_and_still_refuses_what_is_not_one():
+    xml = doc(tbl(tr(tc("Var"), tc("N"), tc("b")),
+                  tr(tc("Age"), tc("1,200"), tc("0.25**"))))
+
+    out, _ = tables.update(xml, only(xml), [[Fraction(3400), Fraction(1, 2)]],
+                           col0=1)
+
+    assert only(out).rows[1] == ["Age", "3,400", "0.50**"]
+    with pytest.raises(TypeError, match="not complex"):
+        tables.update(xml, only(xml), [[1j]], col0=1)

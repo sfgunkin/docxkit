@@ -15,6 +15,7 @@ accepted or the original side.
 from __future__ import annotations
 
 import math
+import numbers
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
@@ -1757,6 +1758,7 @@ def _render_value(old: str, value: object, *,
     ``1,234``-shaped old value, as in :func:`parse_number`.
     """
     _check_decimal(decimal)
+    value = _plain_number(value)
     if value is None:
         return ""
     if isinstance(value, str):
@@ -1815,6 +1817,26 @@ def _shape(old: str) -> tuple[str, str, str]:
     return opened, shown, old[len(opened) + len(shown):]
 
 
+def _plain_number(value: object) -> object:
+    """A real number that is not Python's own ``int`` or ``float``, as one.
+
+    numpy's: ``df.values.tolist()`` converts a frame's cells, and that
+    was the only path that did — ``df.iloc[0, 1]``, ``arr.mean()`` and
+    any float32 column hand over ``np.int64`` and ``np.float32``, which
+    are neither, and each was a TypeError naming "int64" (review of
+    2026-12-20). Asked through the :mod:`numbers` tower, so numpy is not
+    imported and a ``Fraction`` is welcome too. Anything else comes
+    back as given, for the caller's own refusal.
+    """
+    if value is None or isinstance(value, str | int | float):
+        return value
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
+    return value
+
+
 def _missing_as_none(value: object, where: str) -> object:
     """`value`, with NaN read as the missing value it is.
 
@@ -1826,6 +1848,7 @@ def _missing_as_none(value: object, where: str) -> object:
     2026-12-20). An infinity is nobody's missing value and no table
     prints one, so it is refused, with the cell named.
     """
+    value = _plain_number(value)
     if isinstance(value, float) and not math.isfinite(value):
         if math.isnan(value):
             return None
