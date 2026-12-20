@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -192,8 +193,20 @@ def _link_changes(working: Parts, prev: Parts,
     back once still reports the link that went: each gone label consumes
     one gained label for the same anchor, and what is left over is a
     loss.
+
+    **Word's own anchor is not "the same anchor".** Every ``_Ref…``
+    cross-reference is keyed under one stand-in (:data:`WORD_ANCHOR`),
+    since Compare re-mints the names — so for those the rule above
+    paired any gone label with any gained one: Figure 4's
+    cross-reference, eaten, with one to Table 5 the author inserted the
+    same sitting, printed as a re-label and never refused (review of
+    2026-12-20). There the pair has to be shown ONE link
+    (:func:`_same_link`): the name Word gave it, where no Compare came
+    between, or the words that stand round it. A paper's own anchor is
+    judged as before, by the anchor.
     """
     was, now = _links(prev), _links(working)
+    placed: tuple[list[_Placed], list[_Placed]] | None = None
     gained = Counter(now - was)
     still_linked = {anchor for anchor, _label in now}
     # Do the link's WORDS survive in the hand-back? That is what separates
@@ -221,6 +234,11 @@ def _link_changes(working: Parts, prev: Parts,
     for anchor, label in sorted((was - now).elements()):
         fresh = sorted(lab for (a, lab), n in gained.items()
                        if a == anchor and n > 0)
+        if anchor == WORD_ANCHOR and fresh:
+            if placed is None:
+                placed = (_word_links(prev), _word_links(working))
+            fresh = [lab for lab in fresh
+                     if _same_link(label, lab, *placed)]
         if anchor in still_linked and fresh:
             gained[(anchor, fresh[0])] -= 1
             relabelled.append(Relabelled(anchor, label, fresh[0]))
@@ -232,6 +250,77 @@ def _link_changes(working: Parts, prev: Parts,
             lost.append(Loss("link", f"{anchor} ({label[:40]})",
                              words=kept))
     return lost, relabelled
+
+
+class _Placed(NamedTuple):
+    """A link to one of Word's own anchors, and where it stands."""
+
+    name: str        # the anchor as Word minted it: `_Ref211944524`
+    label: str
+    before: str      # the words in front of it, folded by `_norm`
+    after: str       # and the words behind it
+
+
+#: Folded characters read either side of a link, and how many of them a
+#: side must hold to speak alone. A side cut short — the part begins or
+#: ends there, or the author rewrote that side — says less than a
+#: sentence would, and "See " stands before half the cross-references in
+#: a paper.
+_PLACE, _PLACE_ALONE = 20, 8
+
+
+def _word_links(parts: Parts) -> list[_Placed]:
+    """Every link to a Word-minted anchor, with the words round it.
+
+    Read through `_xml._placed_links`, so a link here is what `_links`
+    counts. The words are the part's `w:t` and `m:t` text either side
+    of the whole element or field, across paragraph ends: a
+    cross-reference that opens a paragraph still has the last words of
+    the one above in front of it.
+    """
+    from .._xml import T_RE, _placed_links
+
+    out: list[_Placed] = []
+    for _name, xml in text_parts(parts):
+        links = [x for x in _placed_links(xml) if word_minted(x[0])]
+        if not links:
+            continue
+        shown = [(t.start(), html.unescape(t.group(1)))
+                 for t in T_RE.finditer(xml)]
+        starts = [at for at, _text in shown]
+        for name, label, start, end in links:
+            i, j = bisect_left(starts, start), bisect_left(starts, end)
+            # forty pieces is far more than `_PLACE` characters wherever
+            # Word has not cut the text one letter to a run
+            before = _norm("".join(t for _at, t in shown[max(0, i - 40):i]))
+            after = _norm("".join(t for _at, t in shown[j:j + 40]))
+            out.append(_Placed(name, label, before[-_PLACE:],
+                               after[:_PLACE]))
+    return out
+
+
+def _same_link(was: str, now: str, before: Sequence[_Placed],
+               after: Sequence[_Placed]) -> bool:
+    """Is some link labelled `was` in `before` the one labelled `now`
+    in `after`?
+
+    By Word's own name for the anchor, which an author's save keeps and
+    a Compare does not; or by its place — the same words in front or
+    behind, :data:`_PLACE_ALONE` of them at least, or both sides the
+    same however short. A cross-reference renumbered in a sentence the
+    author rewrote on BOTH sides, after a Compare, is not shown by
+    either and reads as lost: named with ``--accept-loss``, which is the
+    safe way round for a gate.
+    """
+    def one_place(a: _Placed, b: _Placed) -> bool:
+        front, back = a.before == b.before, a.after == b.after
+        return ((front and back)
+                or (front and len(a.before) >= _PLACE_ALONE)
+                or (back and len(a.after) >= _PLACE_ALONE))
+
+    return any(a.name == b.name or one_place(a, b)
+               for a in before if a.label == was
+               for b in after if b.label == now)
 
 
 def _plain(parts: Parts) -> str:

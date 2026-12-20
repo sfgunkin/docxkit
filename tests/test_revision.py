@@ -29,6 +29,7 @@ from conftest import (
     PAST_THE_INT_CACHE,
     comment,
     document,
+    field,
     make_parts,
     note,
     notes,
@@ -4555,6 +4556,113 @@ def test_baseline_does_not_refuse_a_re_labelled_link(project):
              run(" reports."))))
 
     assert revision.baseline(project).prev == project.prev
+
+
+# --- Word's OWN anchor is no anchor to pair on (review of 2026-12-20) ---
+#
+# `_links` keys every `_Ref…` cross-reference under one stand-in,
+# because Compare re-mints the names. The re-label rule pairs a gone
+# label with a gained one "for the same anchor" — and for these, that
+# is every cross-reference in the paper: Figure 4's link, eaten, paired
+# with a cross-reference to Table 5 the author inserted that sitting,
+# and the loss was printed as a re-label, which never refuses.
+
+def _xref(name: str, label: str) -> str:
+    return field(f"REF {name} \\h", label)
+
+
+def _xref_changes(before: str, after: str):
+    prev, work = make_parts(before), make_parts(after)
+    return (revision.losses(work, prev),
+            revision.relabelled_links(work, prev))
+
+
+def test_a_cross_reference_EATEN_is_not_re_labelled_by_one_INSERTED():
+    lost, relabelled = _xref_changes(
+        para(run("See "), _xref("_Ref111", "Figure 4"),
+             run(" for the detail of it."))
+        + para(run("Other prose stands here.")),
+        para(run("See Figure 4 for the detail of it."))
+        + para(run("Other prose stands here, as "),
+               _xref("_Ref222", "Table 5"), run(" goes to show.")))
+
+    assert [str(x) for x in lost] == [
+        "link \"<Word's own anchor> (Figure 4)\""]
+    assert relabelled == []
+
+
+def test_a_cross_reference_RENUMBERED_where_it_stands_is_a_re_label():
+    """A table inserted above, the fields updated: "Table 2" reads
+    "Table 3" between the same words. The NAME is another one, as after
+    a Compare, so the place is what says it is the same link."""
+    lost, (change,) = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("The estimates in "), _xref("_Ref999", "Table 3"),
+             run(" are the baseline ones.")))
+
+    assert lost == []
+    assert (change.was, change.now) == ("Table 2", "Table 3")
+
+
+@pytest.mark.parametrize("before, after", [
+    ("The estimates in {} are the baseline ones.",
+     "The estimates in {} were the first set."),
+    ("The estimates in {} are the baseline ones.",
+     "Our own numbers in {} are the baseline ones."),
+])
+def test_ONE_side_of_the_place_is_enough(before, after):
+    """The author rewrote the words after the link, or before it."""
+    head, tail = before.split("{}")
+    new_head, new_tail = after.split("{}")
+    lost, relabelled = _xref_changes(
+        para(run(head), _xref("_Ref111", "Table 2"), run(tail)),
+        para(run(new_head), _xref("_Ref999", "Table 3"), run(new_tail)))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_the_SAME_Word_anchor_is_the_same_link_whatever_stands_round_it():
+    """No Compare between the two files, so the name is the one Word
+    gave it: a sentence rewritten on both sides of a renumbered
+    cross-reference has not lost it."""
+    lost, relabelled = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("As "), _xref("_Ref111", "Table 3"), run(" shows.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_a_link_ELEMENT_to_Words_anchor_is_placed_like_a_field():
+    """Word turns the field into a `w:hyperlink` on the author's save;
+    both forms are one link, read in one place."""
+    lost, relabelled = _xref_changes(
+        para(run("The estimates in "), _xref("_Ref111", "Table 2"),
+             run(" are the baseline ones.")),
+        para(run("The estimates in "), _linked("_Ref999", "Table 3"),
+             run(" are the baseline ones.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
+
+
+def test_a_NAMED_anchor_is_still_judged_by_the_anchor_alone():
+    """A citation re-labelled in a sentence the author rewrote: the
+    bookmark is the paper's own and still linked, which is the whole of
+    the 2026-08-19 rule. The place is asked only where the anchor is
+    Word's stand-in and says nothing."""
+    lost, relabelled = _xref_changes(
+        para(run("As "), _linked("UnitedNations2026", "UN 2026"),
+             run(" reports.")),
+        para(run("The figures of the "),
+             _linked("UnitedNations2026", "United Nations (2026)"),
+             run(" say the same.")))
+
+    assert lost == []
+    assert len(relabelled) == 1
 
 
 def test_notes_ADDED_while_others_are_reworded_are_not_losses(project):
