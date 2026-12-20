@@ -505,3 +505,50 @@ def test_a_star_run_already_raised_is_left_and_the_one_before_it_is_not():
     assert runs_of(out, 1, 1) == [("0.25", False), ("**", True), ("*", True)]
     assert count == 1
     assert out.count(r("*", SUP)) == 1
+
+
+# --- tables-10: w:bottom has a place among the edges it joins ---------------
+
+def edge_order(xml: str, row: int, col: int) -> list[str]:
+    borders = re.search(r"<w:tcBorders>(.*?)</w:tcBorders>",
+                        cell_xml(xml, row, col))
+    assert borders is not None
+    return re.findall(r"<w:(\w+)\b", borders.group(1))
+
+
+@pytest.mark.parametrize(("edges", "order"), [
+    ('<w:top w:val="single" w:sz="4"/><w:left w:val="nil"/>'
+     '<w:bottom w:val="nil"/><w:right w:val="nil"/>',
+     ["top", "left", "bottom", "right"]),
+    ('<w:start w:val="nil"/><w:end w:val="nil"/>',
+     ["start", "bottom", "end"]),
+    ('<w:top w:val="nil"/><w:insideH w:val="nil"/>',
+     ["top", "bottom", "insideH"]),
+    ('<w:top w:val="nil"/><w:left w:val="nil"/>',
+     ["top", "left", "bottom"]),
+])
+def test_bottom_border_writes_w_bottom_in_its_SCHEMA_slot(edges, order):
+    """CT_TcBorders is a sequence — top, start|left, bottom, end|right,
+    insideH … — and the edge was appended after whatever the cell kept,
+    so a boxed cell came out top, left, right, bottom: the order `_SIDES`
+    records Word repairing in every booktabs table until 2026-11-03."""
+    boxed = f"<w:tcBorders>{edges}</w:tcBorders>"
+    xml = doc(tbl(tr(tc("a"), tc("b")), tr(tc("c", boxed), tc("d", boxed)),
+                  grid=2))
+
+    out, changed = tables.bottom_border(xml, only(xml))
+
+    assert edge_order(out, 1, 0) == edge_order(out, 1, 1) == order
+    assert changed == 2
+    assert out.count("<w:bottom ") == 2     # the old edge went
+
+
+def test_bottom_border_after_booktabs_keeps_the_order_booktabs_wrote():
+    xml = doc(tbl(tr(tc("a"), tc("b")), tr(tc("c"), tc("d")), grid=2))
+    ruled, _ = tables.booktabs(xml, only(xml), bottom="single")
+
+    out, changed = tables.bottom_border(ruled, only(ruled))
+
+    assert edge_order(out, 1, 0) == ["top", "left", "bottom", "right"]
+    assert 'w:bottom w:val="double"' in cell_xml(out, 1, 0)
+    assert changed == 2

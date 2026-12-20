@@ -1548,7 +1548,12 @@ def bottom_border(xml: str, table: Table, *, val: str = "double",
             inner = re.sub(r"<w:bottom [^>]*/>", "",
                            existing.group(0)[len("<w:tcBorders>"):
                                              -len("</w:tcBorders>")])
-        new = _set_borders(cell, f"<w:tcBorders>{inner}{edge}</w:tcBorders>")
+        # In ITS slot among them (see `_SIDES`), not after them: appended,
+        # a boxed cell read top, left, right, bottom.
+        after = _AFTER_BOTTOM_RE.search(inner)
+        at = after.start() if after else len(inner)
+        new = _set_borders(
+            cell, f"<w:tcBorders>{inner[:at]}{edge}{inner[at:]}</w:tcBorders>")
         edits.append((last.start() + tc.start(),
                       last.start() + tc.end(), new))
     for start, end, replacement in sorted(edits, reverse=True):
@@ -1582,6 +1587,10 @@ def bottom_border(xml: str, table: Table, *, val: str = "double",
 #: and the repaired cells then failed `tracked.build`'s structure gate
 #: (ep3_sc, 358 cells).
 _SIDES = ("top", "left", "bottom", "right")
+#: What follows `w:bottom` in that sequence, for the writer that adds a
+#: bottom edge to the edges a cell already states (`bottom_border`).
+_AFTER_BOTTOM_RE = re.compile(
+    r"<w:(?:end|right|insideH|insideV|tl2br|tr2bl)\b")
 
 #: ``ST_Border``, the members a manuscript actually rules with. The check
 #: is not pedantry about the enumeration: `val` is interpolated straight
