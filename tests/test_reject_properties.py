@@ -293,3 +293,79 @@ def test_revision_validate_FAILS_the_r13_shape(tmp_path):
                for s in report.structure_diff)
     assert any("LAST paragraph" in c for c in report.reject_causes)
     assert report.exit_code == 1
+
+
+#: `STYLES` with a second paragraph style that states nothing of its own:
+#: a paragraph moved into it resolves to the same properties and is IN
+#: another style.
+_TWO_STYLES = STYLES.replace(
+    "</w:styles>", '<w:style w:type="paragraph" w:styleId="Note">'
+    '<w:name w:val="Note"/><w:basedOn w:val="Normal"/></w:style>'
+    "</w:styles>")
+_IN_NOTE = '<w:pStyle w:val="Note"/>'
+
+
+def _styled(body: str) -> dict[str, bytes]:
+    return make_parts(body + SECT, extra={"word/styles.xml": _TWO_STYLES})
+
+
+def test_the_last_paragraph_GAINING_a_property_is_Compares_gap_too():
+    """AFI r13's last paragraph LOST its indent, so the view's
+    properties were a subset of the baseline's. The gap is the missing
+    record whichever way the properties moved: a last paragraph the
+    round indented comes back from Reject All indented just the same."""
+    base = _parts(_p("Body text.", pid="1") + _p("Source: two.", pid="2"))
+    view = _parts(_p("Body text.", pid="1")
+                  + _p("Source: two.", INDENT, "2"))
+    structure = reject_structure(base, view, base)
+
+    assert any("'Source: two.': (none) -> " in s for s in structure)
+    assert "LAST paragraph ('Source: two.')" in final_format_cause(
+        structure, view, base)
+
+
+def test_a_last_paragraph_that_only_changed_its_STYLE_is_named_both_ways():
+    """A style that resolves to the same properties is still a change
+    the reject must undo (a heading demoted to Normal). Into the style
+    and out of it: the two names sort one way round only."""
+    plain = _styled(_p("Body text.", pid="1") + _p("Source: two.", pid="2"))
+    noted = _styled(_p("Body text.", pid="1")
+                    + _p("Source: two.", _IN_NOTE, "2"))
+
+    for base, view in ((plain, noted), (noted, plain)):
+        structure = reject_structure(base, view, base)
+
+        assert any("paragraph properties:" in s and "style Note" in s
+                   for s in structure)
+        assert "LAST paragraph ('Source: two.')" in final_format_cause(
+            structure, view, base)
+
+
+def test_ANOTHER_paragraph_standing_last_is_not_Compares_gap():
+    """The gap is one paragraph, last in BOTH documents, with its text
+    intact. A view that ends on a different paragraph has some other
+    defect, whatever that paragraph looks like and whichever of the two
+    texts sorts first."""
+    for was_last, now_last in (("Alpha note.", "Omega note."),
+                               ("Omega note.", "Alpha note.")):
+        base = _parts(_p("Notes: one.", INDENT, "1")
+                      + _p(was_last, INDENT, "2"))
+        view = _parts(_p("Notes: one.", pid="1") + _p(was_last, INDENT, "2")
+                      + _p(now_last, pid="3"))
+        structure = reject_structure(base, view, base)
+
+        assert any("paragraph properties:" in s for s in structure)
+        assert final_format_cause(structure, view, base) == ""
+
+
+def test_a_body_with_no_TEXT_on_one_side_has_no_last_paragraph_to_name():
+    """compare keeps the paragraphs that print something, so a body of
+    one empty paragraph has none. The cause says nothing there, on
+    either side, where reading "the last one" would raise in the middle
+    of a refusal."""
+    blank = _parts(para(run("")))
+    worded = _parts(_p("Source: two.", INDENT, "3"))
+    finding = ["paragraph properties: 3 paragraph(s) differ"]
+
+    assert final_format_cause(finding, worded, blank) == ""
+    assert final_format_cause(finding, blank, worded) == ""
