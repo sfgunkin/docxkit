@@ -1474,6 +1474,122 @@ cover afterwards, needs a Word render. Cases:
 (`range_end_in_next_caption`, `beyond_range_block_in_place`,
 `own_range_end_after_pb`).
 
+### S2 — `dedupe_comments` drops a real note: "the paragraph a comment is on" is the last `w:p` to OPEN before it
+<!-- status: open -->
+
+Found 2026-12-21 by the mutation sweep of `_hygiene_comments.py`
+(`_comment_paragraphs`, lines 126-135). The owner of a comment mark is
+taken as the last `<w:p` to open before it, with no depth and no closes
+read. Two comments by the same author with the same text are then one
+paragraph's duplicate when they are not:
+
+- comment 1 inside P1, comment 2 opened at body level between P1 and a
+  table (its reference in a cell): comment 2 is dropped — a note that is
+  on the table;
+- comment 1 in a text box's inner paragraph, comment 2 in the host
+  paragraph after the box: dropped as one paragraph;
+- both in the host paragraph, one before the box and one after: kept as
+  two.
+
+Four surviving mutants on line 127 are left open on purpose: they differ
+from the code only on these inputs, and there their answer is the better
+one. Not run on a corpus document.
+
+### S4 — `smarten` curls the opener of `'ln_'` and leaves the closer straight
+<!-- status: open -->
+
+Found 2026-12-21 (`_hygiene_typography.py:347` and `:384`). The closing
+quote is found with `\w'`, which takes an underscore; the apostrophe rule
+curls only after `isalnum()`. `variables prefixed 'ln_' are in logs`
+comes out with a curly opener and a straight closer (openings 1,
+ambiguous 1). The surviving mutant on line 393 (`changed = False`) is
+reachable only through this and is left open.
+
+### S3 — a relationship closed `</Relationship >` is not seen as closed
+<!-- status: open -->
+
+Found 2026-12-21 (`_rels.py:154`). The close tag is looked for as the
+literal `</Relationship>`; a space before `>` is well-formed XML and is
+missed. With `<Relationship Id="rId3" ...></Relationship ><Relationship
+Id="rId5" ... Target="styles.xml"></Relationship>`, `relationships()`
+gives rId3 a span that runs through rId5's close, so
+`hygiene.strip_parts` removes the styles relationship with the customXml
+one; where the spaced close is the last paired element the span stops at
+the open tag and an orphan close is left — the part no longer parses.
+No known producer writes that spelling. Same literal, read not run:
+`add_relationship` (line 198) tests `"</Relationships>" in xml`. Six
+surviving mutants on `if close != -1:` are neither pinned nor claimed
+until the close tag is read with a pattern.
+
+### S2 — an uncaptioned picture above "Figure 1." turns a captions-above paper into captions-below
+<!-- status: open -->
+
+Found 2026-12-21 while testing `_compare_read._owners` (an observation,
+not a mutant). Layout `[picture, "Figure 1. First", picture, "Figure 2.
+Second", picture, "Figure 3. Third", picture, "Note: sources."]` is
+labelled Figure 1, 2, 3, 3 where the three figures should be 1, 2, 3:
+the logo votes "below" and cancels the last figure's vote, the stranded
+count ties 0-0, and a tie reads down. The same shape as the LI7 case
+once a logo or photo precedes the first caption. One mutant on line 749
+(`<=`) is left open: it only differs on mixed-convention documents with
+no clear right answer.
+
+### S2 — `compare` reports no FORMAT change in a block that gained or lost a paragraph
+<!-- status: open -->
+
+Found 2026-12-21 (`_compare_diff.py:783-789`, `replaced`). FORMAT is
+skipped for a replaced block of unequal length because "every paragraph
+after the odd one out is paired with its NEIGHBOUR". That stopped being
+true when `_pair_block` began pairing unequal blocks by content, so a
+format change riding on a text edit goes unreported whenever the same
+block gained or lost a paragraph. Input: a paragraph deleted ahead of
+two edited notes, "Standard errors" made bold; `format == []`.
+`test_a_block_that_LOST_a_paragraph_compares_no_format_either` pins
+today's behaviour as the documented rule — it is to be turned round
+with the fix, not read as a decision.
+
+### S4 — three drawings under one repeated caption are paired by place; the docstring says by name
+<!-- status: open -->
+
+Found 2026-12-21 (`_compare_diff.py:1059-1061`, `media_pairs.unique`).
+Since `05e916f` `drawn_media` numbers drawings under a caption across
+the whole figure, so keys are unique by construction and the `unique`
+filter can never drop one (dead code, one mutant left open). The
+docstrings at 1048-1053 and 1002-1003 still promise pairing by name for
+a repeated caption. Three drawings under "Panel." reordered c, a, b with
+names and bytes kept give three MEDIA CHANGED. Which rule is wanted is
+the author's call.
+
+### S4 — small things the 2026-12-21 mutation sweep showed, none giving a wrong answer
+<!-- status: note -->
+
+- `_tracked_gates.py:962-963` (`said`): the paragraph-property refusal
+  prints `entry['from']` / `entry['to']` through an f-string, so the
+  reader gets a Python list repr (`['indent left 720', 'indent right
+  720'] -> (none)`). The exact line is pinned in
+  `tests/test_reject_properties.py` (`_WAS_INDENTED`).
+- `_tracked_gates.py:839` (`_cell_edges`): `len(edges) > 1` differs from
+  the next conjunct only for a gridless table with `w:gridSpan
+  w:val="0"`; pinned by
+  `test_with_NO_grid_there_are_no_edges_whatever_the_span_says`.
+- `_hygiene_furniture.py`: `:366` `held is None or owner is None or` is
+  redundant with the two tests below it; `:411` the `DOCUMENT not in`
+  guard is dead; `:492` `if at < len(theirs) else {}` is dead since the
+  length guard at 484; `:619` and `:688` `at < len(titles)` is always
+  true; `:362` the `break` is only an early exit.
+- `_compare_diff.py:633`: only the middle conjunct decides; `:591`
+  `n == m or` saves work, not the answer.
+- `_compare_diff.py:613` `best = {(n, m): 0.0}`: two mutants (`-1.0`,
+  `1.0`) are left open — only the float rounding of an exactly tied
+  pair of totals can differ.
+- The harness map (`tools/harness_map.py`) had not named
+  `tests/test_section_gates.py`, `test_reject_properties.py`,
+  `test_moved_note_risks.py` and `test_revision.py` for the modules they
+  test; about 180 "survivors" of this sweep were that omission. Every
+  recorded survival figure for `_tracked_gates`, `_compare_diff`,
+  `_compare_read` and `_hygiene_furniture` from before 2026-12-21 is
+  void.
+
 ## Where the fixed entries are
 
 Closed entries live in [`BACKLOG-ARCHIVE.md`](BACKLOG-ARCHIVE.md) — 213
