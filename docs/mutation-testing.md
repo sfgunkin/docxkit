@@ -3285,3 +3285,48 @@ harness could have run, a figure no second reader can reproduce: each of
 those was an instrument talking about itself, and each read at first as
 a finding about the code.
 
+**The sweep after the December moves (2026-12-20 and 21): fourteen
+files, and again the first finding was in the instrument.** The halves
+made on 2026-12-20 (`_hygiene_*`, `_tracked_repairs`, `_rels`) and the
+modules beside them (`tracked.py`, `_tracked_gates.py`, `compare.py`,
+`_compare_read.py`, `_compare_diff.py`, `_compare_render.py`) were swept
+at `b88a125`. The tool listed about 908 survivors to look at.
+
+About 255 of them were not survivors. `tools/harness_map.py` did not
+name `test_section_gates.py`, `test_reject_properties.py`,
+`test_moved_note_risks.py`, `test_revision.py` or `test_authors.py` for
+the modules whose gates they are the ONLY tests of — functions had
+moved (`_glyph` on 12-15, the halves on 12-20) and their tests had
+stayed where they were. `section_properties` lost 18 of 21 "survivors"
+to one added line; `final_format_cause` 48 of 70. The map names them
+now, and the lesson is the one of 11.09 with a different instrument: a
+short map invents survivors, and nothing in the report says so.
+
+| file | listed | harness artifacts | killed by new tests | claimed | open |
+|---|---|---|---|---|---|
+| `_tracked_gates.py`, lines 1-1206 | 228 | 138 | 76 | 14 | 0 |
+| `_tracked_gates.py`, past 1206 | 175 | 74 | 61 | 34 | 6 |
+| `_compare_diff.py` | 151 | 24 | 75 | 49 | 3 |
+| `_compare_read.py` | 82 | 1 | 49 | 31 | 1 |
+| `_rels.py` | 11 | 0 | 2 | 3 | 6 |
+| the six `_hygiene_*` halves | 151 | 20 | 80 | 46 | 5 |
+| `_tracked_repairs.py` and `tracked.py` | 95 | 1 | 77 | 16 | 1 |
+
+The last row and the second are read from the commits of two agents
+that stopped before reporting; their kills and claims were re-verified
+on the merged tree (`verify_equivalents.py`, every claim survives), but
+which of their mutants stayed open, and why, is not written down.
+`compare.py` and `_compare_render.py` had nothing open.
+
+**None of the fourteen has been re-swept**, so the table is a ledger of
+verdicts and not a survival figure, and every recorded figure for
+`_tracked_gates`, `_compare_diff`, `_compare_read` and
+`_hygiene_furniture` from before this date was measured against the
+short map and is void. Re-sweep before quoting one.
+
+What the survivors showed in the SOURCE is in BACKLOG.md under
+2026-12-21: a deduplication that drops a real comment, a quote pair
+half curled, a close tag read as a literal, a FORMAT layer silent in a
+block of unequal length, and a handful of guards that decide nothing.
+No source line changed in this round.
+
