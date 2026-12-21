@@ -602,3 +602,232 @@ def test_a_range_opened_BEFORE_the_first_paragraph_is_in_NO_paragraph(
 
     assert hygiene.dedupe_comments(parts) == []
     assert _n(parts) == 2
+
+
+# ------------------------------------- the mutation round of 2026-12-21 --
+#
+# `_comment_pass` and the helpers it reads, on the shapes the tests above
+# do not build: a Word comment that is NOT on the first span, one that is
+# on no span at all, two on one span, and a note the inputs hold more
+# than once.
+
+#: Prose no revision touches, longer than the slack a range is read with.
+_PROSE = ("A long stretch of prose that no revision touches, well past "
+          "sixty characters of markup. ")
+_PLAIN = make_parts(para(run("x")))
+
+
+def _texts(parts) -> dict[str, str]:
+    """Each comment's words, by its id."""
+    return {m.group(2): " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>",
+                                            m.group(3)))
+            for m in C._COMMENT_RE.finditer(_com(parts))}
+
+
+def _ranged(parts, cid: str) -> str:
+    """The markup comment `cid`'s range brackets in the body."""
+    (inner,) = re.finditer(
+        rf'<w:commentRangeStart w:id="{cid}"/>(.*?)'
+        rf'<w:commentRangeEnd w:id="{cid}"/>', _doc(parts), re.DOTALL)
+    return inner.group(1)
+
+
+def _anchored(cid: int, inner: str) -> str:
+    """`inner` in comment `cid`'s range, the way Word anchors one."""
+    return (f'<w:commentRangeStart w:id="{cid}"/>{inner}'
+            f'<w:commentRangeEnd w:id="{cid}"/>'
+            f'<w:r><w:commentReference w:id="{cid}"/></w:r>')
+
+
+def _pass(parts, classify, inputs=(_PLAIN,), generic=None):
+    report = tracked.BuildReport()
+    tracked._comment_pass(parts, classify, generic=generic,
+                          tables="coalesce", author="A", inputs=inputs,
+                          report=report, say=lambda _line: None)
+    return report
+
+
+def test_Word_s_comment_stays_on_the_revision_WORD_put_it_on():
+    """It becomes the balloon of the first span its RANGE covers, not of
+    the first span of the document: an insertion paragraphs earlier is
+    not what Word's revision 1 comment was about, and a comment keeps
+    its thread and its resolved state by being the same comment."""
+    body = (para(ins("early", rid=80), run(_PROSE))
+            + para(_anchored(0, dele("very sharply")), run(" rose.")))
+    parts = make_parts(body, comment_items=(comment(0, C.SCAFFOLD),))
+
+    _pass(parts, C.match([("early", "R1: early"),
+                          ("very sharply", "R2: hedged")]))
+
+    assert _texts(parts) == {"0": "R2: hedged", "1": "R1: early"}
+    assert "very sharply" in _ranged(parts, "0")
+    assert "early" in _ranged(parts, "1")
+
+
+def test_a_Word_comment_on_NO_revision_is_left_where_Word_put_it():
+    """The maths pass comments a revision and accepts it, so its comment
+    sits on plain text with the next revision further on. That one is
+    not the next revision's balloon: its range, its words and its
+    reference stay, and the revision gets a balloon of its own."""
+    body = (para(_anchored(0, run("An accepted equation.")))
+            + para(run("Core "), ins("inflation", rid=92)))
+    parts = make_parts(body,
+                       comment_items=(comment(0, "math: resolved by rule"),))
+
+    report = _pass(parts, C.match([("inflation", "R4: add inflation")]))
+
+    assert _texts(parts) == {"0": "math: resolved by rule",
+                             "1": "R4: add inflation"}
+    assert "An accepted equation." in _ranged(parts, "0")
+    assert _doc(parts).count('<w:commentReference w:id="0"/>') == 1
+    assert "inflation" in _ranged(parts, "1")
+    assert report.comments_added == 1
+
+
+def test_a_range_that_is_NOT_Word_s_does_not_end_the_search_for_one():
+    """A referee's comment early in the body is passed over, and the
+    seed Word left on a later revision is still found and re-decided —
+    under `generic=None` the alternative is the seed taken out and the
+    revision left bare."""
+    referee = comment(3, "Referee: clarify the sample.", "AAAA0003")
+    body = (para(_anchored(3, run("The sample.")))
+            + para(_anchored(0, dele("very sharply")), run(" rose.")))
+    parts = make_parts(body, comment_items=(referee,
+                                            comment(0, C.SCAFFOLD)))
+    held = make_parts(para(run("The sample.")), comment_items=(referee,))
+
+    report = _pass(parts, C.match([("very sharply", "R2: hedged")]),
+                   inputs=(held,))
+
+    assert _texts(parts) == {"3": "Referee: clarify the sample.",
+                             "0": "R2: hedged"}
+    assert "The sample." in _ranged(parts, "3")
+    assert report.unclassified == 0
+
+
+def test_a_span_TWO_Word_comments_claim_keeps_the_first():
+    """…and the second is left where Word put it, words and range."""
+    body = para('<w:commentRangeStart w:id="0"/>'
+                '<w:commentRangeStart w:id="1"/>', ins("added"),
+                '<w:commentRangeEnd w:id="0"/><w:commentRangeEnd w:id="1"/>')
+    parts = make_parts(body, comment_items=(
+        comment(0, "Word's first"), comment(1, "Word's second", "AAAA0002")))
+
+    _pass(parts, C.match([("added", "R1: why")]))
+
+    assert _texts(parts) == {"0": "R1: why", "1": "Word's second"}
+    assert "added" in _ranged(parts, "0") and "added" in _ranged(parts, "1")
+
+
+def test_an_EARLIER_round_s_balloon_the_inputs_hold_is_not_re_decided():
+    """What Word made in THIS build is re-decided; a balloon docxkit
+    wrote a round ago, carried in by the inputs and still round its
+    revision, is the author's record of that round. Its reason and its
+    credit stand whatever the classifier says today."""
+    earlier = comment(1, "R1: the earlier reason", OURS)
+    parts = make_parts(para(_anchored(1, ins("added"))),
+                       comment_items=(earlier,))
+    held = make_parts(para(run("x")), comment_items=(earlier,))
+
+    _pass(parts, C.match([("added", "R9: today's")]), inputs=(held,))
+
+    assert _texts(parts)["1"] == "R1: the earlier reason"
+    assert "added" in _ranged(parts, "1")
+    (head,) = re.findall(r'<w:comment w:id="1"[^>]*>', _com(parts))
+    assert 'w:author="Tester"' in head and "2026-07-29" in head
+
+
+def test_the_MARKER_is_taken_out_wherever_Word_left_it_and_nothing_else_is():
+    """`generic=None`: the comment that reads SCAFFOLD and nothing more
+    goes, anchors and all, also when it is on no revision — and is
+    counted. A Word comment with words of its own is not the marker,
+    whichever side of it those words sort."""
+    body = (para(_anchored(0, run("An accepted equation.")))
+            + para(_anchored(1, run("Another.")))
+            + para(_anchored(2, run("A third.")))
+            + para(run("Core "), ins("inflation", rid=92)))
+    parts = make_parts(body, comment_items=(
+        comment(0, C.SCAFFOLD),
+        comment(1, "math: resolved by rule", "AAAA0002"),
+        comment(2, "a note that sorts before the marker", "AAAA0003")))
+    assert "a note" < C.SCAFFOLD < "math:"
+
+    report = _pass(parts, C.match([("inflation", "R4: add inflation")]))
+
+    assert _texts(parts) == {"1": "math: resolved by rule",
+                             "2": "a note that sorts before the marker",
+                             "3": "R4: add inflation"}
+    assert 'w:id="0"' not in _doc(parts), "its anchors went with it"
+    assert "Another." in _ranged(parts, "1")
+    assert (report.comments_added, report.unclassified) == (1, 1)
+
+
+def _copies(n: int, text: str = "Check the units.") -> tuple[str, ...]:
+    return tuple(comment(i, text, f"AAAA00{i:02d}") for i in range(1, n + 1))
+
+
+def test_each_input_copy_of_a_note_explains_ONE_copy_here():
+    """Counted, not looked up, and counted DOWN: the baseline holds the
+    note once and the clean copy twice, the redline five times, so three
+    are the inputs' and the last two are this build's to credit."""
+    parts = make_parts(para(run("x")), comment_items=_copies(5))
+    inputs = (make_parts(para(run("x")), comment_items=_copies(1)),
+              make_parts(para(run("x")), comment_items=_copies(2)))
+    credit = C.Credit("Michael Lokshin", "ML", "2026-12-21T00:00:00Z")
+
+    assert tracked._credit_new(parts, inputs, credit) == 2
+
+    authors = re.findall(r'<w:comment w:id="(\d)"[^>]*w:author="([^"]*)"',
+                         _com(parts))
+    assert authors == [("1", "Tester"), ("2", "Tester"), ("3", "Tester"),
+                       ("4", "Michael Lokshin"), ("5", "Michael Lokshin")]
+
+
+def test_credit_leaves_an_EARLIER_round_s_balloon_its_own():
+    """A balloon docxkit wrote and the inputs carry is explained twice
+    over; crediting Word's new comment must not restamp it — its author
+    and its date are when that round's reason was given."""
+    earlier = comment(1, "R1: the earlier reason", OURS)
+    parts = make_parts(para(run("x")), comment_items=(
+        earlier, comment(2, "math: resolved by rule", "AAAA0002")))
+    held = make_parts(para(run("x")), comment_items=(earlier,))
+    credit = C.Credit("Michael Lokshin", "ML", "2026-12-21T00:00:00Z")
+
+    assert tracked._credit_new(parts, (held,), credit) == 1
+
+    heads = dict(re.findall(r'<w:comment w:id="(\d)"([^>]*)>', _com(parts)))
+    assert 'w:author="Tester"' in heads["1"] and "2026-07-29" in heads["1"]
+    assert 'w:author="Michael Lokshin"' in heads["2"]
+    assert "2026-12-21" in heads["2"]
+
+
+def _boxed(*inner: str) -> str:
+    return para("<w:r><w:drawing><w:txbxContent>" + "".join(inner)
+                + "</w:txbxContent></w:drawing></w:r>")
+
+
+@pytest.mark.parametrize(("body", "blames_the_boxes"), [
+    (_boxed(para(ins("a", rid=3)), para(ins("b", rid=5)))
+     + para(run("between")) + _boxed(para(dele("c", rid=7))), True),
+    (para(run("x "), ins("a", rid=3))
+     + _boxed(para(ins("b", rid=5)), para(dele("c", rid=7))), False),
+    (_boxed(para(ins("a", rid=3)), para(ins("b", rid=5)))
+     + para(run("x "), dele("c", rid=7)), False),
+], ids=["every revision in a box, over two boxes",
+        "one BEFORE the boxes", "one AFTER the boxes"])
+def test_the_text_boxes_are_blamed_only_when_EVERY_revision_is_in_one(
+        body, blames_the_boxes):
+    """Word's Revisions collection lists no revision of a text box, so
+    all of them there explains a missing seed and "comment those by
+    hand" is the advice. One revision in the body proper and Word had
+    something to seed on: the cause is in what Word said, and the box
+    advice would send the reader to the wrong place."""
+    with pytest.raises(ScaffoldMissing) as refused:
+        tracked._comment_pass(make_parts(body), always("R1"), generic=None,
+                              tables="coalesce", author="A", inputs=(),
+                              report=tracked.BuildReport(),
+                              say=lambda _line: None)
+
+    said = str(refused.value)
+    assert ("inside a text box" in said) is blames_the_boxes
+    assert ("See the WARNING lines" in said) is not blames_the_boxes

@@ -579,3 +579,315 @@ def test_validate_judges_a_picture_by_its_BYTES(tmp_path):
     checked = revision.validate(batch, base, use_word=False)
 
     assert checked.lost_parts == ["word/media/image1.png"]
+
+
+# ------------------------------------- the mutation round of 2026-12-21 --
+#
+# What the build SAYS and when it judges, read off `build` itself. The
+# lists were each tested where they are computed; that they reach the
+# progress stream, and which switch of the report silences one, was not.
+
+#: An en dash the redline holds as a hyphen with no revision on it: one
+#: paragraph and one character that Reject All cannot give back.
+_DASHED = "Prices rose 3–5 percent."
+_HYPHENED = "Prices rose 3-5 percent."
+
+
+def _build_resolving(monkeypatch, tmp_path, original, revised, redline,
+                     resolved, **kw):
+    """`_build_over`, with Compare's Word session reporting `resolved`
+    math revisions accepted — the one number of its report the judges
+    read."""
+    from conftest import write
+
+    def compared(*_a, report, **_k):
+        report.math_resolved = resolved
+        return dict(redline)
+
+    o = write(tmp_path / "original.docx", original)
+    v = write(tmp_path / "revised.docx", revised)
+    monkeypatch.setattr(tracked, "_compare_in_word", compared)
+    return tracked.build(o, v, tmp_path / "redline.docx", **kw)
+
+
+def test_the_CHARACTERS_are_judged_unless_math_was_resolved(
+        monkeypatch, tmp_path):
+    """An accepted math revision is one the author was not offered, by
+    design, so its characters are not a finding — and with none accepted
+    every character Reject All changes is one. The switch is the count
+    of math resolved, read here both ways."""
+    from docxkit._tracked_gates import reject_text
+
+    original = make_parts(para(run(_DASHED)) + para(run("End.")))
+    redline = make_parts(para(run(_HYPHENED)) + para(run("End.")))
+    expected = reject_text(original, redline).glyph_findings()
+
+    judged = _build_resolving(monkeypatch, tmp_path, original, redline,
+                              redline, 0, policy=tracked.PROBE)
+    excused = _build_resolving(monkeypatch, tmp_path, original, redline,
+                               redline, 3, policy=tracked.PROBE)
+
+    assert len(expected) == 1 and "U+2013" in expected[0]
+    assert judged.unrejectable_glyphs == expected
+    assert excused.unrejectable_glyphs == []
+    assert len(excused.unrejectable) == 1, "the paragraph still is"
+
+
+def test_EVERY_unrejectable_finding_is_said_as_it_is_found(
+        monkeypatch, tmp_path):
+    """Turning the reject gate off is for looking at the artefact, so
+    each paragraph, link and character it would have refused on is said
+    — a build that only counted them printed nothing to look for."""
+    original = _cited(para(run(_DASHED)) + para(
+        run("See ", preserve=True), _link(run("Smith 2020")), run(".")))
+    redline = _cited(para(run(_HYPHENED)) + para(
+        run("See ", preserve=True), run("Smith 2020"), run(".")))
+    said: list[str] = []
+
+    report, _, _out = _build_over(monkeypatch, tmp_path, original, redline,
+                                  redline, policy=tracked.PROBE,
+                                  progress=said.append)
+
+    assert len(report.unrejectable) == 1
+    assert len(report.unrejectable_links) == 1
+    assert len(report.unrejectable_glyphs) == 1
+    assert [s for s in said if "UNREJECTABLE" in s] == [
+        f"  UNREJECTABLE {found}" for found in (
+            *report.unrejectable, *report.unrejectable_links,
+            *report.unrejectable_glyphs)]
+
+
+@pytest.mark.parametrize(("body", "names", "silent"), [
+    ((_DASHED, "End."), "over-eager math accept", "FINAL paragraph"),
+    (("Start.", _DASHED), "FINAL paragraph", "over-eager math accept"),
+], ids=["no named cause: the math accept is offered",
+        "a named cause: it is said, and the guess is not"])
+def test_the_UNREJECTABLE_refusal_guesses_only_when_it_has_no_cause(
+        monkeypatch, tmp_path, body, names, silent):
+    """`resolve_math=False` is the usual way out and a guess. Where the
+    build can NAME why Reject All fails — here the body's last
+    paragraph, Compare's own gap — the cause is what the refusal says,
+    and the guess beside it would send the reader to the wrong switch."""
+    from docxkit.errors import PackageError
+
+    def parts(swap):
+        return make_parts("".join(para(run(swap.get(t, t))) for t in body))
+
+    original, redline = parts({}), parts({_DASHED: _HYPHENED})
+    direct = dataclasses.replace(tracked.DIRECT, verify_in_word=False)
+
+    with pytest.raises(PackageError, match="does NOT reproduce") as refused:
+        _build_over(monkeypatch, tmp_path, original, redline, redline,
+                    policy=direct)
+
+    assert names in str(refused.value)
+    assert silent not in str(refused.value)
+
+
+def test_what_the_accept_CANNOT_keep_is_a_warning_line_each(
+        monkeypatch, tmp_path):
+    """`display_lost` and `accepted_extras` never refuse: no redline can
+    hold display mode, and a bookmark is not revisable. So the progress
+    line IS the report to whoever runs the build — one per equation and
+    one per bookmark, named, for the repair after the verdict."""
+    from test_tracked_edges import _CLEAN, _EQ, _HEAD, _KEPT, _display
+
+    heads = ("p", "N", "T")
+    clean = make_parts("".join(_HEAD.format(_display(t, "right"))
+                               for t in heads) + _CLEAN)
+    redline = make_parts("".join(_HEAD.format(_EQ.format(t))
+                                 for t in heads) + _KEPT)
+    said: list[str] = []
+
+    report, _, _out = _build_over(monkeypatch, tmp_path, clean, clean,
+                                  redline, policy=tracked.PROBE,
+                                  progress=said.append)
+
+    assert len(report.display_lost) == 3, report.display_lost
+    assert len(report.accepted_extras) == 2, report.accepted_extras
+    warned = [s for s in said if s.startswith("  WARNING: ")]
+    assert [s for s in warned if "display at" in s] == [
+        f"  WARNING: {note}" for note in report.display_lost]
+    assert [s for s in warned if "bookmark" in s] == [
+        f"  WARNING: {note}" for note in report.accepted_extras]
+
+
+# ---------------------------------- the repairs, read one pass at a time
+
+
+def _step(name: str) -> tracked.Repair:
+    return next(r for r in tracked.REPAIRS + tracked.AFTER_GATES
+                if r.name == name)
+
+
+def _revision_ids(parts: dict[str, bytes]) -> list[str]:
+    import re
+    return [i for name in sorted(parts) if name.endswith(".xml")
+            for i in re.findall(r'<w:(?:ins|del) w:id="(\d+)"',
+                                parts[name].decode("utf-8"))]
+
+
+@pytest.mark.parametrize(("in_body", "in_footnotes"), [(4, 5), (5, 4)],
+                         ids=["the highest id in a LATER part",
+                              "the highest id in an EARLIER part"])
+def test_a_hoisted_link_takes_ids_NO_other_part_of_the_package_uses(
+        in_body, in_footnotes):
+    """The hoist splits a tracked change round its link and each new
+    piece needs a revision id; `lint` refuses one used twice anywhere in
+    the package. So every OTHER part is read for the ids it holds —
+    the body before the endnotes and the footnotes after them — while a
+    picture, which is not XML at all, is not read. The part with the
+    link is neither first nor last, and the body holds none."""
+    from conftest import ins, notes
+
+    from docxkit._xml import hoist_links_out_of_tracked
+
+    linked = (f'<w:ins w:id="3" {_STAMP}>{run("See ", preserve=True)}'
+              + _link(run("Smith 2020")) + run(".") + "</w:ins>")
+    picture = b"\x89PNG\r\n\x1a\n\xff\xfe\x00IHDR"
+    parts = make_parts(
+        para(run("Body ", preserve=True), ins("text", rid=in_body)),
+        extra={"word/endnotes.xml": notes(
+                   "endnotes", f'<w:endnote w:id="1">{para(linked)}'
+                   "</w:endnote>"),
+               "word/footnotes.xml": notes(
+                   "footnotes", '<w:footnote w:id="1">'
+                   + para(ins("a note", rid=in_footnotes))
+                   + "</w:footnote>")})
+    parts["word/media/image1.png"] = picture
+    round_ = dataclasses.replace(_round("x"), parts=parts)
+    before = dict(parts)
+
+    tracked._repair(round_, (_step("hoist links"),))
+
+    assert round_.report.hoisted_links == [
+        "word/endnotes.xml: 1 link(s) Compare wrote inside a tracked "
+        "change, now wrapped around it"]
+    assert round_.report.repair_breaks == []
+    ids = _revision_ids(parts)
+    assert len(ids) == 5 and len(set(ids)) == 5, ids
+    hoisted = parts["word/endnotes.xml"].decode("utf-8")
+    assert hoist_links_out_of_tracked(hoisted) == (hoisted, 0)
+    assert {n for n in parts if parts[n] != before[n]} == {
+        "word/endnotes.xml"}
+
+
+@pytest.mark.parametrize(("step", "math", "broken"), [
+    ("restore math glyphs", "a−c", True),
+    ("carry properties", "a−b", True),
+    ("restore math glyphs", "a−b", False),
+], ids=["another LETTER is not a glyph Word downgrades",
+        "only the glyph restore is excused a glyph",
+        "the restore itself"])
+def test_the_GLYPH_excuse_is_one_pass_s_and_covers_glyphs_only(
+        step, math, broken):
+    """The glyph restore turns the hyphen Word wrote back into a minus
+    sign, which changes an equation's characters — its one job, and
+    excused by its own invariant. No other pass is excused it, and the
+    excuse covers Word's downgrades, not whatever else the equation
+    says: a pass that came back with `c` where `b` stood broke it."""
+    def body(maths: str) -> str:
+        return para(run("Prices fell by "), "<m:oMath><m:r><m:t>"
+                    f"{maths}</m:t></m:r></m:oMath>")
+
+    assert _breaks(_rewritten(body("a-b")), _keeps(step),
+                   word_document=body(math)) is broken
+
+
+def test_the_CARRY_may_change_a_footer_and_must_keep_the_body():
+    """Putting back the headers and footers Compare dropped is what the
+    carry is for, so it keeps the BODY's words and is not measured on
+    the furniture it restores — every other pass is."""
+    footer = ('<w:ftr xmlns:w="http://schemas.openxmlformats.org/'
+              'wordprocessingml/2006/main">{}</w:ftr>')
+    was = {"word/footer3.xml": footer.format(para(run("Page")))}
+    now = footer.format(para(run("Working paper 2026")))
+    carry = _keeps("carry parts")
+
+    assert not _breaks(_rewritten(para(run("Body.")), **was), carry,
+                       word_footer3=now)
+    assert _breaks(_rewritten(para(run("Body.")), **was),
+                   _keeps("carry properties"), word_footer3=now)
+    assert _breaks(_rewritten(para(run("Body.")), **was), carry,
+                   word_document=para(run("Another body.")))
+
+
+def test_a_READER_that_wrote_back_the_SAME_bytes_changed_nothing():
+    """A part is changed when its bytes are, not when it is another
+    object: a pass that decodes a part, finds nothing to do and encodes
+    it again has kept the package."""
+    round_ = _round("Text.")
+
+    def rewrites(run_: tracked._Round) -> None:
+        for name, blob in list(run_.parts.items()):
+            run_.parts[name] = blob.decode("utf-8").encode("utf-8")
+            assert run_.parts[name] is not blob
+
+    tracked._repair(round_, (tracked.Repair("reader", rewrites, "nothing"),))
+
+    assert round_.report.repair_breaks == []
+
+
+def test_a_READER_that_wrote_MANY_parts_is_shown_the_first_four():
+    """Enough names to find the pass by, on one line: seven parts
+    written, four of them listed, in the order a package lists them."""
+    round_ = _round("Text.")
+
+    def writes(run_: tracked._Round) -> None:
+        for n in (7, 5, 3, 1, 6, 4, 2):
+            run_.parts[f"customXml/item{n}.xml"] = b"<x/>"
+
+    tracked._repair(round_, (tracked.Repair("reader", writes, "nothing"),))
+
+    assert round_.report.repair_breaks == [
+        "reader changed the package (customXml/item1.xml, "
+        "customXml/item2.xml, customXml/item3.xml, customXml/item4.xml), "
+        "which it declares it keeps"]
+
+
+def _note_space_round(gap: str, said: list[str], *,
+                      whitespace: bool) -> tracked._Round:
+    """Compare's redline of a full stop moved in front of a note mark,
+    for a clean copy that has `gap` after the mark."""
+    from test_tracked_gates import MARK, _compare_output
+
+    original = make_parts(para(run("(Latre 2017)"), MARK,
+                               run(". Japan suspended.", preserve=True)))
+    clean = make_parts(para(run("(Latre 2017)."), MARK,
+                            run(f"{gap}Japan suspended.", preserve=True)))
+    return dataclasses.replace(
+        _round("x"), parts=make_parts(_compare_output()), original=original,
+        revised=clean, say=said.append, whitespace=whitespace)
+
+
+def test_a_returned_note_space_is_SAID_with_whose_doing_it_was():
+    """The build changed the redline; the line says what and that the
+    deletion was Compare's, not the author's edit."""
+    said: list[str] = []
+    round_ = _note_space_round(" ", said, whitespace=True)
+
+    tracked._repair(round_, (_step("return note spaces"),))
+
+    assert round_.report.returned_spaces == [
+        "returned the space after a note mark, before 'Japan'"]
+    assert said == ["  returned the space after a note mark, before 'Japan' "
+                    "(Compare deleted it with the full stop)"]
+    assert round_.report.repair_breaks == []
+
+
+@pytest.mark.parametrize(("whitespace", "returned"), [(True, 0), (False, 1)],
+                         ids=["an exact build", "a whitespace-blind build"])
+def test_the_space_is_judged_the_way_the_BUILD_compares(whitespace,
+                                                        returned):
+    """A space is given back only when the accepted text then matches
+    the clean copy, and "matches" is the build's own comparison. The
+    clean copy has TWO spaces after the mark: one returned is the clean
+    copy to a build that folds whitespace, and still not it to a build
+    that compares exactly, which leaves Compare's redline alone."""
+    said: list[str] = []
+    round_ = _note_space_round("  ", said, whitespace=whitespace)
+
+    tracked._repair(round_, (_step("return note spaces"),))
+
+    assert len(round_.report.returned_spaces) == returned
+    assert len(said) == returned

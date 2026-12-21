@@ -622,6 +622,28 @@ def test_the_build_REFUSES_a_redline_that_prints_other_page_furniture(
     assert out.exists()
 
 
+def test_each_FURNITURE_finding_is_said_where_the_build_goes_on(
+        monkeypatch, sources):
+    """With the accept gate off nothing refuses, so the progress line is
+    the only place a reader of the build meets a changed footer: one
+    line a finding, each named."""
+    from docxkit import hygiene
+
+    findings = [f"section {n}: {kind} prints 'PAGE' (word/footer{n}.xml)"
+                for n, kind in ((1, "even footer"), (3, "first header"),
+                                (5, "default footer"))]
+    monkeypatch.setattr(hygiene, "furniture_changes",
+                        lambda accepted, revised: list(findings))
+    said: list[str] = []
+
+    report, _ = _build(monkeypatch, clean_document(), sources,
+                       accept_check=False, progress=said.append)
+
+    assert report.furniture == findings
+    assert [s for s in said if "FURNITURE" in s] == [
+        f"  FURNITURE {finding}" for finding in findings]
+
+
 def test_a_failed_build_KEEPS_its_artefact_to_be_looked_at(monkeypatch,
                                                           sources):
     """It used to delete it, and that cost two diagnoses in one day.
@@ -1058,6 +1080,32 @@ def test_comment_math_FALSE_walks_the_equations_with_a_classifier(
                   verify_in_word=False)
 
     assert seen == [None]
+
+
+def test_comment_math_LEFT_OUT_hands_the_equations_the_classifier(
+        monkeypatch, sources):
+    """The witness for the default: the test above names the flag, and
+    a build that names nothing comments the math it resolves — a paper
+    calling `build(classify=...)` gets its reasons on those too."""
+    seen: list[object] = []
+
+    def _resolve(doc, classify, *a):
+        seen.append(classify)
+        return tracked.MathOutcome(0)
+
+    def reason(ctx):
+        return "R1: sharpened"
+
+    monkeypatch.setattr(tracked, "_resolve_math", _resolve)
+    fake = _FakeWordModule(_revised_document(), scaffold=True)
+    monkeypatch.setattr(tracked, "_word", fake)
+    _baseline(sources[0], "Employment rises ")
+    _target(sources[1], "Employment rises sharply")
+
+    tracked.build(sources[0], sources[1], sources[2], classify=reason,
+                  verify_in_word=False)
+
+    assert seen == [reason]
 
 
 def test_build_report_formats_its_phases(monkeypatch, sources):
@@ -2372,6 +2420,24 @@ def test_a_duplicate_an_input_ALREADY_HELD_twice_is_that_inputs(
 
     assert said == [f"  de-duplicated a comment already held twice by the "
                     f"{which} input: {dropped}"], said
+
+
+@pytest.mark.parametrize(("in_base", "in_revised", "source"), [
+    (3, 0, "already held twice by the baseline input"),
+    (0, 3, "already held twice by the revised input"),
+    (2, 1, "present in BOTH inputs"),
+])
+def test_FEWER_copies_than_the_inputs_hold_is_not_the_build_writing_one(
+        sources, in_base, in_revised, source):
+    """The build wrote a copy only when the redline holds MORE than the
+    inputs explain. Three copies between the inputs and two in the
+    redline is Compare carrying fewer than it was given: nothing was
+    written, and the math pass is not named."""
+    note = "Check this number against Table 3."
+    dropped, said = _dedupe(sources[0], base=(note,) * in_base,
+                            revised=(note,) * in_revised)
+
+    assert said == [f"  de-duplicated a comment {source}: {dropped}"], said
 
 
 def test_two_notes_sharing_SIXTY_characters_are_not_one(sources):

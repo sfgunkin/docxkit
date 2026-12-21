@@ -678,3 +678,226 @@ def test_the_GRAFT_brings_the_comment_styles_and_the_author_s_initials(
         assert 'w:initials="ML"' in head and 'w:author="Michael Lokshin"' \
             in head, head
         assert 'w:date="2026-07-29' not in head, "not the seed's date"
+
+
+# ------------------------------------- the mutation round of 2026-12-21 --
+
+
+def _fake_word(path, doc, deadlines):
+    """`tracked._word` for the seed: a session that records its deadline
+    and a document that saves as Word's seeded copy does."""
+    import contextlib
+
+    class _FakeWord:
+        @staticmethod
+        @contextlib.contextmanager
+        def session(**kw):
+            deadlines.append(kw.get("deadline"))
+            yield "word"
+
+        @staticmethod
+        @contextlib.contextmanager
+        def open_doc(_app, _src, **_kw):
+            yield doc
+
+        @staticmethod
+        def extract_flat_opc(_doc, flat):
+            flat.write_text("<pkg/>", encoding="utf-8")
+            return flat
+
+        @staticmethod
+        def flat_opc_to_docx(_flat, dst):
+            _word_like_seed([])(path, dst)
+            return 1
+
+    return _FakeWord
+
+
+def test_a_seed_with_NO_deadline_named_is_given_fifteen_minutes(
+        tmp_path, monkeypatch):
+    """The witness for both defaults: the test above names `deadline`, so
+    the 900 s a paper with no ``[batch] word_deadline`` gets was read by
+    nothing. Through `annotate_in_place`, and through the seed handed
+    over by name, which keeps a default of its own."""
+    path = write(tmp_path / "working.docx", _proposal(3))
+    deadlines: list[object] = []
+    monkeypatch.setattr(tracked, "_word",
+                        _fake_word(path, _FakeDoc(), deadlines))
+
+    assert tracked.annotate_in_place(path, _blocks(3), author=AUTHOR) == 2
+    assert deadlines == [900]
+
+    again = write(tmp_path / "again.docx", _proposal(3))
+    monkeypatch.setattr(tracked, "_word",
+                        _fake_word(again, _FakeDoc(), deadlines))
+    assert tracked.annotate_in_place(again, _blocks(3), author=AUTHOR,
+                                     seed=tracked._seed_in_word) == 2
+    assert deadlines == [900, 900]
+
+
+def test_a_seed_that_made_NO_comment_is_refused_by_name(tmp_path):
+    """The other side of "the ONE comment the copy was given": a seed
+    that saved the copy with nothing added leaves no scaffold, and that
+    is said as what it is rather than met as an empty list."""
+    path = write(tmp_path / "working.docx", _proposal(3))
+    was = (tmp_path / "working.docx").read_bytes()
+
+    def nothing(src, dst):
+        write(dst, package.read_parts(src))
+
+    with pytest.raises(ScaffoldMissing, match="carries 0 comments"):
+        tracked.annotate_in_place(path, _blocks(3), author=AUTHOR,
+                                  seed=nothing)
+    assert (tmp_path / "working.docx").read_bytes() == was
+
+
+def test_a_part_Word_s_save_REWROTE_stays_the_author_s(tmp_path):
+    """Dropping is one thing Word's save does to the copy and rewriting
+    is the other (`docProps/app.xml`, every time). Only the comment
+    machinery is taken from the copy: the author's part is neither
+    replaced nor a reason to refuse."""
+    path = write(tmp_path / "working.docx", _proposal(3))
+    before = package.read_parts(path)
+    word_s = _word_like_seed([])
+
+    def rewrites(src, dst):
+        word_s(src, dst)
+        parts = package.read_parts(dst)
+        parts["docProps/custom.xml"] = CUSTOM.replace(b"HPPA", b"Word")
+        parts["customXml/item1.xml"] = STORE.replace(b"one", b"no")
+        write(dst, parts)
+
+    assert tracked.annotate_in_place(path, _blocks(3), author=AUTHOR,
+                                     seed=rewrites) == 2
+
+    after = package.read_parts(path)
+    assert after["docProps/custom.xml"] == before["docProps/custom.xml"]
+    assert after["customXml/item1.xml"] == before["customXml/item1.xml"]
+    assert len(C.read_all(after)) == 2
+
+
+def test_a_save_meanwhile_is_refused_WHICHEVER_file_hashes_higher(tmp_path):
+    """The file is compared with what was read, not ranked against it.
+    Two files, each saved over the other while the seed runs: one of the
+    two digests is the larger, so an ordering in place of the inequality
+    lets exactly one of these through."""
+    one = _proposal(3)
+    other = _proposal(3)
+    other["word/document.xml"] = other["word/document.xml"].replace(
+        b"Kept 0. ", b"Kept zero. ")
+    seed = _word_like_seed([])
+
+    for name, read, saved in (("a.docx", one, other),
+                              ("b.docx", other, one)):
+        path = write(tmp_path / name, read)
+
+        def author_saves_meanwhile(src, dst, path=path, saved=saved):
+            seed(src, dst)
+            write(path, saved)
+
+        with pytest.raises(PackageError, match="changed on disk"):
+            tracked.annotate_in_place(path, _blocks(3), author=AUTHOR,
+                                      seed=author_saves_meanwhile)
+        assert package.read_parts(path) == saved, "the author's save stands"
+
+
+def test_a_finding_the_file_CARRIED_and_no_longer_does_is_no_refusal(
+        tmp_path, monkeypatch):
+    """Only a finding ADDED refuses. One the file carried before, gone
+    after, is not the annotation leaving the package unclean."""
+    path = write(tmp_path / "working.docx", _proposal(3))
+    monkeypatch.setattr(
+        tracked, "lint_parts",
+        lambda parts: ([] if any(b"commentReference" in b
+                                 for b in parts.values())
+                       else ["3 revisions carry no comment"]))
+
+    assert tracked.annotate_in_place(path, _blocks(3), author=AUTHOR,
+                                     seed=_word_like_seed([])) == 2
+    assert len(C.read_all(package.read_parts(path))) == 2
+
+
+def _guarded() -> dict[str, bytes]:
+    """A package as the guard sees it: the body, two parts an annotation
+    may grow, and three it may not touch — one sorting before the body's
+    name and two after it."""
+    return {
+        "word/document.xml": b"<w:document/>",
+        "word/styles.xml": _styles("Normal", "Heading1").encode(),
+        "[Content_Types].xml": b'<Types><Default Extension="xml"/></Types>',
+        "customXml/item1.xml": b"<b:Sources>middle</b:Sources>",
+        "word/footnotes.xml": b"<w:footnotes><w:footnote/></w:footnotes>",
+        "word/settings.xml": b"<w:settings><w:zoom/></w:settings>",
+    }
+
+
+@pytest.mark.parametrize("name", ["customXml/item1.xml",
+                                  "word/footnotes.xml",
+                                  "word/settings.xml"])
+@pytest.mark.parametrize("to", [b"<a>sorts below every part</a>",
+                                b"<z>sorts above every part</z>"],
+                         ids=["lower", "higher"])
+def test_a_REWRITTEN_part_is_refused_wherever_its_name_or_bytes_sort(
+        name, to):
+    """The guard is an equality on the part's name and on its bytes.
+    Neither is an ordering: a part named after `word/document.xml` is no
+    more the body than one named before it, and a rewrite that sorts
+    below what was there is no less a rewrite."""
+    before = _guarded()
+    after = {**before, name: to}
+
+    with pytest.raises(PackageError, match=f"changed {re.escape(name)}"):
+        tracked._only_comments_changed(before, after)
+
+
+def test_the_BODY_and_the_comment_parts_are_not_this_guard_s():
+    """`annotate_blocks` holds the body to its anchors and the comment
+    parts are what was written; nothing else moved, so it passes."""
+    before = _guarded()
+    after = {**before,
+             "word/document.xml": b"<w:document><w:body/></w:document>",
+             "word/comments.xml": b"<w:comments/>",
+             "word/people.xml": b"<w15:people/>",
+             "word/_rels/comments.xml.rels": b"<Relationships/>"}
+
+    tracked._only_comments_changed(before, after)
+
+
+def test_only_the_parts_NAMED_as_growing_may_grow():
+    """Appending before the close is how the styles and the wiring take
+    the comment machinery. The same edit to any other part is a change:
+    settings that gained an element are not the author's settings."""
+    before = _guarded()
+    grown = {**before, "word/styles.xml": _styles(
+        "Normal", "Heading1", "CommentText").encode()}
+    tracked._only_comments_changed(before, grown)
+
+    elsewhere = {**before, "word/settings.xml":
+                 b"<w:settings><w:zoom/><w:trackRevisions/></w:settings>"}
+    with pytest.raises(PackageError, match=r"changed word/settings\.xml"):
+        tracked._only_comments_changed(before, elsewhere)
+
+
+def test_a_growing_part_may_ONLY_grow():
+    """A style of the author's renamed, with the comment styles appended
+    behind it, is not an append — everything before the close has to be
+    the bytes that were there."""
+    before = _guarded()
+    after = {**before, "word/styles.xml": _styles(
+        "Normal", "Heading9", "CommentText").encode()}
+
+    with pytest.raises(PackageError, match=r"changed word/styles\.xml"):
+        tracked._only_comments_changed(before, after)
+
+
+def test_a_part_with_NO_closing_tag_has_nowhere_to_grow():
+    """An empty `<Types/>` has no close to append before, so nothing
+    written to it can be the append this allows — least of all elements
+    set down after the root, which is no longer one document."""
+    before = {**_guarded(), "[Content_Types].xml": b"<Types/>"}
+    after = {**before, "[Content_Types].xml":
+             b'<Types/><Override PartName="/word/comments.xml"/>'}
+
+    with pytest.raises(PackageError,
+                       match=r"changed \[Content_Types\]\.xml"):
+        tracked._only_comments_changed(before, after)
