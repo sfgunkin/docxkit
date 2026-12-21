@@ -205,6 +205,49 @@ def test_a_block_of_UNEQUAL_length_compares_no_format(tmp_path):
     assert compare(a, b)["format"] == []
 
 
+def test_a_block_that_LOST_a_paragraph_compares_no_format_either(tmp_path):
+    """The same rule from the other side: a paragraph DELETED ahead of
+    the two edited notes makes the block three against two, and the
+    block is still not one that pairs like with like."""
+    before = (para(run("A paragraph the author removed."))
+              + para(run("Note: Standard errors in parentheses, model one."))
+              + para(run("Note: Standard errors in parentheses, model two.")))
+    after = (para(run("Note: "), _srun("Standard errors", "<w:b/>"),
+                  run(" in parentheses, model 1."))
+             + para(run("Note: Standard errors in parentheses, model 2.")))
+    a, b = docs(tmp_path, before, after)
+
+    report = compare(a, b)
+
+    assert len(report["text"]) == 2, "both notes are edits in ONE block"
+    assert report["format"] == []
+
+
+def test_a_block_PAST_THE_INT_CACHE_long_still_compares_its_format():
+    """A terminology pass through `PAST_THE_INT_CACHE` paragraphs is one
+    replace block with as many paragraphs on each side, and a word made
+    bold in one of them is still a FORMAT entry. The two lengths are
+    equal and are not one object, so "the same length" read with `is`
+    takes every block of that size for an unequal one and compares no
+    formatting in it at all."""
+    from docxkit.compare import compare_docs, load_parts
+
+    n, bold = PAST_THE_INT_CACHE, 5
+    a = make_parts("".join(para(run(_reworded(k, "countries")))
+                           for k in range(n)))
+    head, tail = _reworded(bold, "economies").split(" share ")
+    b = make_parts("".join(
+        para(run(head + " "), _srun("share", "<w:b/>"), run(" " + tail))
+        if k == bold else para(run(_reworded(k, "economies")))
+        for k in range(n)))
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    assert len(report["text"]) == n, "one block, every paragraph an edit"
+    assert [(e["text"], e["from"], e["to"]) for e in report["format"]] == [
+        ("share", [], ["bold"])]
+
+
 def test_a_text_edit_with_NO_format_change_reports_no_format(tmp_path):
     before = _KEYWORDS.format(rest=run("child discipline; Uzbekistan"))
     after = _KEYWORDS.format(rest=run("child discipline; Central Asia"))
@@ -253,6 +296,152 @@ def test_unrelated_paragraphs_paired_by_position_compare_no_format():
                  run(" rises with the household head's schooling.")))
     assert fmt_diff_edited(a, c) == [("ncome", frozenset(),
                                       frozenset({"bold"}))]
+
+
+def _one_para(*runs: str):
+    """One paragraph as the comparison reads it, from its runs."""
+    from docxkit._compare_read import Part
+    from docxkit.styles import Cascade
+
+    return Part("word/document.xml", "<w:body>" + para(*runs) + "</w:body>",
+                Cascade(None)).paras[0]
+
+
+def _restyled(a, b) -> list[tuple[str, list[str], list[str]]]:
+    from docxkit._compare_diff import fmt_diff_edited
+
+    return [(s, sorted(o), sorted(n)) for s, o, n in fmt_diff_edited(a, b)]
+
+
+def test_each_restyled_word_is_reported_with_ITS_OWN_formats():
+    """Three words restyled in one edited paragraph, and none of them
+    from plain: italic to bold, bold to plain, plain to italic. Each
+    entry has to carry the formats of the word it names — on BOTH sides.
+
+    Every fixture before this one had a plain `before`, so the formats
+    read off the old paragraph were the same at any offset, and the
+    shared stretch started at character 0, where an offset and a sum of
+    offsets are the same number. Here the edit in front ("Thus" for
+    "Hence") starts the stretch at 4 on one side and 5 on the other,
+    and the first restyled word begins 6 characters into it: 4 + 6, 4 | 6
+    and 4 ^ 6 are three different characters, and so are 5 + 6, 5 | 6
+    and 5 ^ 6."""
+    a = _one_para(run("Thus, the "), _srun("estimates", "<w:i/>"),
+                  run(" of the "), _srun("model", "<w:b/>"),
+                  run(" are stable over time."))
+    b = _one_para(run("Hence, the "), _srun("estimates", "<w:b/>"),
+                  run(" of the model are "), _srun("stable", "<w:i/>"),
+                  run(" over the decade."))
+    assert (a.wtext_f.index(", the"), b.wtext_f.index(", the")) == (4, 5), \
+        "the shared stretch must start off zero, and differently"
+
+    assert _restyled(a, b) == [("estimates", ["italic"], ["bold"]),
+                               ("model", ["bold"], []),
+                               ("stable", [], ["italic"])]
+
+
+def test_a_restyled_LAST_word_of_a_paragraph_PAST_THE_INT_CACHE():
+    """The first word edited and the last one made bold, in a paragraph
+    longer than `PAST_THE_INT_CACHE` characters — a page of prose, and
+    on the interpreters before 3.15, where the bound was 257, any
+    paragraph of three lines. What the two versions share then runs to
+    the paragraph's end, and its length is a count that is equal to the
+    walk's last position without being the same object: read with `is`,
+    the walk does not know it has arrived and reads the formatting of a
+    character past the end of the paragraph."""
+    filler = "the estimates of the model are stable over the sample "
+    middle = filler * (PAST_THE_INT_CACHE // len(filler) + 1)
+    a = _one_para(run("Thus " + middle + "period"))
+    b = _one_para(run("Hence " + middle), _srun("period", "<w:b/>"))
+    assert len(middle) >= PAST_THE_INT_CACHE
+
+    assert _restyled(a, b) == [("period", [], ["bold"])]
+
+
+def test_a_SHORT_shared_stretch_ahead_of_the_restyled_word_is_skipped():
+    """"In 2019" became "By 2020": the two share " 20" there, three
+    characters, too short to compare — and the restyled word is in the
+    NEXT stretch. Skipping a short stretch must not end the walk."""
+    a = _one_para(run("In 2019 the rate stays fixed."))
+    b = _one_para(run("By 2020 the "), _srun("rate", "<w:b/>"),
+                  run(" stays fixed."))
+
+    assert _restyled(a, b) == [("rate", [], ["bold"])]
+
+
+@pytest.mark.parametrize(("word", "reported"), [("rate", True),
+                                                ("sum", False)])
+def test_a_shared_stretch_is_compared_from_FOUR_characters(word, reported):
+    """"at least `_FMT_MIN_BLOCK` characters": the restyled word is
+    alone between two edits ("Our-" for "The ", and a colon dropped), so
+    the stretch the texts share there is the word and nothing else. Four
+    letters are compared; three are an alignment of letters."""
+    a = _one_para(run(f"Our-{word}: stays fixed over the whole period."))
+    b = _one_para(run("The "), _srun(word, "<w:b/>"),
+                  run(" stays fixed over the whole period."))
+
+    assert _restyled(a, b) == ([(word, [], ["bold"])] if reported else [])
+
+
+def test_paragraphs_exactly_HALF_alike_are_compared():
+    """"in paragraphs at least `_FMT_MIN_RATIO` alike": six characters
+    shared out of twelve on each side is a ratio of exactly one half,
+    and that is still the same paragraph, edited."""
+    from difflib import SequenceMatcher
+
+    a = _one_para(run("income-rises"))
+    b = _one_para(_srun("income", "<w:b/>"), run(" (USD)"))
+    assert SequenceMatcher(None, a.wtext_f, b.wtext_f,
+                           autojunk=False).ratio() == 0.5
+
+    assert _restyled(a, b) == [("income", [], ["bold"])]
+
+
+def test_EQUAL_prose_is_compared_as_in_an_unedited_paragraph():
+    """Prose equal while the paragraph is not — an equation changed
+    beside it — is `fmt_diff`'s case: the WHOLE comparison, including a
+    stretch too short to align and a restyled bracket. "so" set in
+    italic between two equations is two characters; read through the
+    alignment it would be under the four-character floor and not
+    reported at all."""
+    from docxkit._compare_diff import fmt_diff, fmt_diff_edited
+
+    a = _one_para(run("so"))
+    b = _one_para(_srun("so", "<w:i/>"))
+    assert a.wtext_f == b.wtext_f and a.wtext_f is not b.wtext_f
+
+    assert fmt_diff_edited(a, b) == fmt_diff(a, b) == [
+        ("so", frozenset(), frozenset({"italic"}))]
+
+
+def test_a_LONG_edited_paragraph_still_reads_its_restyled_word():
+    """Past 200 characters difflib, left to itself, stops matching any
+    character that makes up more than 1 % of the text — "autojunk",
+    meant for source code — and in prose that is every letter. A
+    stretch between two edits with no rare character in it (no capital,
+    no digit, no full stop) then matches nothing, and the word restyled
+    inside it is not reported. Every paragraph of a manuscript is past
+    200 characters."""
+    from collections import Counter
+
+    before = " attendance and the "
+    after = " of the transfer the mother sets aside for "
+    stretch = before + "share" + after
+    head = ("Across the three rounds of the survey we find that the transfer "
+            "raises the rate of ")
+    tail = (" and that the effect on the other outcomes of the children in "
+            "the same household is close to zero at the end of the three "
+            "rounds.")
+    a = _one_para(run(head + "school" + stretch + "food" + tail))
+    b = _one_para(run(head + "class" + before), _srun("share", "<w:b/>"),
+                  run(after + "meals" + tail))
+    assert b.wtext_f == head + "class" + stretch + "meals" + tail
+    counts = Counter(b.wtext_f)
+    assert len(b.wtext_f) >= 200 and all(
+        counts[ch] > len(b.wtext_f) // 100 + 1 for ch in stretch), \
+        "every character of the stretch must be one autojunk drops"
+
+    assert _restyled(a, b) == [("share", [], ["bold"])]
 
 
 def test_a_formatting_change_on_equal_text_is_format(tmp_path):
@@ -1011,6 +1200,41 @@ def test_a_footnote_reference_that_moved_BLOCKS_is_not_lost(tmp_path):
              + keep[2])
     report = compare(*docs(tmp_path, before, after))
     assert "footnote ref" not in str(report["stripped_fields"]), report
+
+
+def test_a_block_s_footnote_loss_is_capped_at_what_the_PART_is_short(
+        tmp_path):
+    """Five references went from one rewritten paragraph and two of them
+    turned up in another, rewritten too: the first block is five short,
+    the part is three short (six references against three), and three is
+    what was lost. The cap is a DIFFERENCE of the two sides' totals —
+    six and three are chosen so that nothing else of them is 3: shifted
+    they give 0 and no loss is reported, and their differing bits give
+    5, the block's own count with the cap gone."""
+    def refs(first: int, count: int) -> str:
+        return "".join(f'<w:r><w:footnoteReference w:id="{k}"/></w:r>'
+                       for k in range(first, first + count))
+
+    keep = [para(run(t)) for t in ("Introduction stays the same.",
+                                   "A middle paragraph that stays.",
+                                   "The closing paragraph stays.")]
+    before = (keep[0]
+              + para(run("The old wording of the cited sentence.")
+                     + refs(2, 5))
+              + keep[1]
+              + para(run("A later sentence, also old.") + refs(7, 1))
+              + keep[2])
+    after = (keep[0]
+             + para(run("Entirely different words now stand here."))
+             + keep[1]
+             + para(run("A later sentence, rewritten and noted.")
+                    + refs(2, 3))
+             + keep[2])
+
+    report = compare(*docs(tmp_path, before, after))
+
+    assert [e["lost"] for e in report["stripped_fields"]] == [
+        ["lost 3 footnote ref(s)"]]
 
 
 def test_the_part_cap_still_lets_a_REAL_footnote_loss_through():
@@ -3282,6 +3506,216 @@ def test_the_cap_is_on_the_BAND_the_pairing_reaches(monkeypatch):
                         (5, None), (6, None)]
 
 
+def _pass_block(n: int, gone: tuple[int, ...]):
+    """A terminology pass over `n` paragraphs that also dropped the ones
+    in `gone`: both sides of the replace block, and the pairs a reader
+    expects — each kept paragraph with itself, each dropped one alone."""
+    from docxkit._compare_read import Para
+
+    left = [Para(para(run(_reworded(k, "countries")))) for k in range(n)]
+    kept = [k for k in range(n) if k not in gone]
+    right = [Para(para(run(_reworded(k, "economies")))) for k in kept]
+    want = [(left[k], right[kept.index(k)] if k in kept else None)
+            for k in range(n)]
+    return left, right, want
+
+
+def _same_pairs(got, want) -> bool:
+    return (len(got) == len(want)
+            and all(x is p and y is q
+                    for (x, y), (p, q) in zip(got, want, strict=True)))
+
+
+@pytest.mark.parametrize(("n", "dropped"), [(8, 3), (10, 3)])
+def test_WHICHEVER_paragraphs_went_the_block_leaves_those_ones_over(
+        n, dropped):
+    """Every choice of three paragraphs dropped from a reworded block of
+    eight (and of ten), read both ways round: as DELETIONS, the left
+    side the longer, and as INSERTIONS, the right. The pairing has to
+    leave over exactly the paragraphs that have no partner, wherever
+    they stood — at the head, at the foot, side by side.
+
+    Nothing before this read a block whose RIGHT side is the longer
+    through the content pairing, so the whole insertion half could be
+    switched off: an inserted paragraph was whatever stood at the
+    block's end. And the sizes are chosen for the arithmetic: against 8
+    and 5 no offset in the walk is a bit-subset of the length, so `-`
+    cannot be read as `^`, `|` or a shift and still agree (7 against 5,
+    the cap test's block, lets `5 ^ 1` and `5 - 1` both be 4)."""
+    import itertools
+
+    from docxkit._compare_diff import _pair_block
+
+    for gone in itertools.combinations(range(n), dropped):
+        left, right, want = _pass_block(n, gone)
+
+        assert _same_pairs(_pair_block(left, right), want), gone
+        assert _same_pairs(_pair_block(right, left),
+                           [(q, p) for p, q in want]), gone
+
+
+@pytest.mark.parametrize("at", ["first", "middle", "last"])
+@pytest.mark.parametrize("longer", ["left", "right"])
+def test_a_block_PAST_THE_INT_CACHE_still_leaves_over_the_right_one(
+        at, longer):
+    """One paragraph dropped from a reworded block whose SHORTER side is
+    `PAST_THE_INT_CACHE` paragraphs: a book chapter, or a long appendix
+    table read as paragraphs. Every bound of the pairing's walk is a
+    count, and two equal counts of that size are not one object, so a
+    bound read with `is` holds for every block a fixture is likely to
+    build and fails here — the walk runs off the end of the block, or
+    never finds its own corner. The dropped paragraph is tried at the
+    head, in the middle and at the foot, because the walk meets a
+    different bound first in each."""
+    from docxkit._compare_diff import _pair_block
+
+    n = PAST_THE_INT_CACHE + 1
+    gone = {"first": 0, "middle": n // 2, "last": n - 1}[at]
+    left, right, want = _pass_block(n, (gone,))
+    assert len(right) >= PAST_THE_INT_CACHE, \
+        "the shorter side must itself be past the cache"
+
+    if longer == "left":
+        assert _same_pairs(_pair_block(left, right), want)
+    else:
+        assert _same_pairs(_pair_block(right, left),
+                           [(q, p) for p, q in want])
+
+
+@pytest.mark.parametrize("n", [50, 57, 64])
+def test_an_INSERTED_paragraph_ahead_of_a_reworded_block_is_named(n):
+    """`test_a_block_past_the_OLD_cap_still_names_the_paragraph_DELETED`
+    the other way round: a paragraph ADDED ahead of a terminology pass.
+    Paired by position, the paragraph reported INSERTED is the block's
+    last, and every other one is word-diffed against its neighbour.
+
+    64 is there for the band: its width is the DIFFERENCE of the two
+    lengths, 1, and 64 against 63 is where a width misread as `64 ^ 63`
+    (127) pushes the block over the cap and back to positions, while
+    50 ^ 49 and 57 ^ 56 stay small enough to pass."""
+    from docxkit.compare import compare_docs, load_parts
+
+    a = make_parts("".join(para(run(_reworded(k, "countries")))
+                           for k in range(1, n)))
+    b = make_parts("".join(para(run(_reworded(k, "economies")))
+                           for k in range(n)))
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    (new,) = [s for s in report["structure"] if s["type"] == "INSERT"]
+    assert new["text"] == _reworded(0, "economies")[:len(new["text"])]
+    assert [e["word_diff"] for e in report["text"]] == [
+        ['"countries" -> "economies"']] * (n - 1)
+
+
+def test_a_block_of_64_against_63_still_names_the_paragraph_DELETED():
+    """The deletion side of the same width: see the test above."""
+    from docxkit.compare import compare_docs, load_parts
+
+    n = 64
+    a = make_parts("".join(para(run(_reworded(k, "countries")))
+                           for k in range(n)))
+    b = make_parts("".join(para(run(_reworded(k, "economies")))
+                           for k in range(1, n)))
+
+    report = compare_docs(load_parts(a), load_parts(b))
+
+    (gone,) = [s for s in report["structure"] if s["type"] == "DELETE"]
+    assert gone["text"] == _reworded(0, "countries")[:len(gone["text"])]
+
+
+def test_a_LONG_list_paragraph_is_still_paired_with_ITSELF(tmp_path):
+    """A paragraph of 200 words and more written from a small vocabulary
+    — a list, country by country — with its first word changed, and the
+    short paragraph in front of it deleted. difflib left to itself
+    ("autojunk", from 200 elements up) stops matching any word that
+    makes up more than 1 % of the paragraph, which here is every word of
+    it: the list is then no more like itself than like anything else,
+    the tie goes to position, and the report names the LIST deleted and
+    the short paragraph rewritten into it.
+
+    The FIRST word, because a match that finds nothing to start from
+    still runs along whatever the two paragraphs open with, and a list
+    edited further in keeps that much likeness to itself."""
+    from collections import Counter
+
+    countries = ("Kazakhstan", "Uzbekistan", "Tajikistan", "Armenia",
+                 "Georgia", "Moldova", "Albania")
+    verbs = ("rose;", "fell;", "held;")
+    clauses = [f"{countries[k % 7]} {verbs[k % 3]}" for k in range(105)]
+    listed = " ".join(clauses)
+    edited = " ".join(["Kyrgyzstan rose;", *clauses[1:]])
+    assert len(listed.split()) >= 200 and min(
+        Counter(listed.split()).values()) > len(listed.split()) // 100 + 1, \
+        "every word of the list must be one autojunk drops"
+    gone = "The table reports the direction of change in each economy."
+    a, b = docs(tmp_path,
+                para(run("Alpha.")) + para(run(gone)) + para(run(listed))
+                + para(run("Omega.")),
+                para(run("Alpha.")) + para(run(edited))
+                + para(run("Omega.")))
+
+    report = compare(a, b)
+
+    (deleted,) = [s for s in report["structure"] if s["type"] == "DELETE"]
+    assert deleted["text"] == gone
+    (edit,) = report["text"]
+    assert edit["context"] == listed[:len(edit["context"])]
+
+
+@pytest.mark.parametrize("longer", ["left", "right"])
+def test_the_cap_counts_an_ODD_band_and_falls_back_on_EITHER_side(
+        monkeypatch, longer):
+    """8 against 5 pairs inside a band 4 wide — 5 x 4 similarities. The
+    cap test above uses a band of 3, and an even width is one where
+    `width + 1`, `width | 1` and `width ^ 1` are the same number.
+
+    And the fallback is read with the RIGHT side the longer as well:
+    paired by position, the three paragraphs with no partner are the
+    last three of the longer side, whichever side that is, and nothing
+    is read past the end of the shorter one."""
+    from docxkit import _compare_diff as cd
+
+    left, right, want = _pass_block(8, (1, 4, 6))
+    if longer == "right":
+        left, right, want = right, left, [(q, p) for p, q in want]
+
+    monkeypatch.setattr(cd, "_PAIR_CAP", 5 * 4)
+    assert _same_pairs(cd._pair_block(left, right), want)
+
+    monkeypatch.setattr(cd, "_PAIR_CAP", 5 * 4 - 1)
+    short, long_ = sorted((left, right), key=len)
+    by_position = [(p, q) if longer == "right" else (q, p)
+                   for p, q in zip([*short, None, None, None], long_,
+                                   strict=True)]
+    assert _same_pairs(cd._pair_block(left, right), by_position)
+
+
+# `_pair_block` after the round of 2026-12-21, from 63 survivors: 31
+# killed by the tests above, 30 argued in `tools/equivalents.toml`, and
+# two left OPEN on purpose.
+#
+# * The two open ones are `best = {(n, m): 0.0}` written `-1.0` and
+#   `1.0`. Every complete path ends in that corner, so the constant is
+#   added to every total alike and no pairing gains on another. But the
+#   totals are floats, and a start other than zero changes how two
+#   totals that are EXACTLY tied round. Which of two equally good
+#   pairings such a tie falls to is all the mutant can change: a test
+#   that killed it would pin the rounding of one sum, and a claim that
+#   it is equivalent would be false by exactly that much.
+# * Thirteen of the thirty sit on one line, the walk's
+#   `elif i < n and n - i > m - j and best[i, j] == best[i + 1, j]:`,
+#   and say one thing: only its MIDDLE conjunct decides. A left skip is
+#   allowed exactly where a right skip is not, so once the diagonal has
+#   been refused the allowed skip is the only candidate there was — the
+#   third conjunct is true whenever it is asked — and `n - i > m - j`
+#   cannot hold at `i == n`. The line reads as three tests and is one.
+# * `n == m or` in front of the cap is an early return that saves the
+#   work and not the answer: with it deleted, an equal block goes
+#   through a band one cell wide and comes back paired by position all
+#   the same (measured at 3, 5, 7, 1025, 2500 and 2501 paragraphs).
+
+
 # ----------------------------------------- machinery a block really lost ---
 #
 # The "Word deleted my hyperlink field" layer, and the one whose false
@@ -5153,6 +5587,75 @@ def test_an_UNDRAWN_part_left_alone_is_no_change_either():
                      {"a.png": b"picture A", "spare.png": b"unused"})
 
     assert _media_report(before, after)["media"] == []
+
+
+def test_a_picture_INSERTED_TWICE_names_the_new_part_added():
+    """The same picture put into the paper a second time arrives as a
+    second part with the same bytes. Nothing but content can pair the
+    undrawn leftovers, and the one that kept its place in the package
+    is the pair: the report names the NEW part added, not the part that
+    was there all along."""
+    before = _figures([("Figure 1.", "image1.png")],
+                      {"image1.png": b"picture A", "image2.png": b"pic B"})
+    after = _figures([("Figure 1.", "image1.png")],
+                     {"image1.png": b"picture A", "image2.png": b"pic B",
+                      "image3.png": b"pic B", "image4.png": b"pic B"})
+
+    changes = _media_report(before, after)["media"]
+
+    assert [(c["type"], c["part"]) for c in changes] == [
+        ("MEDIA ADDED", "word/media/image3.png"),
+        ("MEDIA ADDED", "word/media/image4.png")]
+
+
+def test_a_drawing_with_NO_part_does_not_stop_the_figures_after_it():
+    """Figure 1's drawing points at a part the new package does not
+    hold; Figure 2 was renamed by the save and replaced. The first is a
+    removal and is left to the pairing by name — and the walk has to go
+    on to the second, or the one figure that changed reads as a part
+    removed and another added, with nothing to say they are the same
+    exhibit."""
+    before = _figures([("Figure 1.", "a.png"), ("Figure 2.", "b.png")],
+                      {"a.png": b"picture A", "b.png": b"picture B"})
+    after = _figures([("Figure 1.", "a.png"), ("Figure 2.", "q.png")],
+                     {"q.png": b"a new picture"})
+
+    changes = _media_report(before, after)["media"]
+
+    assert [(c["type"], c["part"], c["label"]) for c in changes] == [
+        ("MEDIA CHANGED", "word/media/q.png", "Figure 2."),
+        ("MEDIA REMOVED", "word/media/a.png", "Figure 1.")]
+
+
+def test_a_drawing_REPOINTED_at_no_part_leaves_its_old_picture_unchanged():
+    """Figure 1's drawing now names a part the package does not hold,
+    and the picture it used to show is still in the package, byte for
+    byte, under its old name. The caption pairs the old part with one
+    that is not there, so the old part falls to the pairing by NAME —
+    the one place two parts of one name and one content meet without
+    having been paired by content first. Equal bytes are equal bytes:
+    two digests computed apart are not one object, and a picture that
+    did not change must not be reported CHANGED."""
+    before = _figures([("Figure 1.", "a.png")], {"a.png": b"picture A"})
+    after = _figures([("Figure 1.", "lost.png")], {"a.png": b"picture A"})
+
+    assert _media_report(before, after)["media"] == []
+
+
+# One survivor in `media_pairs` is left OPEN, and it is not a missing
+# test: `unique` keeps a caption key only `if seen[key] == 1`, and
+# written `>= 1` it keeps them all. No document can show the difference.
+# `drawn_media` has numbered the drawings under each caption across the
+# whole figure since 05e916f of 2026-12-12 (`Figure 1.` + NUL + 0, 1,
+# ...; until then it counted within one paragraph, and keys repeated), so
+# a key never repeats and the filter never drops one: what its comment
+# and the two docstrings above it describe — a repeated caption falling
+# back to the pairing by name — stopped happening that day. Three
+# drawings under one caption, reordered with every name and every byte
+# kept, are three MEDIA CHANGED (paired by place under the caption),
+# which is `drawn_media`'s documented rule and not `compare_media`'s.
+# Filed for the source rather than pinned here: a test of the filter
+# would have to hand `media_pairs` a list `drawn_media` cannot produce.
 
 
 def test_a_figure_MOVED_renamed_and_recaptioned_is_no_change():
