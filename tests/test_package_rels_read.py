@@ -103,6 +103,30 @@ def test_an_element_with_NO_TARGET_is_stepped_over():
     assert read_relationship('<Relationship Id="rId1"/>', DOC_RELS) is None
 
 
+@pytest.mark.parametrize("element", [
+    '<Relationship Id="rId3" Type="t" Target="footer3.xml"/>',
+    '<Relationship Target="media/image5.png" Type="t" Id="rId5">',
+    '<Relationship Id="rId7" Target="https://example.org/x" '
+    'TargetMode="External"/>'])
+def test_an_element_read_ON_ITS_OWN_is_spanned_from_its_first_character(
+        element):
+    """`read_relationship` is public through `package`, and a caller
+    holding one element — not a rels part — says nothing about where it
+    came from. The span it gets back then covers the element it handed
+    over, so slicing by it returns that element whole; `relationships`
+    passes the real offset and its spans cut the part instead.
+    """
+    rel = read_relationship(element, DOC_RELS)
+
+    assert rel is not None
+    assert element[rel.start:rel.end] == element
+
+    part = _rels('<Relationship Id="rId1" Type="t" Target="a.xml"/>', element)
+    found = read_relationship(element, DOC_RELS, part.index(element))
+    assert found is not None
+    assert part[found.start:found.end] == element
+
+
 def test_relationships_is_not_misled_by_the_RELATIONSHIPS_element():
     """`<Relationships` begins with `<Relationship`."""
     assert relationships("<Relationships/>", DOC_RELS) == []

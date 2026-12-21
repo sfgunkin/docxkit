@@ -45,10 +45,17 @@ REVISION_SUPERSET = ["tests/test_revision.py",
 
 #: module file name -> the test files that exercise it
 HARNESS: dict[str, list[str]] = {
+    # `test_section_gates` joined on 2026-12-21, by the kill step and
+    # not by coverage: `Doc.sections` is filled here and read by the
+    # SECTIONS layer, whose tests live with the section gates. Without
+    # the file `self.sections = sections and []` survived — every
+    # document read as having no sections — and with it
+    # `test_compare_GATES_a_section_turned_landscape` kills it.
     "_compare_read.py": ["tests/test_compare.py",
                          "tests/test_compare_math_edges.py",
                          "tests/test_compare_paragraph.py",
-                         "tests/test_pathological.py"],
+                         "tests/test_pathological.py",
+                         "tests/test_section_gates.py"],
     # the last three joined on 2026-08-18, measured rather than argued:
     # importing the module alone covers 13 % of it, and these three take
     # it to 22, 40 and 26 — they were in EXCLUDED as "the DATA half's
