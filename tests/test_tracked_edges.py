@@ -195,6 +195,59 @@ def test_EVERY_equation_of_a_display_zone_is_counted():
                           "once accepted") for f in found)
 
 
+def test_a_lost_display_is_told_where_ITS_OWN_equation_went():
+    """Three displays at right, each landing somewhere else once
+    accepted: the place named is the one the SAME equation took, not a
+    neighbour's. The middle text has one sorting below it and one above,
+    and none is a single character — CPython keeps one object per
+    one-character string, so 'p' is 'p' however it was built, and the
+    earlier fixtures could not tell equal from identical."""
+    texts = ["alpha = 3", "mu = 5", "zeta = 7"]
+    clean = make_parts("".join(_HEAD.format(_display(t, "right"))
+                               for t in texts))
+    accepted = make_parts(_HEAD.format(_EQ.format(texts[0]))
+                          + _HEAD.format(_display(texts[1], "center"))
+                          + _HEAD.format(_display(texts[2], "left")))
+
+    assert display_lost(clean, accepted) == [
+        f"equation {t!r}: display at right in the clean copy, at {where} "
+        "once accepted"
+        for t, where in zip(texts, ["default", "center", "left"],
+                            strict=True)]
+
+
+@pytest.mark.parametrize("copies", [2, 3])
+def test_a_display_lost_MORE_than_once_says_how_many_times(copies):
+    """Two table heads holding the same equation are one line with a
+    count; one alone carries none. Two is the count that separates
+    "more than one" from "more than two"."""
+    clean = make_parts(_HEAD.format(_display("N = 5", "right")) * copies
+                       + _HEAD.format(_display("p = 3", "right")))
+    accepted = make_parts(
+        ("<w:p>" + run("so ") + _EQ.format("N = 5") + "</w:p>") * copies
+        + "<w:p>" + run("so ") + _EQ.format("p = 3") + "</w:p>")
+
+    assert display_lost(clean, accepted) == [
+        f"equation 'N = 5' x{copies}: display at right in the clean copy, "
+        "inline once accepted",
+        "equation 'p = 3': display at right in the clean copy, inline once "
+        "accepted"]
+
+
+def test_an_EMPTY_paragraph_is_not_a_display_equation():
+    """Nothing but its properties: no equation stands alone in it, so it
+    is no display on either side — and reading "the one equation" of a
+    paragraph that has none must not raise out of a build."""
+    blank = '<w:p><w:pPr><w:jc w:val="right"/></w:pPr></w:p>'
+    clean = make_parts(blank + _HEAD.format(_display("N = 5", "right")))
+    accepted = make_parts(blank + _HEAD.format(_EQ.format("N = 5")))
+
+    assert display_lost(clean, clean) == []
+    assert display_lost(clean, accepted) == [
+        "equation 'N = 5': display at right in the clean copy, at default "
+        "once accepted"]
+
+
 def test_display_lost_is_a_WARNING_the_build_reports_and_never_refuses():
     from docxkit._report import blocking_of
     from docxkit._tracked_report import ADVISORY, BuildReport
@@ -734,6 +787,52 @@ def test_the_edges_start_after_the_row_s_GRID_BEFORE():
         "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"]
     assert _cell_edges(_gridded((1000, 3000, 3000), (1, 1), before=1)) == [
         [[(1000, 4000), (4000, 7000)]]]
+
+
+def test_a_ONE_column_grid_is_a_grid_to_read_a_span_on():
+    """The narrowest table there is: one column, 0-3000, which Compare
+    re-grids as two. The cell covers the same edges, so its span is
+    spelling here as on any wider grid."""
+    base = make_parts(_gridded((3000,), (1,), (1,), (1,)))
+    view = make_parts(_gridded((1000, 2000), (2,), (2,), (2,)))
+
+    assert cell_property_changes(base, view) == []
+
+
+@pytest.mark.parametrize("span", [3, 7], ids=["one-past", "well-past"])
+def test_a_cell_that_runs_PAST_its_grid_is_compared_as_written(span):
+    """Five columns, and a row that starts three in: a cell spanning
+    three ends one column past the grid, one spanning seven well past
+    it. Neither has edges to read, so the span is compared as written —
+    and asking the grid for a column it does not have must not raise
+    out of a build. Three and three share a bit, so `at + span` is not
+    `at ^ span` or `at | span` here."""
+    cols = (1000,) * 5
+    base = make_parts(_gridded(cols, (span,), (span,), (span,), before=3))
+    view = make_parts(_gridded(cols, (2,), (2,), (2,), before=3))
+
+    assert cell_property_changes(base, base) == []
+    (said,) = cell_property_changes(base, view)
+    assert said.startswith("cell properties: 3 cell(s) differ")
+
+
+def test_with_NO_grid_there_are_no_edges_whatever_the_span_says():
+    """`w:gridSpan w:val="0"` is a span this package once wrote itself
+    (body.py, the seventh sweep). On a table with no `w:tblGrid` such a
+    cell would "end" at column 0 of a grid that is not there; it has no
+    edges, like every other cell of a gridless table, so its span is
+    compared as written against a zero-width column that would otherwise
+    read as the same nothing."""
+    zero = ('<w:tbl>{}<w:tr><w:tc><w:tcPr><w:gridSpan w:val="{}"/></w:tcPr>'
+            "<w:p/></w:tc></w:tr></w:tbl><w:p/>")
+    gridless = zero.format("", 0)
+    hairline = zero.format('<w:tblGrid><w:gridCol w:w="0"/></w:tblGrid>', 1)
+
+    assert _cell_edges(gridless) == [[[None]]]
+    assert _cell_edges(hairline) == [[[(0, 0)]]]
+    (said,) = cell_property_changes(make_parts(gridless),
+                                    make_parts(hairline))
+    assert said == "cell properties: 1 cell(s) differ — table 1 row 1 cell 1"
 
 
 def test_a_CELL_PROPERTIES_only_refusal_does_not_blame_a_move():

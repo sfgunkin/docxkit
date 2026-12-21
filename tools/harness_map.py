@@ -361,16 +361,38 @@ HARNESS: dict[str, list[str]] = {
     # harness the whole module had — a SUPERSET, for the reason the
     # `revision/` entry below gives. Narrow once a run says which files
     # reach which half.
-    **{f"{half}.py": ["tests/test_tracked_build.py",
-                      "tests/test_tracked_gates.py",
-                      "tests/test_tracked_edges.py",
-                      "tests/test_tracked_guard.py",
-                      "tests/test_tracked_replant.py",
-                      "tests/test_tracked_stages.py",
-                      "tests/test_cli_revision.py",
-                      "tests/test_parts_gaps.py",
-                      "tests/test_value_types.py"]
-       for half in ("_tracked_gates", "_tracked_report")},
+    "_tracked_report.py": ["tests/test_tracked_build.py",
+                           "tests/test_tracked_gates.py",
+                           "tests/test_tracked_edges.py",
+                           "tests/test_tracked_guard.py",
+                           "tests/test_tracked_replant.py",
+                           "tests/test_tracked_stages.py",
+                           "tests/test_cli_revision.py",
+                           "tests/test_parts_gaps.py",
+                           "tests/test_value_types.py"],
+    # 2026-12-21: the last four joined `_tracked_gates`, measured. Its
+    # sweep of 2026-12-20 listed 228 survivors at lines 1-1206, and 138
+    # of them were killed by these four files as they stood, with no
+    # test written: they hold the ONLY tests of whole gates —
+    # `section_changes` and `title_page_cause` in the first,
+    # `paragraph_property_changes` and `extent_changes` in the second,
+    # `moved_note_risks` in the third, `width_changes` and `_glyph` in
+    # the fourth. The fourth is the big one, about 8 s of a run:
+    # `_glyph` moved here out of `revision` on 2026-12-15 and its tests
+    # stayed where they were. `_tracked_report` keeps the nine above.
+    "_tracked_gates.py": ["tests/test_tracked_build.py",
+                          "tests/test_tracked_gates.py",
+                          "tests/test_tracked_edges.py",
+                          "tests/test_tracked_guard.py",
+                          "tests/test_tracked_replant.py",
+                          "tests/test_tracked_stages.py",
+                          "tests/test_cli_revision.py",
+                          "tests/test_parts_gaps.py",
+                          "tests/test_value_types.py",
+                          "tests/test_section_gates.py",
+                          "tests/test_reject_properties.py",
+                          "tests/test_moved_note_risks.py",
+                          "tests/test_revision.py"],
     # 2026-12-20: the repair passes and the XML comment pass moved out of
     # `tracked.py` as they stood, so they take the harness that module
     # has, the two comment files included.
