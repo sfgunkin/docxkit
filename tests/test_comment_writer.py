@@ -545,3 +545,60 @@ def test_EMPTY_and_NONE_answers_in_one_table_are_one_balloon():
     added, unclassified = C.annotate(parts, lambda _ctx: next(answers))
 
     assert (added, unclassified) == (1, 1)
+
+
+# ------------------------------------- de-dup: WHICH paragraph a note is in
+
+
+def _start(cid: int) -> str:
+    return f'<w:commentRangeStart w:id="{cid}"/>'
+
+
+def _end(cid: int) -> str:
+    """The end of a comment's range and the run holding its reference
+    mark, which Word writes together where the range ends."""
+    return (f'<w:commentRangeEnd w:id="{cid}"/>'
+            f'<w:r><w:commentReference w:id="{cid}"/></w:r>')
+
+
+@pytest.mark.parametrize(("second_in", "dropped"), [(1, 1), (2, 0)],
+                         ids=["where it starts", "where it ends"])
+def test_a_note_over_TWO_paragraphs_is_in_the_one_it_STARTS_in(second_in,
+                                                               dropped):
+    """A comment selected across a paragraph break has its range start
+    in the first paragraph and its reference mark in the second. It is a
+    note on the first: a second copy there is the duplicate Compare
+    makes, and the same words on the paragraph where the first one
+    merely ends are another note."""
+    copy = _start(2) + run("x") + _end(2)
+    body = (para(_start(1), run("one"), copy if second_in == 1 else "")
+            + para(run("two"), _end(1), copy if second_in == 2 else "")
+            + para(run("three")))
+    parts = make_parts(body, comment_items=(
+        comment(1, "Please clarify.", "AAAA0001"),
+        comment(2, "Please clarify.", "AAAA0002")))
+
+    assert len(hygiene.dedupe_comments(parts)) == dropped
+    assert _n(parts) == 2 - dropped
+
+
+@pytest.mark.parametrize("second_in", [1, 3], ids=["first", "last"])
+def test_a_range_opened_BEFORE_the_first_paragraph_is_in_NO_paragraph(
+        second_in):
+    """A range may start between blocks, as a child of the body: Word
+    writes that for a comment that begins at a table. Opened before any
+    paragraph has, it is in none of them, so the same words on the first
+    paragraph of three are a second note, and so are the same words on
+    the last. Keeping both is the safe reading: the other one deletes a
+    note its author wrote."""
+    copy = _start(2) + run("x") + _end(2)
+    body = (_start(1)
+            + para(run("one"), _end(1), copy if second_in == 1 else "")
+            + para(run("two"))
+            + para(run("three"), copy if second_in == 3 else ""))
+    parts = make_parts(body, comment_items=(
+        comment(1, "Please clarify.", "AAAA0001"),
+        comment(2, "Please clarify.", "AAAA0002")))
+
+    assert hygiene.dedupe_comments(parts) == []
+    assert _n(parts) == 2

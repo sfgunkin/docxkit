@@ -226,3 +226,25 @@ def test_compare_GATES_a_section_turned_landscape(tmp_path):
         "to": ["pgSz h 11906", "pgSz orient landscape", "pgSz w 16838"]}]
     assert code == 1 and "section 1 of 1" in out.getvalue()
     assert compare(a, a)["sections"] == []
+
+
+def test_a_value_WORD_assumes_anyway_reads_the_same_as_NOT_STATED():
+    """Word writes `orient="portrait"`, `gutter="0"`, a 720 column space
+    and the rest out on one save and leaves them off on the next. A
+    section that states every one of them prints exactly as the section
+    that states none, so the two read the same, and what is left is what
+    the section really says about its page."""
+    margins = 'w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"'
+    silent = f'<w:pgSz w:w="11906" w:h="16838"/><w:pgMar {margins}/>'
+    stated = ('<w:type w:val="nextPage"/>'
+              '<w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>'
+              f'<w:pgMar {margins} w:header="720" w:footer="720" '
+              'w:gutter="0"/><w:pgNumType w:fmt="decimal"/>'
+              '<w:cols w:num="1" w:space="720"/><w:vAlign w:val="top"/>')
+
+    assert section_properties(_doc(_sect(stated))) == [{
+        "pgSz w": "11906", "pgSz h": "16838", "pgMar top": "1440",
+        "pgMar right": "1440", "pgMar bottom": "1440",
+        "pgMar left": "1440"}]
+    assert section_properties(_doc(_sect(stated))) == section_properties(
+        _doc(_sect(silent)))

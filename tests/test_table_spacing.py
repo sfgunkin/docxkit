@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from conftest import NS, PAST_THE_INT_CACHE, para, run
 
 from docxkit._xml import visible_text
@@ -767,3 +768,25 @@ def test_the_spacing_written_back_is_ONE_well_formed_element():
         assert re.findall(r"<w:spacing\b[^>]*>", out) == [expected], out
         assert "</w:spacing>" not in out, out
         ET.fromstring(doc(out))                 # the paragraph still parses
+
+
+@pytest.mark.timeout(10)
+def test_the_walk_moves_PAST_a_note_whatever_offset_the_note_sits_at():
+    """After a note the walk goes on from the note's end, which is its
+    start PLUS its length. Here the note is put at an offset that holds
+    every bit of its length, the one place where combining the two bit
+    by bit gives back the start itself: a walk that does that reads the
+    same note again, for ever, and the paragraph after it never gets its
+    space."""
+    note = para(run("Note. D is the base."))
+    resumes = para(run("The ranking is sensitive."))
+    padded = (doc(para(run("a" * pad)) + table("Region") + note + resumes)
+              for pad in range(2 ** len(note).bit_length()))
+    xml = next(x for x in padded if x.index(note) & len(note) == len(note))
+    at = xml.index(note)
+    assert at | len(note) == at, "an offset where `|` is not `+`"
+
+    out, report = table_spacing(xml)
+
+    assert before_of(out, "The ranking") == "120"
+    assert report.spaced == ["The ranking is sensitive."]

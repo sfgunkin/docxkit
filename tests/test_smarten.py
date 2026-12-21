@@ -1,6 +1,9 @@
 """hygiene.smarten — only the safe typography, everything else reported."""
 from __future__ import annotations
 
+import pytest
+from conftest import PAST_THE_INT_CACHE
+
 from docxkit._xml import visible_text
 from docxkit.hygiene import smarten
 
@@ -323,3 +326,54 @@ def test_a_repair_that_SORTS_LOWER_is_still_written_back():
 
     assert visible_text(parts["word/document.xml"].decode()) == \
         "x > y, and it’s so"
+
+
+# --- the survivors of 2026-12-21: what makes a ' an OPENING quote ----------
+
+
+def test_a_quotation_of_TWO_letters_opens():
+    """"More than one character on" starts at two: 'no' is a quotation,
+    and only a single letter between the marks is left to the author."""
+    xml, report = smarten(para(run("the 'no' vote")))
+
+    assert visible_text(xml) == "the ‘no’ vote"
+    assert (report.openings, report.ambiguous) == (1, 0)
+
+
+@pytest.mark.parametrize("lead", ["x", "xy", "x" * PAST_THE_INT_CACHE],
+                         ids=["even offset", "odd offset", "a long way in"])
+def test_ONE_letter_between_the_marks_stays_ambiguous_WHEREVER_it_is(lead):
+    """'a' closes on the very next character, like 'n', and whether that
+    is a quoted letter or an elision is the author's to say. The answer
+    does not depend on where in the paragraph it stands: at an even
+    offset, at an odd one, or past a thousand characters, which a long
+    paragraph of a manuscript is."""
+    xml, report = smarten(para(run(f"{lead} 'a' z")))
+
+    assert visible_text(xml) == f"{lead} 'a’ z"
+    assert (report.openings, report.ambiguous) == (0, 1)
+
+
+def test_a_single_letter_is_not_opened_by_a_POSSESSIVE_further_on():
+    """The FIRST closing ' decides. 'a' is closed at once, so the search
+    does not go on to borrow the plural possessive after it."""
+    xml, report = smarten(para(run("the 'a' and the workers' hours")))
+
+    assert visible_text(xml) == "the 'a’ and the workers’ hours"
+    assert (report.openings, report.ambiguous) == (0, 1)
+
+
+def test_a_POSSESSIVE_just_before_a_quotation_does_not_close_it():
+    """The closing ' is looked for AFTER the opening one. The possessive
+    two characters back is behind it and says nothing about it."""
+    xml, report = smarten(para(run("the workers' 'above' all")))
+
+    assert visible_text(xml) == "the workers’ ‘above’ all"
+    assert (report.openings, report.apostrophes) == (1, 2)
+
+
+def test_a_quote_that_is_NEVER_closed_is_left_to_the_author():
+    xml, report = smarten(para(run("taken from 'Above the line")))
+
+    assert visible_text(xml) == "taken from 'Above the line"
+    assert (report.openings, report.ambiguous) == (0, 1)
